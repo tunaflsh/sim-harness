@@ -1,10 +1,10 @@
-# `agy-crsi-sim`: Portable, Project-Scoped Continual Recursive Self-Improvement (CRSI + SIM)
+# `sim-harness`: Portable, Project-Scoped Self-Improvement Memory for Agent Harnesses
 
 > **Reference paper:** Yu et al., *Self-Improvement Memory Enables Continual Recursive Self-Improvement* ([arXiv:2611.18856](https://arxiv.org/pdf/2611.18856), Nov 2026).
 
 ## 1. Vision & Core Design Principles
 
-`agy-crsi-sim` is a **portable, harness-agnostic CRSI+SIM core engine** with thin **harness adapters**—shipping first-class support for **Antigravity** and **DSH (DeepSeek Harness, `@deepseek-ai/dsh` / Cordis)** while sharing a single project-local `.crsi/` state across harnesses and models.
+`sim-harness` is a **portable, harness-agnostic CRSI+SIM core engine** with thin **harness adapters**—shipping first-class support for **Antigravity** and **DSH (DeepSeek Harness, `@deepseek-ai/dsh` / Cordis)**, and designed to extend cleanly to any popular agent harness (Claude Code, Codex CLI, Gemini CLI, Cursor, OpenCode, etc.) while sharing a single project-local `.crsi/` state across harnesses and models.
 
 ### Key Adaptations for Real Projects (vs. Research Benchmarks)
 
@@ -21,10 +21,10 @@
 
 ## 2. Repository & Multi-Harness Layout
 
-This repository lives at `/home/tunaflsh/agy-crsi-sim`.
+This repository lives at `/home/tunaflsh/sim-harness`.
 
 ```text
-/home/tunaflsh/agy-crsi-sim/
+/home/tunaflsh/sim-harness/
 ├── DESIGN.md                              # This specification
 ├── README.md                              # User-facing documentation (not read by agent)
 ├── install.sh                             # Installs Antigravity plugin symlink (+ DSH setup instructions/link)
@@ -41,7 +41,7 @@ This repository lives at `/home/tunaflsh/agy-crsi-sim`.
 │       ├── proposer.md                    # Reads full SIM + traces, emits surgical candidate patch(es)
 │       └── selector.md                    # Tier-2 LLM pre-screen & Tier-3 final decision
 ├── adapters/
-│   ├── antigravity/                       # Antigravity plugin bundle (symlinked to ~/.gemini/config/plugins/crsi-sim)
+│   ├── antigravity/                       # Antigravity plugin bundle (symlinked to ~/.gemini/config/plugins/sim-harness)
 │   │   ├── plugin.json                    # Antigravity plugin manifest (strict allowed fields only)
 │   │   ├── hooks.json                     # PostToolUse, SessionStart, Stop -> thin Python wrappers calling core/
 │   │   ├── hooks/
@@ -58,7 +58,7 @@ This repository lives at `/home/tunaflsh/agy-crsi-sim`.
 │   │       ├── workflow_evolve.py         # Antigravity run_workflow: Deferred Triage -> Proposer -> Selector -> SIM
 │   │       └── workflow_jit_tool.py       # Antigravity run_workflow: Synchronous mid-turn JIT capability builder
 │   └── dsh/                               # DeepSeek Harness (Cordis) adapter
-│       ├── package.json                   # Cordis plugin package (`dsh-plugin-crsi-sim`)
+│       ├── package.json                   # Cordis plugin package (`dsh-plugin-sim-harness`)
 │       ├── tsconfig.json
 │       ├── src/
 │       │   └── index.ts                   # Thin Cordis plugin: hooks tool/turn events -> core/crsi_cli.py, runs portable gates
@@ -77,8 +77,8 @@ This repository lives at `/home/tunaflsh/agy-crsi-sim`.
 
 ### `adapters/antigravity/plugin.json` Contract
 Use **only** Antigravity's supported top-level manifest keys (unknown fields are silently discarded):
-- `name`: `"crsi-sim"`
-- `displayName`: `"CRSI + Self-Improvement Memory"`
+- `name`: `"sim-harness"`
+- `displayName`: `"SIM Harness (CRSI + Self-Improvement Memory)"`
 - `description`: Concise description of portable, project-scoped continual harness & tool improvement with SIM.
 - `version`: `"0.1.0"`
 - `suggestedPrompts`: 3 starter prompts (`/crsi init`, `/crsi`, `/crsi audit`).
@@ -144,7 +144,7 @@ targets:
     agents_md_file: "AGENTS.md"           # Managed inside <!-- CRSI:START --> ... <!-- CRSI:END -->
     sync_agents_md: false                 # Opt-in true to auto-update root AGENTS.md on apply
     skills_dir: ".agents/skills"          # Shared open SKILL.md directory
-    gates_dir: ".crsi/harness/gates"      # Read directly by dsh-plugin-crsi-sim
+    gates_dir: ".crsi/harness/gates"      # Read directly by dsh-plugin-sim-harness
 
 paths:
   capability_tools_dir: "tools"           # Project-tracked dir for JIT capability CLIs
@@ -392,6 +392,15 @@ Encode all 8 rules from Appendix D.2 of arXiv:2611.18856, plus Rule 9 for capabi
 3. **Shared `AGENTS.md` + `.agents/skills/`:**
    - DSH reads `AGENTS.md` and open `SKILL.md` files directly, so evolved shared rules and JIT capability tools work seamlessly across both Antigravity and DSH.
 
+### 8.3 Extending to Any Additional Harness (Claude Code, Codex CLI, Gemini CLI, Cursor, OpenCode, etc.)
+To keep `core/` permanently harness-agnostic, **do not hardcode** a fixed two-harness enum in `sim_store.py`, `signals.py`, or `harness_vcs.py`:
+- `harness` and `scope` fields accept `"shared"` or any lowercase harness slug (e.g., `"antigravity"`, `"dsh"`, `"claude-code"`, `"codex"`, `"cursor"`).
+- `harness_vcs.py` syncs declaratively from the `targets.<name>` map in `crsi.yaml` using three generic target sync primitives:
+  1. `rules_file` (managed standalone file like `.agents/rules/crsi-evolved.md`),
+  2. `fenced_markdown_file` (managed `<!-- CRSI:START --> ... <!-- CRSI:END -->` block inside `AGENTS.md`, `CLAUDE.md`, etc.),
+  3. `skills_dir` (open-standard `SKILL.md` directories) and optional `hooks_file` / `gates_dir`.
+- Adding a future harness requires only a new `adapters/<harness>/` directory (hook/plugin glue calling `core/crsi_cli.py` + optional runner wrapper) and a `targets.<harness>` entry in `crsi.yaml`.
+
 ---
 
 ## 9. Unified CLI & `/crsi` Command Interface
@@ -419,7 +428,7 @@ Both `core/crsi_cli.py` (callable directly by humans, DSH, or Antigravity script
    - `adapters/antigravity/plugin.json` validates strictly against Antigravity's allowed top-level fields.
    - `adapters/antigravity/hooks.json` matches Antigravity's `PostToolUse`, `SessionStart`, and `Stop` schemas.
    - `adapters/dsh/package.json` and `adapters/dsh/src/index.ts` are well-formed TypeScript with isolated Cordis bindings and a working `adapters/dsh/skills/crsi/SKILL.md`.
-   - `install.sh` cleanly symlinks `adapters/antigravity` to `~/.gemini/config/plugins/crsi-sim` (with `--uninstall` and `--dry-run`) and prints DSH setup instructions.
+   - `install.sh` cleanly symlinks `adapters/antigravity` to `~/.gemini/config/plugins/sim-harness` (with `--uninstall` and `--dry-run`) and prints DSH setup instructions.
 3. **Unit Tests (`pytest tests/`):**
    - `test_sim_store.py`: Creating problems, appending attempts with `harness` + `model` provenance, deterministic root-cause merging & `aliases`, `kind`/`scope` filtering, and `real_world_outcome` backfilling.
    - `test_harness_vcs.py`: Initializing `.crsi/harness/.git`, `.git/info/exclude` idempotency, committing snapshots, safe Antigravity `hooks.json` namespace merging (preserving user hooks), safe `AGENTS.md` fenced-block syncing (preserving user prose outside `<!-- CRSI:START/END -->`), and clean rollback across all enabled targets.
