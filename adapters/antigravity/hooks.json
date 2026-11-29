@@ -1,0 +1,11 @@
+{
+  "sim-harness": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 -S ./hooks/stop.py",
+        "timeout": 10
+      }
+    ]
+  }
+}

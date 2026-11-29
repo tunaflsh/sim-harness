@@ -1,0 +1,11 @@
+{
+  "name": "sim-harness",
+  "displayName": "SIM Harness",
+  "description": "Portable SIM ledger (evaluated hypotheses & fixes) and tool-to-skill enforcement via AGENTS.md across harnesses.",
+  "version": "0.1.0",
+  "suggestedPrompts": [
+    "/sim init — configure SIM ledger, AGENTS.md sync, and tool rules for this project",
+    "/sim log — record a tested hypothesis or fix into the SIM ledger",
+    "/sim check — verify all project tools have SKILL.md docs"
+  ]
+}

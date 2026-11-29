@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""``sim`` shim: put ``<sim-harness>/bin`` on PATH (or symlink this file) to get ``sim``."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+
+from core.sim_cli import main  # noqa: E402
+
+sys.exit(main())
