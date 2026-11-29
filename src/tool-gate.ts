@@ -1,0 +1,596 @@
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+import { loadConfig, SimError, type SimConfig } from "./config.js";
+
+export const SCRIPT_EXTENSIONS = new Set([
+  ".py",
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".fish",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".ts",
+  ".mts",
+  ".cts",
+  ".rb",
+  ".pl",
+  ".ps1",
+  ".lua",
+  ".php",
+  ".r",
+  ".jl",
+  ".tcl",
+  ".awk",
+  ".bat",
+  ".cmd",
+]);
+
+export const IGNORED_NAMES = new Set(["__pycache__", "__init__.py", "node_modules", "LICENSE", "Makefile"]);
+export const IGNORED_SUFFIXES = [".md", ".pyc", ".pyo", ".swp", ".swo", ".bak", ".orig", ".tmp", "~"];
+export const SKILL_FILE = "SKILL.md";
+
+export interface ToolStatus {
+  name: string;
+  path: string; // relative to project root, posix separators
+  skill_path: string; // relative to project root, posix separators
+  ok: boolean;
+  problem: string; // "" | "missing SKILL.md" | "invalid SKILL.md: ..."
+  description: string;
+}
+
+export interface ToolReportDict {
+  ok: boolean;
+  enabled: boolean;
+  staged: boolean;
+  tools_dir: string;
+  skills_dir: string;
+  tools: ToolStatus[];
+}
+
+export class ToolReport {
+  readonly enabled: boolean;
+  readonly staged: boolean;
+  readonly tools_dir: string;
+  readonly skills_dir: string;
+  readonly tools: ToolStatus[];
+
+  constructor(opts: {
+    enabled: boolean;
+    tools_dir: string;
+    skills_dir: string;
+    staged?: boolean;
+    tools?: ToolStatus[];
+  }) {
+    this.enabled = opts.enabled;
+    this.staged = Boolean(opts.staged);
+    this.tools_dir = opts.tools_dir;
+    this.skills_dir = opts.skills_dir;
+    this.tools = opts.tools ? [...opts.tools] : [];
+  }
+
+  get ok(): boolean {
+    return this.tools.every((t) => t.ok);
+  }
+
+  get registered(): ToolStatus[] {
+    return this.tools.filter((t) => t.ok);
+  }
+
+  get failing(): ToolStatus[] {
+    return this.tools.filter((t) => !t.ok);
+  }
+
+  failureMessage(): string {
+    const bad = this.failing;
+    if (bad.length === 0) {
+      return "";
+    }
+    const names = bad
+      .map((t) => (t.problem === "missing SKILL.md" ? t.name : `${t.name} (${t.problem})`))
+      .join(", ");
+    return (
+      `Undocumented tool(s) in ${this.tools_dir}/: ${names}. ` +
+      `Add ${this.skills_dir}/<name>/SKILL.md (with name + description frontmatter) before committing.`
+    );
+  }
+
+  toDict(): ToolReportDict {
+    return {
+      ok: this.ok,
+      enabled: this.enabled,
+      staged: this.staged,
+      tools_dir: this.tools_dir,
+      skills_dir: this.skills_dir,
+      tools: this.tools.map((t) => ({ ...t })),
+    };
+  }
+}
+
+// --------------------------------------------------------------------------- frontmatter
+
+const DOUBLE_ESCAPES: Record<string, string> = {
+  "\\": "\\",
+  '"': '"',
+  n: "\n",
+  t: "\t",
+  r: "\r",
+};
+
+function parseQuoted(value: string): string | null {
+  const quote = value[0];
+  if (quote === '"') {
+    const chars: string[] = [];
+    let i = 1;
+    const n = value.length;
+    while (i < n) {
+      const ch = value[i];
+      if (ch === "\\" && i + 1 < n) {
+        const nxt = value[i + 1];
+        chars.push(DOUBLE_ESCAPES[nxt] ?? "\\" + nxt);
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        const tail = value.slice(i + 1).trimStart();
+        if (!tail || tail.startsWith("#")) {
+          return chars.join("");
+        }
+        return null;
+      }
+      chars.push(ch);
+      i += 1;
+    }
+    return null;
+  }
+
+  if (quote === "'") {
+    const chars: string[] = [];
+    let i = 1;
+    const n = value.length;
+    while (i < n) {
+      const ch = value[i];
+      if (ch === "'") {
+        if (i + 1 < n && value[i + 1] === "'") {
+          chars.push("'");
+          i += 2;
+          continue;
+        }
+        const tail = value.slice(i + 1).trimStart();
+        if (!tail || tail.startsWith("#")) {
+          return chars.join("");
+        }
+        return null;
+      }
+      chars.push(ch);
+      i += 1;
+    }
+    return null;
+  }
+
+  return null;
+}
+
+function unquote(raw: string): string {
+  let value = raw.trim();
+  if (value.startsWith("'") || value.startsWith('"')) {
+    const parsed = parseQuoted(value);
+    if (parsed !== null) {
+      return parsed;
+    }
+  }
+  const commentIdx = value.indexOf(" #");
+  if (commentIdx !== -1) {
+    value = value.slice(0, commentIdx).trimEnd();
+  }
+  return value;
+}
+
+/**
+ * Parse the leading `---` YAML frontmatter block (flat `key: value` subset).
+ * Supports plain/quoted scalars (including multi-line plain scalars and trailing
+ * comments) and `|` / `>` block scalars. Returns `null` if missing or unterminated.
+ */
+export function parseFrontmatter(input: string): Record<string, string> | null {
+  const text = input.startsWith("\ufeff") ? input.slice(1) : input;
+  const lines = text.split(/\r?\n/);
+  if (lines.length === 0 || lines[0].trim() !== "---") {
+    return null;
+  }
+  let end = -1;
+  for (let i = 1; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (t === "---" || t === "...") {
+      end = i;
+      break;
+    }
+  }
+  if (end === -1) {
+    return null;
+  }
+
+  const body = lines.slice(1, end);
+  const out: Record<string, string> = {};
+  let i = 0;
+  while (i < body.length) {
+    const line = body[i];
+    i += 1;
+    if (!line.trim() || line.trimStart().startsWith("#") || /^\s/.test(line)) {
+      continue;
+    }
+    const colon = line.indexOf(":");
+    if (colon === -1) {
+      continue;
+    }
+    const key = line.slice(0, colon).trim();
+    const rest = line.slice(colon + 1).trim();
+    let value: string;
+
+    if (rest.startsWith("|") || rest.startsWith(">")) {
+      const folded = rest[0] === ">";
+      const block: string[] = [];
+      while (i < body.length && (!body[i].trim() || /^\s/.test(body[i]))) {
+        block.push(body[i].trim());
+        i += 1;
+      }
+      value = folded ? block.filter(Boolean).join(" ") : block.join("\n").trim();
+    } else if (rest === "") {
+      const block: string[] = [];
+      while (i < body.length && /^\s/.test(body[i]) && body[i].trim()) {
+        if (body[i].trimStart().startsWith("#")) {
+          break;
+        }
+        block.push(body[i].trim());
+        i += 1;
+      }
+      value = block.join(" ");
+    } else if ((rest.startsWith("'") || rest.startsWith('"')) && parseQuoted(rest) !== null) {
+      value = unquote(rest);
+    } else {
+      const parts = [rest];
+      while (i < body.length && /^\s/.test(body[i]) && body[i].trim()) {
+        if (body[i].trimStart().startsWith("#")) {
+          break;
+        }
+        parts.push(body[i].trim());
+        i += 1;
+      }
+      value = unquote(parts.join(" "));
+    }
+
+    out[key] = value.trim();
+  }
+  return out;
+}
+
+export function validateSkill(
+  skillPath: string,
+  expectedName: string,
+): { ok: boolean; problem: string; description: string } {
+  let st: fs.Stats;
+  try {
+    st = fs.statSync(skillPath);
+  } catch {
+    return { ok: false, problem: "missing SKILL.md", description: "" };
+  }
+  if (!st.isFile()) {
+    return { ok: false, problem: "missing SKILL.md", description: "" };
+  }
+
+  let text: string;
+  try {
+    text = fs.readFileSync(skillPath, "utf8");
+  } catch (err) {
+    return {
+      ok: false,
+      problem: `invalid SKILL.md: unreadable (${(err as Error).name})`,
+      description: "",
+    };
+  }
+
+  const fm = parseFrontmatter(text);
+  if (fm === null) {
+    return { ok: false, problem: "invalid SKILL.md: missing --- frontmatter", description: "" };
+  }
+
+  const name = (fm.name ?? "").trim();
+  const desc = (fm.description ?? "").trim();
+  const missing: string[] = [];
+  if (!name) missing.push("name");
+  if (!desc) missing.push("description");
+  if (missing.length > 0) {
+    return { ok: false, problem: `invalid SKILL.md: missing ${missing.join(" + ")}`, description: desc };
+  }
+  if (name !== expectedName) {
+    return {
+      ok: false,
+      problem: `invalid SKILL.md: name '${name}' != '${expectedName}'`,
+      description: desc,
+    };
+  }
+  return { ok: true, problem: "", description: desc };
+}
+
+// --------------------------------------------------------------------------- glob & discovery
+
+function globToRegExp(pattern: string): RegExp {
+  let regex = "^";
+  let i = 0;
+  const n = pattern.length;
+  while (i < n) {
+    const ch = pattern[i];
+    i += 1;
+    if (ch === "*") {
+      regex += ".*";
+    } else if (ch === "?") {
+      regex += ".";
+    } else if (ch === "[") {
+      let j = i;
+      if (j < n && (pattern[j] === "!" || pattern[j] === "^")) {
+        j += 1;
+      }
+      if (j < n && pattern[j] === "]") {
+        j += 1;
+      }
+      while (j < n && pattern[j] !== "]") {
+        j += 1;
+      }
+      if (j >= n) {
+        regex += "\\[";
+      } else {
+        let stuff = pattern.slice(i, j).replace(/\\/g, "\\\\");
+        if (stuff.startsWith("!")) {
+          stuff = "^" + stuff.slice(1);
+        }
+        regex += `[${stuff}]`;
+        i = j + 1;
+      }
+    } else {
+      regex += ch.replace(/[.+^${}()|\\]/g, "\\$&");
+    }
+  }
+  regex += "$";
+  return new RegExp(regex);
+}
+
+function isIgnored(name: string, ignoreGlobs: string[]): boolean {
+  if (name.startsWith(".") || IGNORED_NAMES.has(name)) {
+    return true;
+  }
+  if (name.toUpperCase().startsWith("README") || IGNORED_SUFFIXES.some((s) => name.endsWith(s))) {
+    return true;
+  }
+  return ignoreGlobs.some((pat) => globToRegExp(pat).test(name));
+}
+
+function isExecutable(st: fs.Stats): boolean {
+  return Boolean(st.mode & 0o111);
+}
+
+function hasShebang(filePath: string): boolean {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(filePath, "r");
+    const buf = Buffer.alloc(2);
+    const bytes = fs.readSync(fd, buf, 0, 2, 0);
+    return bytes === 2 && buf[0] === 0x23 && buf[1] === 0x21; // "#!"
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+function isToolFile(filePath: string, st: fs.Stats): boolean {
+  if (isExecutable(st)) {
+    return true;
+  }
+  const ext = path.extname(filePath).toLowerCase();
+  if (SCRIPT_EXTENSIONS.has(ext)) {
+    return true;
+  }
+  return hasShebang(filePath);
+}
+
+function isToolDir(dirPath: string): boolean {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dirPath, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  for (const e of entries) {
+    if (e.name.startsWith(".")) {
+      continue;
+    }
+    const full = path.join(dirPath, e.name);
+    let st: fs.Stats;
+    try {
+      st = fs.statSync(full);
+    } catch {
+      continue;
+    }
+    if (!st.isFile()) {
+      continue;
+    }
+    if (e.name === "__main__.py" || isExecutable(st)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function toolName(entry: string): string {
+  const ext = path.extname(entry);
+  if (ext && ext.length < entry.length) {
+    return entry.slice(0, -ext.length);
+  }
+  return entry;
+}
+
+export function getStagedToolEntries(root: string, toolsDir: string): Set<string> {
+  const inside = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+  if (inside.error || inside.status !== 0 || inside.stdout.trim() !== "true") {
+    throw new SimError("--staged requires a git repository");
+  }
+
+  const diff = spawnSync(
+    "git",
+    ["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--relative", "--", toolsDir],
+    {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 10_000,
+    },
+  );
+  if (diff.error || diff.status !== 0) {
+    const detail = diff.stderr?.trim() || diff.error?.message || "git diff --cached failed";
+    throw new SimError(`failed to inspect staged files: ${detail}`);
+  }
+
+  const prefix = toolsDir.replace(/\\/g, "/").replace(/\/+$/, "") + "/";
+  const entries = new Set<string>();
+  for (const rawPath of diff.stdout.split("\0")) {
+    if (!rawPath) continue;
+    const norm = rawPath.replace(/\\/g, "/");
+    if (!norm.startsWith(prefix)) continue;
+    const rest = norm.slice(prefix.length);
+    const topEntry = rest.split("/")[0];
+    if (topEntry) {
+      entries.add(topEntry);
+    }
+  }
+  return entries;
+}
+
+export function discoverTools(
+  root: string,
+  cfg: SimConfig,
+  onlyEntries?: Set<string>,
+): Array<{ name: string; relPath: string }> {
+  const toolsDir = cfg.tools_dir || "";
+  if (!toolsDir) {
+    return [];
+  }
+  const absDir = path.join(root, toolsDir);
+  let dirEntries: fs.Dirent[];
+  try {
+    if (!fs.statSync(absDir).isDirectory()) {
+      return [];
+    }
+    dirEntries = fs.readdirSync(absDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  dirEntries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const ignore = cfg.tools_ignore ?? [];
+  const found: Array<{ name: string; relPath: string }> = [];
+
+  for (const entry of dirEntries) {
+    if (onlyEntries && !onlyEntries.has(entry.name)) {
+      continue;
+    }
+    if (isIgnored(entry.name, ignore)) {
+      continue;
+    }
+    const full = path.join(absDir, entry.name);
+    let st: fs.Stats;
+    try {
+      st = fs.statSync(full);
+    } catch {
+      // dangling symlink etc.
+      continue;
+    }
+    let name: string;
+    if (st.isDirectory()) {
+      if (!isToolDir(full)) {
+        continue;
+      }
+      name = entry.name;
+    } else if (st.isFile()) {
+      if (!isToolFile(full, st)) {
+        continue;
+      }
+      name = toolName(entry.name);
+    } else {
+      continue;
+    }
+    found.push({ name, relPath: `${toolsDir}/${entry.name}` });
+  }
+
+  return found;
+}
+
+export interface CheckToolsOptions {
+  staged?: boolean;
+}
+
+export function checkTools(root: string, cfg?: SimConfig, options: CheckToolsOptions = {}): ToolReport {
+  const config = cfg ?? loadConfig(root);
+  const toolsDir = config.tools_dir || "";
+  const skillsDir = config.skills_dir || ".agents/skills";
+  const staged = Boolean(options.staged);
+  const report = new ToolReport({
+    enabled: Boolean(toolsDir),
+    staged,
+    tools_dir: toolsDir,
+    skills_dir: skillsDir,
+  });
+
+  if (!toolsDir) {
+    return report;
+  }
+
+  const onlyEntries = staged ? getStagedToolEntries(root, toolsDir) : undefined;
+  for (const { name, relPath } of discoverTools(root, config, onlyEntries)) {
+    const skillRel = `${skillsDir}/${name}/${SKILL_FILE}`;
+    const res = validateSkill(path.join(root, skillRel), name);
+    report.tools.push({
+      name,
+      path: relPath,
+      skill_path: skillRel,
+      ok: res.ok,
+      problem: res.problem,
+      description: res.description,
+    });
+  }
+  return report;
+}
+
+export function formatToolReport(report: ToolReport): string {
+  if (!report.enabled) {
+    return "Tool gate disabled (tools_dir is empty).";
+  }
+  if (report.tools.length === 0) {
+    return report.staged
+      ? `OK: no staged tools in ${report.tools_dir}/.`
+      : `OK: no tools found in ${report.tools_dir}/.`;
+  }
+  const lines: string[] = [];
+  for (const t of report.tools) {
+    const mark = t.ok ? "ok  " : "FAIL";
+    const detail = t.ok ? t.skill_path : `${t.problem} -> expected ${t.skill_path}`;
+    lines.push(`[${mark}] ${t.path}: ${detail}`);
+  }
+  if (report.ok) {
+    const scope = report.staged ? "staged tool(s)" : "tool(s)";
+    lines.push(`OK: all ${report.tools.length} ${scope} in ${report.tools_dir}/ have a valid SKILL.md.`);
+  } else {
+    lines.push(report.failureMessage());
+  }
+  return lines.join("\n");
+}

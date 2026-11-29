@@ -1,0 +1,5 @@
+# Cordis / DSH bundle composition patch for sim-harness
+# Registers the sim-harness plugin (which exposes skills/sim/SKILL.md) into a DSH profile.
+- insert:
+    - id: sim-harness
+      name: sim-harness

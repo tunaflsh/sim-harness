@@ -1,0 +1,250 @@
+import * as assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { test } from "node:test";
+
+import { defaultConfig, loadConfig, SimError, validateConfig, writeConfig } from "../src/config.js";
+import * as led from "../src/ledger.js";
+import * as tg from "../src/tool-gate.js";
+import { assertOk, copyToyProject, gitAvailable, initGitRepo, makeSkill, makeTempDir, makeTool, rmDir, runCliSync } from "./helpers.js";
+
+function setupProj(dir: string): void {
+  writeConfig(dir, defaultConfig("demo"));
+}
+
+function checkWith(dir: string, overrides: Record<string, unknown> = {}): tg.ToolReport {
+  const cfg = validateConfig({ ...loadConfig(dir), ...overrides });
+  return tg.checkTools(dir, cfg);
+}
+
+test("no tools dir is ok", (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmDir(dir));
+  setupProj(dir);
+  const report = checkWith(dir);
+  assert.equal(report.ok, true);
+  assert.deepEqual(report.tools, []);
+  assert.equal(report.enabled, true);
+});
+
+test("missing SKILL.md detected then fixed", (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmDir(dir));
+  setupProj(dir);
+
+  makeTool(dir, "capture-frame.sh");
+  let report = checkWith(dir);
+  assert.equal(report.ok, false);
+  assert.equal(report.tools.length, 1);
+  const [tool] = report.tools;
+  assert.equal(tool.name, "capture-frame");
+  assert.equal(tool.path, "tools/capture-frame.sh");
+  assert.equal(tool.skill_path, ".agents/skills/capture-frame/SKILL.md");
+  assert.equal(tool.problem, "missing SKILL.md");
+  assert.ok(report.failureMessage().includes("Undocumented tool(s) in tools/: capture-frame."));
+
+  makeSkill(dir, "capture-frame", "Capture frame & diff against reference");
+  report = checkWith(dir);
+  assert.equal(report.ok, true);
+  assert.equal(report.registered[0].description, "Capture frame & diff against reference");
+});
+
+test("invalid and valid YAML frontmatter variants", (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmDir(dir));
+  setupProj(dir);
+  makeTool(dir, "t.py", "print(1)\n");
+
+  const invalidCases: Array<[string, string]> = [
+    ["# no frontmatter\n", "invalid SKILL.md: missing --- frontmatter"],
+    ["---\nname: t\n", "invalid SKILL.md: missing --- frontmatter"],
+    ["---\nname: t\n---\n", "invalid SKILL.md: missing description"],
+    ["---\ndescription: does t\n---\n", "invalid SKILL.md: missing name"],
+    ["---\nname: ''\ndescription:\n---\n", "invalid SKILL.md: missing name + description"],
+    ["---\nname: other\ndescription: d\n---\n", "invalid SKILL.md: name 'other' != 't'"],
+  ];
+
+  for (const [fm, expectedProblem] of invalidCases) {
+    makeSkill(dir, "t", "", { frontmatter: fm });
+    const [tool] = checkWith(dir).tools;
+    assert.equal(tool.ok, false);
+    assert.equal(tool.problem, expectedProblem);
+  }
+
+  const validCases: Array<[string, string]> = [
+    ['---\nname: "t"\ndescription: "Quoted: with colon"\n---\n', "Quoted: with colon"],
+    ['---\nname: "t" # trailing comment\ndescription: "Fix #42" # comment\n---\n', "Fix #42"],
+    ["---\nname: 't' # comment\ndescription: 'it''s #1' # trailing\n---\n", "it's #1"],
+    ['---\nname: t\ndescription: "path\\\\to\\\\file and \\"quote\\""\n---\n', 'path\\to\\file and "quote"'],
+    ["---\nname: 't'\ndescription: 'it''s fine'\n---\n", "it's fine"],
+    ["---\nname: t\ndescription: >\n  Folded line one\n  line two\n---\n", "Folded line one line two"],
+    ["---\nname: t\ndescription: |\n  Literal\n  block\n---\n", "Literal\nblock"],
+    ["---\nname: t\ndescription: Multi-line plain\n  continuation line\n---\n", "Multi-line plain continuation line"],
+    ["\ufeff---\nname: t # comment\ndescription: plain\nmetadata:\n  k: v\n---\n", "plain"],
+  ];
+
+  for (const [fm, expectedDesc] of validCases) {
+    makeSkill(dir, "t", "", { frontmatter: fm });
+    const [tool] = checkWith(dir).tools;
+    assert.equal(tool.ok, true, tool.problem);
+    assert.equal(tool.description, expectedDesc);
+  }
+});
+
+test("ignores non-tool files and detects by exec bit, extension, shebang, and package dir", (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmDir(dir));
+  setupProj(dir);
+
+  makeTool(dir, "README.md", "# docs\n", { executable: true });
+  makeTool(dir, "readme", "docs\n", { executable: true });
+  makeTool(dir, "notes.md", "x\n", { executable: false });
+  makeTool(dir, ".hidden.sh", "#!/bin/sh\n", { executable: true });
+  makeTool(dir, "__init__.py", "", { executable: false });
+  makeTool(dir, "data.csv", "a,b\n", { executable: false });
+  makeTool(dir, "helper.pyc", "x", { executable: false });
+  makeTool(dir, "backup.sh~", "x", { executable: true });
+  fs.mkdirSync(path.join(dir, "tools", "__pycache__"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "tools", "assets"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "tools", "assets", "img.png"), "x");
+  fs.symlinkSync(path.join(dir, "nowhere"), path.join(dir, "tools", "ghost.sh"));
+
+  assert.deepEqual(checkWith(dir).tools, []);
+
+  makeTool(dir, "by-exec", "binary-ish\n", { executable: true });
+  makeTool(dir, "by-ext.py", "print(1)\n", { executable: false });
+  makeTool(dir, "by-shebang", "#!/usr/bin/env python3\n", { executable: false });
+  const pkg = path.join(dir, "tools", "pkgtool");
+  fs.mkdirSync(pkg, { recursive: true });
+  fs.writeFileSync(path.join(pkg, "__main__.py"), "print(1)\n");
+  const bundle = path.join(dir, "tools", "bundle");
+  fs.mkdirSync(bundle, { recursive: true });
+  fs.writeFileSync(path.join(bundle, "run"), "#!/bin/sh\n");
+  fs.chmodSync(path.join(bundle, "run"), 0o755);
+
+  assert.deepEqual(
+    checkWith(dir).tools.map((x) => x.name),
+    ["bundle", "by-exec", "by-ext", "by-shebang", "pkgtool"],
+  );
+});
+
+test("tools_ignore globs, disabled gate, custom dirs, and summary rendering", (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmDir(dir));
+  setupProj(dir);
+
+  makeTool(dir, "common_lib.py", "x = 1\n", { executable: false });
+  makeTool(dir, "real.sh");
+  assert.deepEqual(
+    checkWith(dir, { tools_ignore: ["common_*"] }).tools.map((x) => x.name),
+    ["real"],
+  );
+
+  const disabled = checkWith(dir, { tools_dir: "" });
+  assert.equal(disabled.ok, true);
+  assert.equal(disabled.enabled, false);
+  assert.ok(tg.formatToolReport(disabled).includes("disabled"));
+
+  makeTool(dir, "x.sh", "#!/bin/sh\n", { toolsDir: "scripts" });
+  makeSkill(dir, "x", "Custom tool", { skillsDir: "docs/skills" });
+  const custom = checkWith(dir, { tools_dir: "scripts", skills_dir: "docs/skills" });
+  assert.equal(custom.ok, true);
+  assert.equal(custom.tools[0].skill_path, "docs/skills/x/SKILL.md");
+
+  makeSkill(dir, "real", "Real tool");
+  const cfg = loadConfig(dir);
+  const summary = led.renderSummary(led.newLedger(), cfg, tg.checkTools(dir, cfg));
+  assert.ok(summary.includes("### Registered Tools (`tools/` -> `.agents/skills/`)"));
+  assert.ok(summary.includes("- `tools/real.sh` — Real tool (`.agents/skills/real/SKILL.md`)"));
+  assert.ok(summary.includes("- `tools/common_lib.py` — ⚠ UNDOCUMENTED (missing SKILL.md)"));
+});
+
+test("check-tools --staged ignores unstaged WIP tools and checks only staged tools", (t) => {
+  if (!gitAvailable()) {
+    t.skip("git not installed");
+    return;
+  }
+  const dir = makeTempDir();
+  t.after(() => rmDir(dir));
+  copyToyProject(dir, true);
+  assertOk(runCliSync(dir, ["init"]));
+
+  // Baseline commit
+  spawnSync("git", ["add", "."], { cwd: dir, encoding: "utf8" });
+  spawnSync("git", ["commit", "-q", "-m", "initial"], { cwd: dir, encoding: "utf8" });
+
+  // Leave an undocumented WIP script unstaged in tools/ while staging an unrelated src/ change
+  makeTool(dir, "wip-scratch.py", "print('wip')\n");
+  fs.appendFileSync(path.join(dir, "src", "app.py"), "\n# unrelated edit\n", "utf8");
+  spawnSync("git", ["add", "src/app.py"], { cwd: dir, encoding: "utf8" });
+
+  // Unstaged check fails on wip-scratch.py, but --staged passes!
+  assert.equal(runCliSync(dir, ["check-tools", "--no-sync"]).status, 1);
+  const stagedClean = assertOk(runCliSync(dir, ["check-tools", "--staged", "--strict"]));
+  assert.match(stagedClean.stdout, /OK: no staged tools in tools\//);
+
+  // Now stage a NEW undocumented tool -> --staged MUST fail (while still ignoring unstaged wip-scratch.py)
+  makeTool(dir, "new-tool.sh");
+  spawnSync("git", ["add", "tools/new-tool.sh"], { cwd: dir, encoding: "utf8" });
+  const stagedFail = runCliSync(dir, ["check-tools", "--staged", "--strict", "--json"]);
+  assert.equal(stagedFail.status, 1);
+  const report = JSON.parse(stagedFail.stdout) as tg.ToolReportDict;
+  assert.equal(report.ok, false);
+  assert.equal(report.staged, true);
+  assert.deepEqual(
+    report.tools.map((x) => x.name),
+    ["new-tool"],
+  );
+
+  // Add SKILL.md for new-tool -> --staged passes even though wip-scratch.py is still undocumented!
+  makeSkill(dir, "new-tool", "Documented staged tool");
+  const stagedPass = assertOk(runCliSync(dir, ["check-tools", "--staged", "--strict"]));
+  assert.match(stagedPass.stdout, /OK: all 1 staged tool\(s\)/);
+
+  // Packaged tool dir staged via inner file
+  const pkg = path.join(dir, "tools", "pkgtool");
+  fs.mkdirSync(pkg, { recursive: true });
+  fs.writeFileSync(path.join(pkg, "__main__.py"), "print(1)\n");
+  spawnSync("git", ["add", "tools/pkgtool/__main__.py"], { cwd: dir, encoding: "utf8" });
+  const pkgFail = runCliSync(dir, ["check-tools", "--staged", "--strict", "--json"]);
+  assert.equal(pkgFail.status, 1);
+  assert.ok(JSON.parse(pkgFail.stdout).tools.some((x: tg.ToolStatus) => x.name === "pkgtool" && !x.ok));
+
+  // Staging deletion of an already-committed tool does NOT fail --staged
+  makeSkill(dir, "pkgtool", "Pkg tool");
+  spawnSync("git", ["add", "tools/", ".agents/"], { cwd: dir, encoding: "utf8" });
+  spawnSync("git", ["rm", "--cached", "-f", "tools/wip-scratch.py"], { cwd: dir, encoding: "utf8" });
+  spawnSync("git", ["commit", "-q", "-m", "add tools"], { cwd: dir, encoding: "utf8" });
+  spawnSync("git", ["rm", "-q", "tools/new-tool.sh"], { cwd: dir, encoding: "utf8" });
+  assertOk(runCliSync(dir, ["check-tools", "--staged", "--strict"]));
+});
+
+test("check-tools --staged outside git repository fails cleanly", (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmDir(dir));
+  setupProj(dir);
+  assert.throws(
+    () => tg.checkTools(dir, loadConfig(dir), { staged: true }),
+    (err: unknown) => err instanceof SimError && err.message.includes("--staged requires a git repository"),
+  );
+});
+
+test("check-tools --staged works on an unborn git repo with zero commits", (t) => {
+  if (!gitAvailable()) {
+    t.skip("git not installed");
+    return;
+  }
+  const dir = makeTempDir();
+  t.after(() => rmDir(dir));
+  initGitRepo(dir);
+  setupProj(dir);
+  makeTool(dir, "first.py", "print(1)\n");
+  spawnSync("git", ["add", "tools/first.py"], { cwd: dir, encoding: "utf8" });
+  const report = tg.checkTools(dir, loadConfig(dir), { staged: true });
+  assert.equal(report.ok, false);
+  assert.deepEqual(
+    report.tools.map((x) => x.name),
+    ["first"],
+  );
+});

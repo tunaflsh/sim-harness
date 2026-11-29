@@ -1,0 +1,50 @@
+{
+  "name": "sim-harness",
+  "version": "1.0.0",
+  "description": "Portable Self-Improvement Memory (SIM) ledger of evaluated hypotheses/fixes plus tools/ -> SKILL.md enforcement across coding-agent harnesses.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "sim": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "skills",
+    "plugin.json",
+    "cordis.patch.yml",
+    "README.md",
+    "DESIGN.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(fs => fs.chmodSync('dist/cli.js', 0o755))\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "pnpm run build && tsc -p tsconfig.test.json && node --test .test-dist/tests/*.test.js",
+    "prepare": "node -e \"import('node:fs').then(async fs => { const tsc = 'node_modules/typescript/bin/tsc'; if (fs.existsSync(tsc)) { const { execFileSync } = await import('node:child_process'); execFileSync(process.execPath, [tsc, '-p', 'tsconfig.json'], { stdio: 'inherit' }); fs.chmodSync('dist/cli.js', 0o755); } else if (fs.existsSync('dist/cli.js')) { fs.chmodSync('dist/cli.js', 0o755); } else { throw new Error('dist/cli.js missing and typescript is not installed'); } })\""
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "skills": [
+      "./skills"
+    ]
+  },
+  "cordis": {
+    "plugin": "./dist/index.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}

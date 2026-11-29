@@ -1,90 +1,91 @@
-# `sim-harness`: Portable SIM Ledger & Tool-Skill Gate
+# `sim-harness`: Portable SIM Ledger & Tool-Skill Gate (v1)
 
-> **Inspired by:** Self-Improvement Memory (SIM) from Yu et al., *Self-Improvement Memory Enables Continual Recursive Self-Improvement* ([arXiv:2611.18856](https://arxiv.org/pdf/2611.18856), Nov 2026) — distilled for **human-in-the-loop** multi-session and multi-agent engineering across any harness.
+> **Inspired by:** Self-Improvement Memory (SIM) from Yu et al., *Self-Improvement Memory Enables Continual Recursive Self-Improvement* ([arXiv:2611.18856](https://arxiv.org/pdf/2611.18856), Nov 2026) — distilled for **human-in-the-loop**, multi-session, and multi-agent engineering across any coding-agent harness.
 
 ## 1. Purpose & Design Philosophy
 
-Long-running engineering projects fail in two recurring ways across sessions and subagents:
-1. **Repeating falsified attempts & regressing past fixes:** Chronological Git history (even when every experiment is committed) quickly grows too large to navigate, and fresh agents rarely pull history before retrying dead ends.
-2. **Rebuilding duplicate helper tools:** Agents write ad-hoc inspection, capture, or diff scripts without registering them as discoverable skills, so later agents rebuild the same tools.
+Long-running engineering projects fail in two recurring ways across sessions and parallel agents:
+1. **Repeating falsified attempts & regressing past fixes:** Chronological Git history quickly grows too large to navigate, and fresh agents rarely pull history before retrying dead ends.
+2. **Rebuilding duplicate helper tools:** Agents write ad-hoc inspection, capture, or diff scripts without documenting them as discoverable skills, so later agents rebuild the same tools.
 
-`sim-harness` solves both with **zero automated LLM outer loop, zero extra token burn, and minimal surface area**:
+`sim-harness` solves both with **zero runtime dependencies, zero automated LLM outer loop, and minimal surface area**:
 - **Evaluated evidence only:** SIM is *not* a TODO or issue tracker. Entries are created only when an attempt has actually been tested (`verdict`: `falsified | partial | fixed | regressed`), specifically to prevent **repetition** and **regression**.
-- **Pull-first briefing (`sim summary`) + size-capped push via `AGENTS.md`:** `sim summary` prints the authoritative, current SIM briefing + registered `tools/` index, and agents are told to run it at the start of every task and after compaction. The instruction travels on two channels: the `/sim` skill description (listed by the harness independently of `AGENTS.md`) and the first rule of a managed fenced block (`<!-- SIM:START --> ... <!-- SIM:END -->`) synced into `AGENTS.md` (and any other configured target like `.agents/rules/sim-harness.md` or `CLAUDE.md`). That block also carries a compact snapshot hard-capped at `push_max_chars`, so it works natively in **Antigravity, DSH (DeepSeek Harness), Codex CLI, Cursor, OpenCode** with no `SessionStart` or `PreInvocation` hooks, without being the reason a user's instruction file gets truncated (see §6.1).
-- **Adaptive Push-Index + Pull-Detail:** Small ledgers push in full; large ledgers never silently drop active problems—they expand recently active/focused entries and compress older ones to 1-line index entries (`sim show P#` pulls full details on demand).
-- **Project-adaptable (`/sim init`):** No hardcoded project presets. A brief interactive setup lets you tailor optional metadata fields, tool/skill directories, VCS mode, and `AGENTS.md` sync targets to any concrete project.
-- **Tool → `SKILL.md` enforcement:** A deterministic checker (`check-tools`) + optional Antigravity `Stop` hook ensures reusable scripts in `tools/` always get a matching `.agents/skills/<name>/SKILL.md`.
+- **Problem model without arbitrary `status`:** Matching arXiv:2611.18856, problems carry only `archived: boolean` (default `false`) toggled explicitly via `sim archive P#` / `sim unarchive P#`. Logging against an archived problem fails with a clear hint unless `--reopen` is passed. All non-archived problems rank equally in briefings by `--focus` → `--tag` → most recently updated (`updated_at`), displaying verdict counts (`2 falsified, 1 fixed`).
+- **Cache-friendly pull-first briefing (`sim summary`) + optional size-capped push via peer instruction files:** `sim summary` prints the authoritative, uncapped SIM briefing + registered `tools/` index. The "run `sim summary` first" instruction travels on two channels: the `/sim` skill description and the first rule of a managed fenced block (`<!-- SIM:START --> ... <!-- SIM:END -->`) synced into peer targets (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and/or `.agents/rules/`). Because editing always-on instruction files mid-session invalidates the LLM input prompt cache, `push_max_chars` defaults to `0` (a **100% static** pointer block with zero dynamic counts so writes never touch `AGENTS.md` after `sim init`); users can still opt into size-capped pushed snapshots via `--push-max-chars 6000` (and manual `sim sync` between sessions) (§6.1).
+- **Adaptive Push-Index + Pull-Detail:** Small ledgers push in full; large ledgers never silently drop non-archived problems in `sim summary`—they expand top-ranked entries and compress remaining ones to 1-line index entries (`sim show P#` pulls full detail on demand).
+- **Multi-agent file locking:** All mutating ledger and sync operations coordinate through `.sim/.lock` (with jittered retry, timeout, and race-safe stale-lock recovery) so parallel swarm/agent workers cannot clobber `next_id`, `ledger.json`, or synced instruction files.
+- **Harness-agnostic staged tool gate:** Instead of harness-specific `Stop` hooks (which race when another agent is mid-edit in `tools/`), enforcement runs via `sim check-tools --staged` and an idempotent Git `pre-commit` hook (`sim install-git-hook`) that inspects only staged files under `tools_dir`.
+- **Existing-project onboarding:** `sim import <batch.json> [--dry-run] [--archive-resolved]` and `/sim onboard` canonicalize existing repos' git history, notes, and scattered helper tools.
 
 ---
 
-## 2. Repository Layout
+## 2. Flat Single-Root Repository Layout
 
-Lives at `/home/tunaflsh/sim-harness`.
+One flat repository root installs cleanly across Antigravity, DSH/Cordis, pnpm/npm, and generic skill directories without nested adapter path traversal:
 
 ```text
-/home/tunaflsh/sim-harness/
-├── DESIGN.md                        # This specification
-├── README.md                        # Quickstart for Antigravity, DSH, and generic harnesses
-├── install.sh                       # Symlinks Antigravity plugin (--dry-run / --uninstall) + prints DSH/generic skill setup
-├── core/                            # Zero-dependency Python 3.10+ stdlib engine
-│   ├── __init__.py
-│   ├── config.py                    # Loads/writes <project>/.sim/config.json
-│   ├── ledger.py                    # Evaluated-only SIM ledger CRUD, dedup/merge/aliases, ruled_out rollups, adaptive summary
-│   ├── tool_gate.py                 # Deterministic check: tools/ scripts <-> .agents/skills/*/SKILL.md
-│   ├── sync.py                      # Declarative sync of managed <!-- SIM:START --> ... <!-- SIM:END --> blocks & standalone rules
-│   └── sim_cli.py                   # Unified CLI usable by humans and any harness
+sim-harness/
+├── package.json              # pnpm, bin: { sim: ./dist/cli.js }, zero runtime deps, DSH/Cordis metadata
+├── plugin.json               # Root Antigravity plugin manifest (strict allowed top-level fields)
+├── cordis.patch.yml          # DSH / Cordis bundle composition patch
+├── tsconfig.json             # Compiles src/ -> dist/ (clean zero-dependency ESM + .d.ts)
+├── tsconfig.test.json        # Compiles tests/ -> .test-dist/ for pnpm test
+├── DESIGN.md                 # This specification
+├── README.md                 # Multi-harness install & CLI quickstart
 ├── skills/
 │   └── sim/
-│       └── SKILL.md                 # Canonical open-standard /sim skill (works directly in DSH, Codex, Claude Code, Cursor, etc.)
-├── adapters/
-│   └── antigravity/                 # Symlinked to ~/.gemini/config/plugins/sim-harness
-│       ├── plugin.json              # Strict allowed top-level fields only
-│       ├── hooks.json               # Optional Stop hook enforcing tools/ -> SKILL.md
-│       ├── hooks/
-│       │   └── stop.py              # Strict <20ms no-op if .sim/ absent; checks tools/ on NO_TOOL_CALL
-│       └── skills/
-│           └── sim/SKILL.md         # Mirrors skills/sim/SKILL.md (verified in tests so it never drifts)
+│       └── SKILL.md          # Canonical open-standard /sim skill (init, onboard, log, check)
+├── src/                      # Zero-runtime-dependency TypeScript (Node.js 20+ built-ins only)
+│   ├── index.ts              # Public library exports + Cordis/DSH apply() entry
+│   ├── config.ts             # .sim/config.json load/validate/write, atomicWrite, .sim/.lock
+│   ├── ledger.ts             # Evaluated-only ledger CRUD, archive/--reopen, dedup/merge/aliases, ruled_out, import, summary
+│   ├── tool-gate.ts          # tools_dir <-> skills_dir/<name>/SKILL.md check, --staged git diff filter, YAML frontmatter
+│   ├── sync.ts               # Fenced/standalone sync, neutral 24KB/20k-token warnings, VCS mode, install-git-hook
+│   └── cli.ts                # Unified `sim` CLI (#!/usr/bin/env node)
+├── dist/                     # Pre-built zero-dependency ESM output (rebuilt on `prepare`)
 └── tests/
-    ├── test_ledger.py
-    ├── test_tool_gate.py
-    ├── test_sync.py
-    ├── test_antigravity_stop_hook.py
-    ├── test_cli_e2e.py
+    ├── helpers.ts
+    ├── ledger.test.ts
+    ├── import.test.ts
+    ├── lock.test.ts
+    ├── tool-gate.test.ts
+    ├── sync.test.ts
+    ├── cli-e2e.test.ts
+    ├── packaging.test.ts
     └── fixtures/
-        └── toy_project/             # Minimal git repo for end-to-end tests
+        └── toy_project/      # Minimal fixture for E2E CLI tests
 ```
 
-### `adapters/antigravity/plugin.json` Contract
-Use **only** Antigravity's supported top-level manifest keys:
+### Root `plugin.json` Contract
+Uses only strict top-level manifest keys validated by `agy plugin validate --strict .`:
 - `name`: `"sim-harness"`
 - `displayName`: `"SIM Harness"`
-- `description`: `"Portable SIM ledger (evaluated hypotheses & fixes) and tool-to-skill enforcement via AGENTS.md across harnesses."`
-- `version`: `"0.1.0"`
-- `suggestedPrompts`:
-  1. `"/sim init — configure SIM ledger, AGENTS.md sync, and tool rules for this project"`
-  2. `"/sim log — record a tested hypothesis or fix into the SIM ledger"`
-  3. `"/sim check — verify all project tools have SKILL.md docs"`
+- `description`: concise harness-neutral description
+- `version`: `"1.0.0"`
+- `suggestedPrompts`: up to 3 entries (`/sim init` / `/sim onboard`, `/sim log`, `/sim check`)
+
+### Root `package.json` & DSH/Cordis Contract
+- `"type": "module"`, `"bin": { "sim": "./dist/cli.js" }`, zero runtime `"dependencies"`.
+- `"dsh": { "bundle": { "patch": "./cordis.patch.yml" }, "skills": ["./skills"] }` and `"cordis": { "plugin": "./dist/index.js" }` so `dsh plugin add github:<owner>/sim-harness` and `pnpm add -g` work from the same repo root.
 
 ---
 
 ## 3. Interactive Project Adaptation (`/sim init`)
 
-Running `/sim init` walks through **4 brief tailoring questions** (or accepts flags in `sim_cli.py init`) and writes `.sim/config.json` + `.sim/ledger.json` + synced `AGENTS.md` instructions:
+Running `/sim init` (or `sim init -i` / flag-based `sim init`) walks through 4 brief questions and writes `.sim/config.json` + `.sim/ledger.json` + synced instruction targets:
 
-1. **Optional metadata fields:** Any project-specific `meta` keys worth tagging on problems (e.g., `reference`, `repro`, `metric`, `phase`)—default `[]` (just `tags[]` and `evidence[]` file pointers; no hardcoded presets).
+1. **Optional metadata fields:** Project-specific `meta` keys (e.g. `reference`, `repro`, `metric`, `phase`) — default `[]`.
 2. **Tools & skills convention:**
-   - `tools_dir` (default: `"tools"`, or `""` to disable),
-   - `skills_dir` (default: `".agents/skills"`),
-   - `tool_gate_mode`: `"enforce"` (Antigravity `Stop` hook blocks until new tool has a `SKILL.md`), `"warn"`, or `"off"`.
+   - `tools_dir` (default `"tools"`, or `""` to disable),
+   - `skills_dir` (default `".agents/skills"`),
+   - `tool_gate_mode`: `"enforce"`, `"warn"`, or `"off"`.
 3. **Summary & auto-sync settings:**
    - `summary_budget_chars`: soft budget (default `3500`) switching from full push to adaptive Push-Index + Pull-Detail compression,
-   - `push_max_chars`: **hard** cap (default `6000`) on each synced block; `0` pushes only the title + rules ("run `sim summary` first"), for projects whose `AGENTS.md` is already near a harness limit (§6.1),
-   - `auto_sync_on_write`: `true` (default — automatically re-syncs the managed briefing block whenever `log`, `rule-out`, `status`, `merge`, or `sync` runs).
-4. **VCS & sync targets:**
-   - `vcs_mode`: `"tracked"` (default — commit `.sim/` in project Git so all agents/sessions/machines share it) or `"local"` (adds `.sim/` to `.git/info/exclude`, never touching `.gitignore`).
-   - `sync_targets`: declarative list of files receiving the managed briefing + concise operating rules:
-     - Default: `[{"path": "AGENTS.md", "mode": "fenced"}]` (works natively in both **Antigravity** and **DSH**, preserving all hand-written prose outside `<!-- SIM:START --> ... <!-- SIM:END -->`).
-     - Optionally add `{"path": ".agents/rules/sim-harness.md", "mode": "standalone"}` or `{"path": "CLAUDE.md", "mode": "fenced"}`. For Antigravity, choose `AGENTS.md` **or** the rules file, not both: both are injected and count toward the same context limit.
+   - `push_max_chars`: **hard** cap (default `0` = 100% static pull-only pointer that preserves the LLM prompt cache across writes; set e.g. `6000` to opt into size-capped pushed snapshots, optionally with `--no-auto-sync` and manual `sim sync` between sessions),
+   - `auto_sync_on_write`: `true` (default — runs sync on `log`, `rule-out`, `archive`, `unarchive`, `merge`, `import`, or `sync`; under default `push_max_chars: 0` the managed block is static so targets stay strictly `"unchanged"` with zero disk writes after `sim init`).
+4. **VCS & peer sync targets:**
+   - `vcs_mode`: `"tracked"` (commit `.sim/`, default) or `"local"` (adds `.sim/` to `.git/info/exclude`, never touching `.gitignore`).
+   - `sync_targets`: peer instruction targets (`AGENTS.md:fenced` default; `CLAUDE.md:fenced`, `GEMINI.md:fenced`, `.agents/rules/sim-harness.md:standalone`).
 
 ---
 
@@ -94,9 +95,10 @@ Running `/sim init` walks through **4 brief tailoring questions** (or accepts fl
 <project>/
 ├── .sim/
 │   ├── config.json                  # Project-tailored settings
-│   └── ledger.json                  # Evaluated-only SIM ledger
-├── AGENTS.md                        # Managed briefing inside <!-- SIM:START --> ... <!-- SIM:END -->
-├── tools/                           # Reusable CLI-first project tools (usable by humans + all agents)
+│   ├── ledger.json                  # Evaluated-only SIM ledger
+│   └── .lock                        # Transient advisory lockfile during mutating operations
+├── AGENTS.md                        # Peer instruction file(s): AGENTS.md / CLAUDE.md / GEMINI.md / .agents/rules/
+├── tools/                           # Reusable CLI-first project tools
 └── .agents/
     └── skills/<tool>/SKILL.md       # Open-standard SKILL.md for every registered tool
 ```
@@ -119,7 +121,7 @@ Strictly stores **evaluated attempts** grouped by problem (`P#`), matching Appen
     {
       "id": "P1",
       "name": "Reflection pass output inverted and dark on case_04",
-      "status": "active",
+      "archived": false,
       "tags": ["vulkan", "reflections"],
       "meta": {
         "reference": "refs/case_04.png"
@@ -151,104 +153,71 @@ Strictly stores **evaluated attempts** grouped by problem (`P#`), matching Appen
 ```
 
 ### Ledger Invariants
-1. **No unattempted entries:** A problem `P#` is created only by `sim log` (with at least one evaluated attempt). Problem `status` is `"active"` (has falsified/partial/regressed attempts or active constraints to watch), `"resolved"` (fixed and stable, kept briefly to guard against regressions), or `"archived"` (omitted from default pushed briefing, still searchable via `show` / `find --include-archived`).
-2. **Concise by construction:** `hypothesis`, `change`, `predicted`, and `observed` are short 1–2 sentence summaries (soft warning > 280 chars). Raw logs, diffs, and captures are stored only as file-path pointers in `evidence[]`.
-3. **Distilled `ruled_out[]` rollups:** When one problem accumulates many falsified attempts, `sim rule-out P# "..."` records compact 1-line dead ends rendered in the briefing while full `attempts[]` stay intact for `sim show P#`.
-4. **Deterministic dedup & `aliases`:** Logging against a normalized duplicate problem name reuses the existing `P#`. `sim merge P4 P1` merges attempt histories chronologically and maps `"P4": "P1"` in `aliases`.
-5. **Harness & model provenance:** Free-form strings (no hardcoded enum).
+1. **No unattempted entries:** A problem `P#` is created only by `sim log` or `sim import` with at least one evaluated attempt.
+2. **Explicit archiving (`archived: boolean`):** There is no `status` field. Non-archived problems remain visible with their verdict counts until explicitly archived via `sim archive P#` (restored via `sim unarchive P#`). Logging against an archived problem fails with a clear hint unless `--reopen` is passed.
+3. **Concise by construction:** `hypothesis`, `change`, `predicted`, and `observed` are short 1–2 sentence summaries (soft warning > 280 chars). Raw logs/diffs/captures live as path pointers in `evidence[]`.
+4. **Distilled `ruled_out[]` rollups:** `sim rule-out P# "..."` records 1-line dead ends and marks prior falsified attempts as `distilled: true` so briefings stay compact while newer falsified attempts stay visible and full `attempts[]` remain intact for `sim show P#`.
+5. **Deterministic dedup & `aliases`:** Logging or importing a normalized duplicate name reuses the existing `P#`. `sim merge P4 P1` merges attempts chronologically and maps `"P4": "P1"` in `aliases`.
+6. **Optional audit provenance:** `harness` and `model` are strictly optional free-form strings (never required, omitted from compact briefings, shown in `sim show`).
+7. **Advisory multi-agent locking (`.sim/.lock`):** All mutating operations (`init`, `log`, `rule-out`, `archive`, `unarchive`, `merge`, `import`, `sync`, and syncing `check-tools`) acquire `.sim/.lock` with atomic `O_CREAT | O_EXCL`, jittered retry, timeout, and race-safe stale-lock recovery (dead local PID or expired mtime/age).
 
 ---
 
-## 6. Agent-First Briefing: Pulled via `sim summary`, Snapshot Synced into `AGENTS.md`
+## 6. Agent-First Briefing: Pulled via `sim summary`, Static Pointer (or Optional Snapshot) in Instruction Files
 
-`sim summary` (and the managed `<!-- SIM:START --> ... <!-- SIM:END -->` block in `AGENTS.md`) is optimized **agent-first**: terse, structured, low-token, and using **Push-Index + Pull-Detail** compression:
+All non-archived problems are ranked equally by:
+1. `--focus P#` (in requested order; focused archived problems are included),
+2. `--tag <t>` match,
+3. most recently updated (`updated_at` descending),
+4. highest `P#` ID descending.
 
-- **Fits within `summary_budget_chars`:** Full push of every non-archived problem's `ruled_out[]` / evaluated attempts + all registered `tools/`.
-- **Exceeds `summary_budget_chars`:** **Never silently drops an active problem.**
-  1. Most recently updated (or `--focus P#` / `--tag`) `active` problems expand with their `ruled_out[]` / attempts.
-  2. All remaining `active` / `resolved` (non-archived) problems compress to 1-line index entries (`P7 [active | tags | 5 falsified, 1 partial]: <name> -> sim show P7`), so the agent always knows evaluated history exists before touching that area.
-  3. All registered `tools/` always appear as 1-liners.
+Each header bracket shows `[tags | meta | verdict counts]` (plus `archived` if archived), e.g.:
+`- **P1** [vulkan, reflections | reference=refs/case_04.png | 2 falsified, 1 fixed]: Reflection pass output inverted and dark on case_04`
 
-`sim summary` output is the **pull path**: it is never cut by `push_max_chars`. The synced block is the **push path** and differs in two ways:
+- **Within `summary_budget_chars`:** Full push of every non-archived problem + registered tools.
+- **Over `summary_budget_chars`:** Push-Index + Pull-Detail. Top-ranked problems expand (capped to their 5 most recent non-distilled attempts); every remaining non-archived problem becomes a 1-line index entry (`-> sim show P#`).
+- **Static pointer mode (`push_max_chars: 0`, default):** Renders a **100% static** block containing only the title + rules leading with `PULL_RULE` ("Run `sim summary` first"), with **no** problem/tool entries and **no** dynamic `+N more problem(s)` or `+M more tool(s)` counts. After `sim init`, `syncTarget` is strictly `"unchanged"` on `sim log`, `sim rule-out`, `sim archive`, `sim unarchive`, `sim merge`, `sim import`, and tool additions — never rewriting `AGENTS.md` or changing its mtime.
+- **Opt-in pushed snapshot (`push_max_chars > 0`, e.g. `--push-max-chars 6000`):** Leads with `PULL_RULE` ("Run `sim summary` first") and enforces a hard character cap, sacrificing detail before coverage (expanded entries → lowest-priority index lines → tool lines) with explicit `+N more ... run sim summary` counts. Pair with `--no-auto-sync` and manual `sim sync` between sessions if you want snapshots without mid-session prompt-cache invalidation.
 
-- **Pull rule first:** its first rule tells the agent to run `sim summary` at the start of every task and after context compaction, because the snapshot may be capped, truncated, or missing.
-- **Hard cap `push_max_chars`:** after the soft-budget compression above, a block still over the cap loses content in this order: expanded entries (all but the top one, then that one too, leaving 1-line index entries for every problem) → lowest-priority index lines (resolved before active, older before newer) → tool lines. Each loss becomes an explicit count (`+N more problem(s), K active, not pushed here … run sim summary`), so nothing is dropped *silently*. Title + rules are always kept. With `push_max_chars: 0` the block is only the title, the rules, and the counts.
+### 6.1 Prompt-Cache Preservation & Harness-Neutral Instruction-File Limits
 
-### 6.1 Why pull-first: harness instruction-file limits
+Any edit to always-on instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/rules/*.md`) invalidates the LLM input prompt cache for the rest of the session. In addition, coding-agent harnesses commonly truncate individual instruction files beyond **24 KB (24,000 bytes)** and truncate or demote aggregate always-on instruction files beyond **~20,000 tokens** to file path pointers.
 
-Harnesses do not inject instruction files without limit. **Antigravity** truncates `AGENTS.md` above **24 KB**, and once the always-on context (AGENTS.md + rules) exceeds **~20k tokens** it replaces that content with path pointers. Other harnesses have similar caps. So:
-
-1. A block appended to a long `AGENTS.md` may never reach the agent, and an unbounded block could itself push the user's `AGENTS.md` over the limit and hide their own prose. The hard cap keeps sim-harness's share small and predictable.
-2. The "run `sim summary`" instruction must not live **only** inside that block. The `/sim` skill's `description` (listed by the harness separately from `AGENTS.md`) carries it too.
-3. `sim init`, `sim sync`, and any write that re-syncs a target print a stderr warning when a sync target exceeds 24 KB or when `AGENTS.md` + `.agents/rules/*.md` exceed ~20k tokens (estimated at 4 chars/token). The warning suggests trimming the file, moving the block near the top (sync keeps it wherever the user puts it), or lowering `push_max_chars`. Writes still succeed.
-
-```markdown
-<!-- SIM:START -->
-## SIM Memory & Project Tools (managed by sim-harness — do not hand-edit)
-
-Rules:
-- **Run `sim summary` first** — at the start of every task and after context compaction. It prints the current, complete briefing; this synced copy is a size-capped snapshot that harnesses may truncate or replace with a file pointer. (No `sim` on PATH? Use `python3 <sim-harness>/core/sim_cli.py summary`; see the `/sim` skill.)
-- Before testing a hypothesis or modifying a tricky area, check the evaluated attempts below (run `sim show <P#>` for details). Do not repeat `falsified` attempts without new contradicting evidence.
-- After testing a hypothesis or landing a non-trivial fix, record the evaluated outcome with `sim log ...` (especially falsified/reverted attempts).
-- Before building a helper script, check Registered Tools below. Every new reusable script in `tools/` must have `.agents/skills/<name>/SKILL.md`.
-
-### Evaluated Problems (DO NOT REPEAT falsified attempts; guard fixed ones from regression)
-- **P1** [active | ref=refs/case_04.png | 1 falsified]: Reflection pass output inverted and dark on case_04
-  - ✗ ruled out: Projection Y-flip in reflection_pass.cpp (inverted geometry; brightness unchanged) [`captures/p1_a1_diff.png`]
-
-### Other Tracked Problems (index — run `sim show <P#>` before editing)
-- **P7** [active | vulkan, shadows | 5 falsified]: Shadow cascade seams at chunk boundary
-
-### Registered Tools (`tools/` -> `.agents/skills/`)
-- `tools/capture-frame` — Capture frame & diff against reference (`.agents/skills/capture-frame/SKILL.md`)
-<!-- SIM:END -->
-```
+1. `push_max_chars: 0` (the default) writes a tiny, 100% static pointer block once during `sim init`, keeping instruction files byte-identical across all ledger and tool updates so prompt caches stay warm and files stay well below size limits. Opt-in `push_max_chars > 0` caps sim-harness's share when pushed snapshots are desired.
+2. The `/sim` skill's `description` carries the "run `sim summary` at the start of a task" rule independently of instruction-file budgets.
+3. `sim init`, `sim sync`, and auto-syncing writes that modify a target warn on stderr whenever any sync target exceeds 24,000 bytes (UTF-8 byte length) or deduplicated always-on instruction files exceed ~20,000 tokens (estimated at 4 chars/token; symlink peers like `CLAUDE.md -> AGENTS.md` are counted once, and `manual`/`glob`-triggered rules are excluded).
 
 ---
 
-## 7. CLI & `/sim` Commands (`core/sim_cli.py`)
+## 7. Staged Git `pre-commit` Tool Gate
 
-| Command | Purpose |
-|---|---|
-| `init` | Creates `.sim/config.json` & `.sim/ledger.json`, configures VCS (`tracked` or `.git/info/exclude`), runs initial `sync`. Flags include `--summary-budget-chars` and `--push-max-chars`. |
-| `log [--id P# \| --name "..."] --hypothesis "..." --change "..." --predicted "..." --observed "..." --verdict falsified\|partial\|fixed\|regressed [--reverted] [--files ...] [--evidence ...] [--tags ...] [--meta k=v] [--harness ...] [--model ...]` | Records an evaluated attempt (creating `P#` if new, resolving `aliases` if existing) and auto-syncs `AGENTS.md` if enabled. |
-| `rule-out P# "<concise dead end>"` | Adds a distilled 1-line dead end to `P#.ruled_out[]` and auto-syncs. |
-| `status P# active\|resolved\|archived` | Updates problem status (e.g., archive old resolved items out of the briefing) and auto-syncs. |
-| `merge <src_id> <dst_id>` | Merges duplicate problem entries chronologically, records alias, and auto-syncs. |
-| `summary [--focus P#] [--tag ...]` | Prints the full agent-first briefing to stdout (the pull path agents run at task start; not capped by `push_max_chars`). |
-| `show P#` | Prints full attempt history + evidence paths for one problem. |
-| `find <query> [--tag ...] [--verdict ...] [--include-archived]` | Searches problems and attempts (including archived). |
-| `check-tools` | Verifies every executable/script in `tools_dir` has a valid matching `SKILL.md` in `skills_dir`. |
-| `sync` | Re-syncs the managed `<!-- SIM:START --> ... <!-- SIM:END -->` block (capped at `push_max_chars`) into all configured `sync_targets` without modifying surrounding prose, and warns about files over harness limits (§6.1). |
+Instead of a harness-specific `Stop` hook (which causes multi-agent workspace races when another agent has an unfinished script in `tools/`), enforcement is harness-agnostic and staged-only:
+- `sim check-tools --staged` inspects only staged entries under `tools_dir` via `git diff --cached --name-only -z --diff-filter=ACMR --relative -- <tools_dir>`. Unstaged WIP scripts in `tools/` never block unrelated commits, and `--staged` skips auto-sync so commits never dirty instruction files.
+- `sim install-git-hook` idempotently inserts a fenced `# SIM:PRE-COMMIT:START ... # SIM:PRE-COMMIT:END` block running `sim check-tools --staged --strict` into the repository's `pre-commit` hook (worktree- and `core.hooksPath`-aware), preserving all existing hook contents and ensuring the executable bit is set.
 
 ---
 
-## 8. Antigravity Optional `Stop` Hook (`adapters/antigravity/hooks/stop.py`)
+## 8. Existing-Project Canonicalization (`sim import` & `/sim onboard`)
 
-The only hook in v1—focused strictly on preventing undocumented scripts in `tools/`:
-- Reads camelCase JSON on `stdin` (`cwd`, `terminationReason`, `continuationActive`, etc.).
-- **Strict no-op (<20ms):** If `<cwd>/.sim/config.json` does not exist, outputs `{}` and exits `0`.
-- **Loop & cancel safety:** If `continuationActive` is `true`, or `terminationReason != "NO_TOOL_CALL"`, or `tool_gate_mode != "enforce"`, outputs `{}` and exits `0`.
-- **Enforcement:** Runs `tool_gate.check_tools(cwd)`. If scripts in `tools_dir` lack a valid matching `SKILL.md` in `skills_dir`, outputs:
-  ```json
-  {
-    "decision": "continue",
-    "reason": "Undocumented tool(s) in tools/: <names>. Add .agents/skills/<name>/SKILL.md (with name + description frontmatter) before finishing."
-  }
-  ```
+- `sim import <batch.json | -> [--dry-run] [--archive-resolved] [--json]`:
+  - Atomically validates the entire batch on an in-memory clone before writing anything (any invalid problem or unevaluated attempt fails with exit code 2 and zero disk changes).
+  - Deduplicates problems by normalized name (or resolves existing `id`/aliases), deduplicates identical attempts and `ruled_out[]` entries, sorts chronologically, and renumbers attempts.
+  - `--dry-run` validates and reports counts without modifying disk or syncing.
+  - `--archive-resolved` marks imported problems whose latest attempt has `verdict === "fixed"` as `archived: true`.
+  - Runs under `.sim/.lock` and auto-syncs configured targets.
+- `/sim onboard` in `skills/sim/SKILL.md` guides agents through mining git history, notes, and scattered helper scripts, presenting a reviewable batch (`--dry-run`) + duplicate-tool report to the user, importing via `sim import`, and generating missing `SKILL.md` files for surviving tools.
 
 ---
 
-## 9. Acceptance Criteria & Test Plan
+## 9. Verification & Test Suite (`pnpm test`)
 
-1. **Zero external Python dependencies:** All `core/*.py` and `adapters/antigravity/hooks/stop.py` use Python 3.10+ stdlib only.
-2. **Manifest, skill sync & install checks:**
-   - `adapters/antigravity/plugin.json` contains only allowed top-level fields; `hooks.json` matches Antigravity's `Stop` schema.
-   - `adapters/antigravity/skills/sim/SKILL.md` stays identical to canonical `skills/sim/SKILL.md` (verified by test), and its `description` tells agents to run `sim summary` at the start of a task (the channel that survives `AGENTS.md` truncation).
-   - `install.sh` cleanly symlinks `adapters/antigravity` to `~/.gemini/config/plugins/sim-harness` (with `--dry-run` and `--uninstall`) and prints setup instructions for DSH / other harnesses.
-3. **Unit & E2E tests (`pytest tests/`):**
-   - `test_ledger.py`: Evaluated-only creation via `log`, `falsified`/`partial`/`fixed`/`regressed` verdicts, `ruled_out[]` rollups, normalized-name dedup, `merge` + alias resolution, `archive` exclusion from briefing, adaptive Push-Index compression when exceeding `summary_budget_chars` (verifying **zero** active problems are silently dropped), `find --include-archived`, and the pushed variant: pull rule first, never longer than `push_max_chars` for any cap ≥ the rules, every problem either shown or counted, detail dropped before coverage, `0` = pointer only.
-   - `test_tool_gate.py`: Detecting scripts in `tools/` missing `.agents/skills/<name>/SKILL.md`, validating `SKILL.md` frontmatter (`name` + `description`), ignoring non-tool files (`README.md`, `__pycache__`, dotfiles), and rendering registered tools in `summary`.
-   - `test_sync.py`: Idempotent fenced-block sync into `AGENTS.md` (preserving surrounding user prose, creating file cleanly if absent), standalone rule-file sync, `.git/info/exclude` idempotency in `local` VCS mode, synced block capped at `push_max_chars` (config validation included), and truncation warnings (> 24 KB target, > ~20k tokens of AGENTS.md + rules).
-   - `test_antigravity_stop_hook.py`: Stdin/stdout camelCase JSON tests verifying `<20ms` no-op outside initialized repos, enforcement blocking undocumented tools, and safe bypass when `continuationActive: true`, `terminationReason != "NO_TOOL_CALL"`, or `tool_gate_mode != "enforce"`.
-   - `test_cli_e2e.py`: Full workflow on `tests/fixtures/toy_project/`: `init` → `log` falsified attempts + `rule-out` → verify `AGENTS.md` auto-updates inside `<!-- SIM:START/END -->` without touching user prose → verify overflow compression keeps 1-line index for all active problems → add undocumented tool to `tools/` → `check-tools` fails → add `SKILL.md` → `check-tools` passes and `AGENTS.md` lists the tool → `status resolved` + `archived` removes it from `AGENTS.md` while `find --include-archived` still finds it. Plus: with `--push-max-chars` the synced block stays under the cap and points to `sim summary`, which still lists every problem. An oversized `AGENTS.md` triggers a stderr warning on `sync` and on writes, and the write still succeeds.
+- Zero runtime dependencies (`package.json` has no `dependencies`; `dist/*.js` imports only `node:*` and local `./` modules).
+- `agy plugin validate --strict .` passes with 0 errors and 0 warnings.
+- Node.js built-in test runner (`pnpm test`) covers:
+  - `tests/ledger.test.ts`: evaluated-only creation, archive/unarchive, archive protection & `--reopen`, equal ranking (`--focus` → `--tag` → `updated_at`), verdict counts, `ruled_out` rollups, `merge`/aliases, Push-Index + Pull-Detail compression, static `maxChars: 0` pointer, and `push_max_chars > 0` cap invariants.
+  - `tests/import.test.ts`: atomic validation, dedup across existing + batch items, `--dry-run`, `--archive-resolved`, auto-sync.
+  - `tests/lock.test.ts`: parallel-process `sim log` concurrency (verifying zero lost updates, contiguous `P1..PN`, intact `AGENTS.md`), stale-lock recovery (dead PID and expired mtime), and lock timeout behavior.
+  - `tests/tool-gate.test.ts`: script/package discovery, YAML frontmatter variants, `--staged` filtering (unstaged WIP ignored, staged undocumented fails, staged documented passes, deleted tools ignored).
+  - `tests/sync.test.ts`: fenced & standalone sync, prose/CRLF/symlink preservation, neutral 24KB/20k-token warnings, VCS `local`/`tracked`, and `install-git-hook` preservation + idempotency + real `git commit` E2E test.
+  - `tests/cli-e2e.test.ts`: full workflow on `tests/fixtures/toy_project/`, cache-friendly default `push_max_chars: 0` invariance (byte-identical `AGENTS.md` with zero mtime change across `log`, `rule-out`, `archive`, `import`, and tool changes), interactive init, error handling, merge/aliases, oversized file warnings.
+  - `tests/packaging.test.ts`: `plugin.json`, `package.json` zero-runtime-deps & DSH/Cordis metadata, `cordis.patch.yml`, `dist/cli.js` executable & zero third-party imports, `skills/sim/SKILL.md` validation, and `agy plugin validate --strict .`.
