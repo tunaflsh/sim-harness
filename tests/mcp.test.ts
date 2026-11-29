@@ -154,6 +154,22 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   const actionSchema = tools[0].inputSchema.properties.action as { enum: string[] };
   assert.deepEqual(actionSchema.enum, [...SIM_ACTIONS]);
   assert.ok("cwd" in tools[0].inputSchema.properties);
+  assert.ok("config" in tools[0].inputSchema.properties);
+  for (const flatInitKey of [
+    "project_name",
+    "meta_fields",
+    "tools_dir",
+    "skills_dir",
+    "tool_gate_mode",
+    "summary_budget_chars",
+    "push_max_chars",
+    "auto_sync",
+    "vcs_mode",
+    "sync_targets",
+    "force",
+  ]) {
+    assert.equal(flatInitKey in tools[0].inputSchema.properties, false, `init key '${flatInitKey}' should live under config`);
+  }
   // Strict JSON Schema check (Gemini/Antigravity/OpenAI reject untyped properties or array without items)
   for (const [key, rawProp] of Object.entries(tools[0].inputSchema.properties)) {
     const prop = rawProp as { type?: string; items?: unknown };
@@ -163,13 +179,22 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
     }
   }
 
-  // 3. init against temp project passed via `cwd`
-  const initTool = await client.callSim({ action: "init", cwd: project });
+  // 3. init against temp project passed via `cwd` (including grouped `config` options + unknown-key rejection)
+  const badInitKey = await client.callSim({ action: "init", cwd: project, config: { toolsDir: "scripts" } });
+  assert.equal(badInitKey.isError, true);
+  assert.match(badInitKey.text, /unknown init config key/);
+
+  const initTool = await client.callSim({
+    action: "init",
+    cwd: project,
+    config: { meta_fields: ["repro"] },
+  });
   assert.equal(initTool.isError, false, initTool.text);
   assert.ok(initTool.text.includes("Initialized sim-harness"));
   const cfg = JSON.parse(fs.readFileSync(path.join(project, ".sim", "config.json"), "utf8"));
   assert.equal(cfg.summary_budget_chars, 16000);
   assert.equal(cfg.push_max_chars, 0);
+  assert.deepEqual(cfg.meta_fields, ["repro"]);
 
   // 4. log: falsified defaults reverted=true; reverted=false overrides; partial/fixed default reverted=false
   const l1 = await client.callSim({

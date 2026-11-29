@@ -135,21 +135,12 @@ export const SIM_TOOL_INPUT_SCHEMA = {
     strict: { type: "boolean", description: "Fail on undocumented tools even in warn/off mode (check_tools)." },
     no_sync: { type: "boolean", description: "Skip auto-sync (check_tools)." },
     // init
-    project_name: { type: "string", description: "Project name (init)." },
-    meta_fields: { type: "array", items: { type: "string" }, description: "Configured meta keys (init)." },
-    tools_dir: { type: "string", description: "Tools directory; '' disables tool gate (init)." },
-    skills_dir: { type: "string", description: "Skills directory (init)." },
-    tool_gate_mode: { type: "string", enum: [...TOOL_GATE_MODES], description: "Tool gate mode (init)." },
-    summary_budget_chars: { type: "integer", description: "Summary soft budget in chars (init, default 16000)." },
-    push_max_chars: { type: "integer", description: "Synced block hard cap (init, default 0 = static pointer)." },
-    auto_sync: { type: "boolean", description: "Auto-sync instruction files on writes (init)." },
-    vcs_mode: { type: "string", enum: [...VCS_MODES], description: "VCS mode: tracked | local (init)." },
-    sync_targets: {
-      type: "array",
-      items: { type: "string" },
-      description: "Sync targets as 'path[:mode]' strings (e.g. 'AGENTS.md:fenced') (init).",
+    config: {
+      type: "object",
+      description:
+        "Optional settings for action='init' (see /sim skill): project_name, meta_fields, tools_dir, " +
+        "skills_dir, tool_gate_mode, summary_budget_chars, push_max_chars, auto_sync, vcs_mode, sync_targets, force.",
     },
-    force: { type: "boolean", description: "Reset config to defaults (+provided options); ledger kept (init)." },
   },
   required: ["action"],
 } as const;
@@ -332,7 +323,31 @@ export async function executeSimTool(
         if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) {
           throw new SimError(`${cwd} is not a directory`);
         }
-        const force = asOptionalBoolean(rawArgs, "force") ?? false;
+        let initOpts: Record<string, unknown> = {};
+        if (rawArgs.config !== undefined && rawArgs.config !== null) {
+          if (!isPlainObject(rawArgs.config)) {
+            throw new SimError("'config' must be a JSON object");
+          }
+          initOpts = rawArgs.config;
+        }
+        const allowedInitKeys = new Set([
+          "project_name",
+          "meta_fields",
+          "tools_dir",
+          "skills_dir",
+          "tool_gate_mode",
+          "summary_budget_chars",
+          "push_max_chars",
+          "auto_sync",
+          "vcs_mode",
+          "sync_targets",
+          "force",
+        ]);
+        const unknownInitKeys = Object.keys(initOpts).filter((k) => !allowedInitKeys.has(k));
+        if (unknownInitKeys.length > 0) {
+          throw new SimError(`unknown init config key(s): ${unknownInitKeys.join(", ")}`);
+        }
+        const force = asOptionalBoolean(initOpts, "force") ?? false;
         const applyInitArgs = (base: SimConfig): SimConfig => {
           const cfg: SimConfig = {
             ...base,
@@ -340,39 +355,39 @@ export async function executeSimTool(
             tools_ignore: [...base.tools_ignore],
             sync_targets: base.sync_targets.map((t) => ({ ...t })),
           };
-          const projectName = asOptionalString(rawArgs, "project_name");
+          const projectName = asOptionalString(initOpts, "project_name");
           if (projectName !== undefined) cfg.project = projectName;
-          const metaFields = asOptionalStringArray(rawArgs, "meta_fields");
+          const metaFields = asOptionalStringArray(initOpts, "meta_fields");
           if (metaFields !== undefined) cfg.meta_fields = metaFields;
-          const toolsDir = asOptionalString(rawArgs, "tools_dir");
+          const toolsDir = asOptionalString(initOpts, "tools_dir");
           if (toolsDir !== undefined) cfg.tools_dir = toolsDir;
-          const skillsDir = asOptionalString(rawArgs, "skills_dir");
+          const skillsDir = asOptionalString(initOpts, "skills_dir");
           if (skillsDir !== undefined) cfg.skills_dir = skillsDir;
-          const gateMode = asOptionalString(rawArgs, "tool_gate_mode");
+          const gateMode = asOptionalString(initOpts, "tool_gate_mode");
           if (gateMode !== undefined) {
             if (!(TOOL_GATE_MODES as readonly string[]).includes(gateMode)) {
               throw new SimError(`tool_gate_mode must be one of ${TOOL_GATE_MODES.join(", ")}`);
             }
             cfg.tool_gate_mode = gateMode as SimConfig["tool_gate_mode"];
           }
-          const summaryBudget = asOptionalInt(rawArgs, "summary_budget_chars");
+          const summaryBudget = asOptionalInt(initOpts, "summary_budget_chars");
           if (summaryBudget !== undefined) cfg.summary_budget_chars = summaryBudget;
-          const pushCap = asOptionalInt(rawArgs, "push_max_chars");
+          const pushCap = asOptionalInt(initOpts, "push_max_chars");
           if (pushCap !== undefined) cfg.push_max_chars = pushCap;
-          const autoSyncFlag = asOptionalBoolean(rawArgs, "auto_sync");
+          const autoSyncFlag = asOptionalBoolean(initOpts, "auto_sync");
           if (autoSyncFlag !== undefined) cfg.auto_sync_on_write = autoSyncFlag;
-          const vcsMode = asOptionalString(rawArgs, "vcs_mode");
+          const vcsMode = asOptionalString(initOpts, "vcs_mode");
           if (vcsMode !== undefined) {
             if (!(VCS_MODES as readonly string[]).includes(vcsMode)) {
               throw new SimError(`vcs_mode must be one of ${VCS_MODES.join(", ")}`);
             }
             cfg.vcs_mode = vcsMode as SimConfig["vcs_mode"];
           }
-          if (rawArgs.sync_targets !== undefined && rawArgs.sync_targets !== null) {
-            if (!Array.isArray(rawArgs.sync_targets)) {
+          if (initOpts.sync_targets !== undefined && initOpts.sync_targets !== null) {
+            if (!Array.isArray(initOpts.sync_targets)) {
               throw new SimError("'sync_targets' must be a list");
             }
-            cfg.sync_targets = rawArgs.sync_targets.map(parseTargetSpec);
+            cfg.sync_targets = initOpts.sync_targets.map(parseTargetSpec);
           }
           return cfg;
         };

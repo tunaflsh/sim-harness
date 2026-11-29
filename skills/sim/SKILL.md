@@ -9,8 +9,8 @@ description: Self-Improvement Memory (SIM) ledger of evaluated attempts plus too
 syncs a 100% static pull pointer by default (`push_max_chars: 0`, so ledger writes never edit
 instruction files or invalidate the LLM prompt cache) — or an opt-in size-capped snapshot —
 into the managed `<!-- SIM:START --> ... <!-- SIM:END -->` block of your configured instruction
-files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and/or `.agents/rules/`). It is *not* a TODO list:
-only log attempts that were actually tested.
+files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and/or `.agents/rules/`). Only log attempts that
+were actually tested.
 
 ## Start of every task: pull the SIM briefing
 
@@ -44,27 +44,51 @@ demote always-on files beyond ~20k aggregate tokens to file pointers.
 
 ## /sim init — tailor to this project
 
-Ask the user these 4 brief questions (offer the defaults), then call `sim` (`action: "init"`,
-`cwd: "<workspace-root>"`) or run `sim init`:
+Ask the user these 4 brief questions (offer the defaults), then call `sim` with `action: "init"`,
+`cwd: "<workspace-root>"`, and optional `config: { ... }` (or run `sim init`):
 
-1. **Optional metadata fields** to tag problems with (e.g. `reference`, `repro`, `metric`,
-   `phase`). Default: none → omit `meta_fields`.
-2. **Tools & skills convention**: tools dir (default `tools`, `""` disables), skills dir
-   (default `.agents/skills`), tool gate mode `enforce` | `warn` | `off`, and whether to install
-   the staged Git `pre-commit` hook (`action: "install_git_hook"` / `sim install-git-hook`).
-3. **Summary & auto-sync**: summary budget in chars (default `16000`, ~4k tokens before
-   Push-Index + Pull-Detail compression kicks in), hard cap for the synced block (default `0` =
-   100% static pull pointer so writes never edit instruction files or bust the LLM prompt cache;
-   opt into pushed snapshots with e.g. `push_max_chars: 6000`), auto-sync on write (default yes;
-   a no-op once initialized under default `push_max_chars: 0`).
-4. **VCS & sync targets**: `tracked` (commit `.sim/`, default) or `local`
-   (`.git/info/exclude`, never `.gitignore`); peer sync targets such as `AGENTS.md:fenced`
-   (default), `CLAUDE.md:fenced`, `GEMINI.md:fenced`, or
-   `.agents/rules/sim-harness.md:standalone`. Avoid duplicating the same block across multiple
+1. **Optional metadata fields** to tag problems with (e.g. `repro`, `issue`, `metric`,
+   `reference`). Default: none → omit `meta_fields`.
+2. **Tools & skills convention**: `tools_dir` (default `"tools"`, `""` disables), `skills_dir`
+   (default `".agents/skills"`), `tool_gate_mode` (`"enforce"` | `"warn"` | `"off"`), and whether
+   to install the staged Git `pre-commit` hook (`action: "install_git_hook"` / `sim install-git-hook`).
+3. **Summary & auto-sync**: `summary_budget_chars` (default `16000`, ~4k tokens before
+   Push-Index + Pull-Detail compression kicks in), `push_max_chars` (default `0` = 100% static
+   pull pointer so writes never edit instruction files or bust the LLM prompt cache; opt into
+   pushed snapshots with e.g. `push_max_chars: 6000`), `auto_sync` (default `true`; a no-op once
+   initialized under default `push_max_chars: 0`).
+4. **VCS & sync targets**: `vcs_mode` (`"tracked"` commits `.sim/`, default; `"local"` uses
+   `.git/info/exclude`, never `.gitignore`); `sync_targets` such as `["AGENTS.md:fenced"]`
+   (default), `"CLAUDE.md:fenced"`, `"GEMINI.md:fenced"`, or
+   `".agents/rules/sim-harness.md:standalone"`. Avoid duplicating the same block across multiple
    always-on files read by the same harness so you stay well within ~20k aggregate tokens.
 
+MCP example (`config` keys: `project_name`, `meta_fields`, `tools_dir`, `skills_dir`,
+`tool_gate_mode`, `summary_budget_chars`, `push_max_chars`, `auto_sync`, `vcs_mode`,
+`sync_targets`, `force`):
+
+```json
+{
+  "action": "init",
+  "cwd": "<workspace-root>",
+  "config": {
+    "meta_fields": ["repro"],
+    "tools_dir": "tools",
+    "skills_dir": ".agents/skills",
+    "tool_gate_mode": "enforce",
+    "summary_budget_chars": 16000,
+    "push_max_chars": 0,
+    "auto_sync": true,
+    "vcs_mode": "tracked",
+    "sync_targets": ["AGENTS.md:fenced"]
+  }
+}
+```
+
+CLI equivalent:
+
 ```bash
-sim init --meta-fields reference repro --tools-dir tools --skills-dir .agents/skills \
+sim init --meta-fields repro --tools-dir tools --skills-dir .agents/skills \
   --tool-gate-mode enforce --summary-budget-chars 16000 --push-max-chars 0 --auto-sync \
   --vcs-mode tracked --sync-target AGENTS.md:fenced
 sim install-git-hook   # optional: idempotently adds staged tool-skill check to .git/hooks/pre-commit
@@ -143,26 +167,26 @@ After testing, record the outcome (1–2 sentence fields; raw logs go in `eviden
 {
   "action": "log",
   "cwd": "<workspace-root>",
-  "name": "Reflection pass output inverted and dark on case_04",
-  "what": "Flipped projection Y in src/render/reflection_pass.cpp suspecting missing Vulkan viewport Y-flip",
-  "observed": "Geometry inverted upside-down; darkness unchanged",
+  "name": "Connection pool deadlocks under concurrent reconnects",
+  "what": "Replaced mutex with RWLock in src/db/pool.ts suspecting reader contention",
+  "observed": "Still deadlocks under 20 concurrent workers; lock upgrade stalls",
   "verdict": "falsified",
-  "files": ["src/render/reflection_pass.cpp"],
-  "evidence": ["captures/p1_a1_diff.png"],
-  "tags": ["vulkan", "reflections"],
-  "meta": { "reference": "refs/case_04.png" }
+  "files": ["src/db/pool.ts"],
+  "evidence": ["logs/p1_a1_trace.txt"],
+  "tags": ["db", "concurrency"],
+  "meta": { "repro": "pytest tests/test_pool.py" }
 }
 ```
 
 CLI equivalent:
 
 ```bash
-sim log --name "Reflection pass output inverted and dark on case_04" \
-  --what "Flipped projection Y in src/render/reflection_pass.cpp suspecting missing Vulkan viewport Y-flip" \
-  --observed "Geometry inverted upside-down; darkness unchanged" \
-  --verdict falsified --files src/render/reflection_pass.cpp \
-  --evidence captures/p1_a1_diff.png --tags vulkan reflections \
-  --meta reference=refs/case_04.png
+sim log --name "Connection pool deadlocks under concurrent reconnects" \
+  --what "Replaced mutex with RWLock in src/db/pool.ts suspecting reader contention" \
+  --observed "Still deadlocks under 20 concurrent workers; lock upgrade stalls" \
+  --verdict falsified --files src/db/pool.ts \
+  --evidence logs/p1_a1_trace.txt --tags db concurrency \
+  --meta repro="pytest tests/test_pool.py"
 ```
 
 - Required fields: `what`, `observed`, `verdict` (`falsified` | `partial` | `fixed` | `regressed`).

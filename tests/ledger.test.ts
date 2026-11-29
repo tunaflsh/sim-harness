@@ -452,7 +452,7 @@ test("pushed briefing (maxChars > 0) leads with PULL_RULE, respects every hard c
 
 // --------------------------------------------------------------------------- persistence & normalization
 
-test("save/load roundtrip, legacy ruled_out/distilled tolerance, and normalizeLedger validation", (t) => {
+test("save/load roundtrip and normalizeLedger validation", (t) => {
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
 
@@ -461,7 +461,7 @@ test("save/load roundtrip, legacy ruled_out/distilled tolerance, and normalizeLe
   led.saveLedger(dir, ledger);
   assert.deepEqual(led.loadLedger(dir), ledger);
 
-  // Tolerates and strips legacy ruled_out / distilled and synthesizes what from legacy hypothesis + change
+  // Unknown extra keys on problems/attempts are stripped cleanly and next_id advances past aliases
   const norm = led.normalizeLedger({
     version: 1,
     project: "x",
@@ -470,19 +470,18 @@ test("save/load roundtrip, legacy ruled_out/distilled tolerance, and normalizeLe
     problems: [
       {
         id: "P2",
-        name: "Legacy entry",
+        name: "Persisted entry",
         archived: false,
-        ruled_out: ["old dead end"],
+        extra_field: true,
         attempts: [
           {
             attempt: 1,
-            hypothesis: "old hyp",
-            change: "old chg",
-            predicted: "old pred",
-            observed: "old obs",
+            what: "Tried lock rewrite",
+            predicted: "Deadlock disappears",
+            observed: "Still deadlocks",
             verdict: "falsified",
             reverted: true,
-            distilled: true,
+            extra_attempt_field: 123,
             files: [],
             evidence: [],
             harness: "",
@@ -494,10 +493,10 @@ test("save/load roundtrip, legacy ruled_out/distilled tolerance, and normalizeLe
     ],
   });
   assert.equal(norm.next_id, 8);
-  assert.equal("ruled_out" in norm.problems[0], false);
-  assert.equal("distilled" in norm.problems[0].attempts[0], false);
-  assert.equal(norm.problems[0].attempts[0].what, "old hyp — old chg");
-  assert.equal(norm.problems[0].attempts[0].predicted, "old pred");
+  assert.equal("extra_field" in norm.problems[0], false);
+  assert.equal("extra_attempt_field" in norm.problems[0].attempts[0], false);
+  assert.equal(norm.problems[0].attempts[0].what, "Tried lock rewrite");
+  assert.equal(norm.problems[0].attempts[0].predicted, "Deadlock disappears");
 
   assert.throws(() => led.normalizeLedger({ problems: [{ id: "P1" }, { id: "p1" }] }), SimError);
   assert.throws(() => led.normalizeLedger({ problems: [{ id: "P1", archived: "yes" }] }), /boolean/);

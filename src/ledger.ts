@@ -223,13 +223,7 @@ export function newLedger(project = ""): Ledger {
 
 function normalizeAttempt(raw: unknown, fallbackNum: number): Attempt {
   const a = isPlainObject(raw) ? raw : {};
-  let what = typeof a.what === "string" ? a.what : "";
-  if (!what) {
-    // Tolerate legacy hypothesis + change fields from older ledgers.
-    const legacyHyp = typeof a.hypothesis === "string" ? a.hypothesis.trim() : "";
-    const legacyChg = typeof a.change === "string" ? a.change.trim() : "";
-    what = [legacyHyp, legacyChg].filter(Boolean).join(" — ");
-  }
+  const what = typeof a.what === "string" ? a.what : "";
   const verdict: Verdict = isVerdict(a.verdict) ? a.verdict : "falsified";
   const attempt: Attempt = {
     attempt: isStrictInt(a.attempt) && a.attempt > 0 ? a.attempt : fallbackNum,
@@ -308,7 +302,6 @@ export function normalizeLedger(data: unknown): Ledger {
     const openedAt = typeof raw.opened_at === "string" ? raw.opened_at : "";
     const updatedAt = typeof raw.updated_at === "string" ? raw.updated_at : openedAt;
 
-    // Legacy `ruled_out` on problems and `distilled` on attempts are tolerated and ignored.
     const prob: Problem = {
       id,
       name: typeof raw.name === "string" ? raw.name : id,

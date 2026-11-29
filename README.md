@@ -15,7 +15,7 @@ Long-running, multi-session, and multi-agent coding runs hit two recurring failu
 ## Key Features
 
 - **Problem-grouped experiment memory:** Records tested attempts in `.sim/ledger.json` (grouped by problem ID with `what` was tried, `observed` outcome, `verdict`, optional `predicted`, and path pointers to logs/captures). `falsified` attempts default `reverted: true` (opt out with `--no-reverted` / `reverted: false`).
-- **Native single-tool MCP server (`sim`):** Zero-dependency JSON-RPC 2.0 stdio MCP server (`src/mcp.ts` → `dist/mcp.js`) exposing one compact `sim` tool (`init`, `summary`, `log`, `show`, `find`, `archive`, `unarchive`, `merge`, `import`, `check_tools`, `install_git_hook`, `sync`) with minimal system-prompt schema overhead and explicit workspace `cwd` support. Agents prefer calling `sim` natively when available; the CLI remains the human + Git `pre-commit` surface.
+- **Native single-tool MCP server (`sim`):** Zero-dependency JSON-RPC 2.0 stdio MCP server (`src/mcp.ts` → `dist/mcp.js`) exposing one compact `sim` tool (`init`, `summary`, `log`, `show`, `find`, `archive`, `unarchive`, `merge`, `import`, `check_tools`, `install_git_hook`, `sync`) with `init` options grouped under `config` to keep system-prompt schema overhead low and explicit workspace `cwd` support. Agents prefer calling `sim` natively when available; the CLI remains the human + Git `pre-commit` surface.
 - **Prompt-cache-friendly by default:** Editing always-on instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/rules/`) mid-session invalidates the LLM input prompt cache. By default (`push_max_chars: 0`), `sim init` writes a **static** pointer block telling agents to pull the briefing—so ledger writes never touch instruction files or bust your cache. *(Opt-in pushed snapshots remain available via `--push-max-chars 6000`.)*
 - **Compact Push-Index + Pull-Detail briefings:** `sim summary` renders every non-archived problem in full while within `summary_budget_chars` (default `16000`, matching a full ~10–15 problem SIM / ~4k tokens); beyond that, top-ranked problems (`--focus` → `--tag` → most recently updated) expand and all remaining ones compress to 1-line index entries (`sim show P#` pulls full history).
 - **Explicit archiving:** Problems stay visible with their verdict counts (`2 falsified, 1 fixed`) until explicitly archived (`sim archive P#` / `sim unarchive P#`). Logging against an archived problem is blocked unless `--reopen` is passed.
@@ -94,22 +94,22 @@ sim install-git-hook                       # enforce SKILL.md on staged tools/ c
 
 ```bash
 # Log a falsified attempt (creates P1 automatically; reverted defaults to true)
-sim log --name "Reflections dark on case_04" \
-  --what "Flipped projection Y in reflection_pass.cpp suspecting missing Vulkan viewport Y-flip" \
-  --observed "Geometry inverted; still dark" \
-  --verdict falsified --evidence captures/p1_a1.png --tags vulkan
+sim log --name "Connection pool deadlocks under concurrent reconnects" \
+  --what "Replaced mutex with RWLock in src/db/pool.ts suspecting reader contention" \
+  --observed "Still deadlocks under 20 concurrent workers; lock upgrade stalls" \
+  --verdict falsified --evidence logs/p1_a1_trace.txt --tags db concurrency
 
 # Keep a falsified diagnostic change intentionally (--no-reverted)
 sim log --id P1 \
-  --what "Added reflection debug counter to verify draw count" \
-  --observed "Draw count matches reference; counter kept for diagnostics" \
+  --what "Added lock-wait timing counters to pool checkout path" \
+  --observed "Wait spikes only on reconnect storm; counters kept for diagnostics" \
   --verdict falsified --no-reverted
 
 # Pull briefings & inspect history
 sim summary                                # agents prefer MCP sim { action: "summary", cwd }
 sim summary --focus P1                     # expand a specific problem
 sim show P1                                # full history + evidence paths
-sim find "y-flip" --include-archived       # search across all problems (including archived)
+sim find "rwlock" --include-archived       # search across all problems (including archived)
 
 # Retire settled problems from the default briefing
 sim archive P1

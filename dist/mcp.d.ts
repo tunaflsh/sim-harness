@@ -159,57 +159,9 @@ export declare const SIM_TOOL_INPUT_SCHEMA: {
             readonly type: "boolean";
             readonly description: "Skip auto-sync (check_tools).";
         };
-        readonly project_name: {
-            readonly type: "string";
-            readonly description: "Project name (init).";
-        };
-        readonly meta_fields: {
-            readonly type: "array";
-            readonly items: {
-                readonly type: "string";
-            };
-            readonly description: "Configured meta keys (init).";
-        };
-        readonly tools_dir: {
-            readonly type: "string";
-            readonly description: "Tools directory; '' disables tool gate (init).";
-        };
-        readonly skills_dir: {
-            readonly type: "string";
-            readonly description: "Skills directory (init).";
-        };
-        readonly tool_gate_mode: {
-            readonly type: "string";
-            readonly enum: readonly ["enforce", "warn", "off"];
-            readonly description: "Tool gate mode (init).";
-        };
-        readonly summary_budget_chars: {
-            readonly type: "integer";
-            readonly description: "Summary soft budget in chars (init, default 16000).";
-        };
-        readonly push_max_chars: {
-            readonly type: "integer";
-            readonly description: "Synced block hard cap (init, default 0 = static pointer).";
-        };
-        readonly auto_sync: {
-            readonly type: "boolean";
-            readonly description: "Auto-sync instruction files on writes (init).";
-        };
-        readonly vcs_mode: {
-            readonly type: "string";
-            readonly enum: readonly ["tracked", "local"];
-            readonly description: "VCS mode: tracked | local (init).";
-        };
-        readonly sync_targets: {
-            readonly type: "array";
-            readonly items: {
-                readonly type: "string";
-            };
-            readonly description: "Sync targets as 'path[:mode]' strings (e.g. 'AGENTS.md:fenced') (init).";
-        };
-        readonly force: {
-            readonly type: "boolean";
-            readonly description: "Reset config to defaults (+provided options); ledger kept (init).";
+        readonly config: {
+            readonly type: "object";
+            readonly description: string;
         };
     };
     readonly required: readonly ["action"];
@@ -373,57 +325,9 @@ export declare const SIM_TOOL_DEFINITION: {
                 readonly type: "boolean";
                 readonly description: "Skip auto-sync (check_tools).";
             };
-            readonly project_name: {
-                readonly type: "string";
-                readonly description: "Project name (init).";
-            };
-            readonly meta_fields: {
-                readonly type: "array";
-                readonly items: {
-                    readonly type: "string";
-                };
-                readonly description: "Configured meta keys (init).";
-            };
-            readonly tools_dir: {
-                readonly type: "string";
-                readonly description: "Tools directory; '' disables tool gate (init).";
-            };
-            readonly skills_dir: {
-                readonly type: "string";
-                readonly description: "Skills directory (init).";
-            };
-            readonly tool_gate_mode: {
-                readonly type: "string";
-                readonly enum: readonly ["enforce", "warn", "off"];
-                readonly description: "Tool gate mode (init).";
-            };
-            readonly summary_budget_chars: {
-                readonly type: "integer";
-                readonly description: "Summary soft budget in chars (init, default 16000).";
-            };
-            readonly push_max_chars: {
-                readonly type: "integer";
-                readonly description: "Synced block hard cap (init, default 0 = static pointer).";
-            };
-            readonly auto_sync: {
-                readonly type: "boolean";
-                readonly description: "Auto-sync instruction files on writes (init).";
-            };
-            readonly vcs_mode: {
-                readonly type: "string";
-                readonly enum: readonly ["tracked", "local"];
-                readonly description: "VCS mode: tracked | local (init).";
-            };
-            readonly sync_targets: {
-                readonly type: "array";
-                readonly items: {
-                    readonly type: "string";
-                };
-                readonly description: "Sync targets as 'path[:mode]' strings (e.g. 'AGENTS.md:fenced') (init).";
-            };
-            readonly force: {
-                readonly type: "boolean";
-                readonly description: "Reset config to defaults (+provided options); ledger kept (init).";
+            readonly config: {
+                readonly type: "object";
+                readonly description: string;
             };
         };
         readonly required: readonly ["action"];

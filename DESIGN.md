@@ -9,8 +9,8 @@ Long-running engineering projects fail in two recurring ways across sessions and
 2. **Rebuilding duplicate helper tools:** Agents write ad-hoc inspection, capture, or diff scripts without documenting them as discoverable skills, so later agents rebuild the same tools.
 
 `sim-harness` solves both with **zero runtime dependencies, zero automated LLM outer loop, and minimal surface area**:
-- **Evaluated evidence only (slim schema):** SIM is *not* a TODO or issue tracker. Entries are created only when an attempt has actually been tested (`what`, `observed`, `verdict`: `falsified | partial | fixed | regressed`, optional `predicted`), specifically to prevent **repetition** and **regression**. `falsified` attempts default `reverted: true` (with `--no-reverted` / `reverted: false` opt-out); other verdicts default `reverted: false` (with `--reverted` opt-in).
-- **Native single-tool MCP server + CLI surface:** `src/mcp.ts` (`dist/mcp.js`) implements a zero-dependency JSON-RPC 2.0 stdio MCP server exposing one compact tool named `sim` (12 actions + explicit `cwd`), keeping system-prompt schema overhead minimal. Agents prefer calling `sim` natively when available (falling back to `sim` CLI or `node <plugin-root>/dist/cli.js`); the CLI remains the human + Git `pre-commit` surface. In DSH/Cordis, `src/index.ts` registers `/sim` skills (`ctx.skills`), the `sim` tool (`ctx.tools`, or `ctx.mcp` fallback), and interactive `/sim` slash commands (`ctx.commands`).
+- **Evaluated evidence only (slim schema):** Entries are created only when an attempt has actually been tested (`what`, `observed`, `verdict`: `falsified | partial | fixed | regressed`, optional `predicted`), specifically to prevent **repetition** and **regression**. `falsified` attempts default `reverted: true` (with `--no-reverted` / `reverted: false` opt-out); other verdicts default `reverted: false` (with `--reverted` opt-in).
+- **Native single-tool MCP server + CLI surface:** `src/mcp.ts` (`dist/mcp.js`) implements a zero-dependency JSON-RPC 2.0 stdio MCP server exposing one compact tool named `sim` (12 actions + explicit `cwd`, with `init` options grouped under `config` to keep always-loaded schema overhead low). Agents prefer calling `sim` natively when available (falling back to `sim` CLI or `node <plugin-root>/dist/cli.js`); the CLI remains the human + Git `pre-commit` surface. In DSH/Cordis, `src/index.ts` registers `/sim` skills (`ctx.skills`), the `sim` tool (`ctx.tools`, or `ctx.mcp` fallback), and interactive `/sim` slash commands (`ctx.commands`).
 - **Explicit archiving (`archived: boolean`):** Matching arXiv:2611.18856, problems stay visible with their verdict counts (`2 falsified, 1 fixed`) until explicitly archived via `archive` (restored via `unarchive`). Logging against an archived problem fails with a clear hint unless `reopen` / `--reopen` is passed. All non-archived problems rank equally in briefings by `--focus` → `--tag` → most recently updated (`updated_at`).
 - **Cache-friendly pull-first briefing (`summary`) + optional size-capped push via peer instruction files:** `summary` prints the authoritative SIM briefing + registered `tools/` index. The "pull the SIM briefing first" instruction travels on two channels: the `/sim` skill description and `PULL_RULE` in the managed fenced block (`<!-- SIM:START --> ... <!-- SIM:END -->`) synced into peer targets (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and/or `.agents/rules/`). Because editing always-on instruction files mid-session invalidates the LLM input prompt cache, `push_max_chars` defaults to `0` (a **100% static** pointer block so ledger writes never modify instruction files after `init`); users can opt into size-capped pushed snapshots via `--push-max-chars 6000` (§6.1).
 - **Adaptive Push-Index + Pull-Detail (`summary_budget_chars: 16000`):** Paper-sized SIMs (~10–15 problems, ~4k tokens) render in full; larger ledgers never silently drop non-archived problems—they expand top-ranked entries and compress remaining ones to 1-line index entries (`show P#` pulls full detail on demand).
@@ -122,26 +122,26 @@ Strictly stores **evaluated attempts** grouped by problem (`P#`), matching Appen
   "problems": [
     {
       "id": "P1",
-      "name": "Reflection pass output inverted and dark on case_04",
+      "name": "Connection pool deadlocks under concurrent reconnects",
       "archived": false,
-      "tags": ["vulkan", "reflections"],
+      "tags": ["db", "concurrency"],
       "meta": {
-        "reference": "refs/case_04.png"
+        "repro": "pytest tests/test_pool.py"
       },
       "opened_at": "2026-11-28T15:10:00Z",
       "updated_at": "2026-11-28T15:10:00Z",
       "attempts": [
         {
           "attempt": 1,
-          "what": "Flipped projection Y in src/render/reflection_pass.cpp suspecting missing Vulkan viewport Y-flip",
-          "predicted": "Reflections match reference orientation",
-          "observed": "Geometry inverted upside-down; darkness unchanged",
+          "what": "Replaced mutex with RWLock in src/db/pool.ts suspecting reader contention",
+          "predicted": "Concurrent reconnect storm completes without stalling",
+          "observed": "Still deadlocks under 20 concurrent workers; lock upgrade stalls",
           "verdict": "falsified",
           "reverted": true,
-          "files": ["src/render/reflection_pass.cpp"],
-          "evidence": ["captures/p1_a1_diff.png"],
-          "harness": "dsh",
-          "model": "deepseek-v4.1-flash-1017",
+          "files": ["src/db/pool.ts"],
+          "evidence": ["logs/p1_a1_trace.txt"],
+          "harness": "antigravity",
+          "model": "",
           "timestamp": "2026-11-28T15:10:00Z"
         }
       ]
@@ -153,7 +153,7 @@ Strictly stores **evaluated attempts** grouped by problem (`P#`), matching Appen
 ### Ledger Invariants
 1. **No unattempted entries:** A problem `P#` is created only by `log` or `import` with at least one evaluated attempt.
 2. **Explicit archiving (`archived: boolean`):** Non-archived problems remain visible with their verdict counts until explicitly archived via `archive` (restored via `unarchive`). Logging against an archived problem fails with a clear hint unless `reopen` / `--reopen` is passed.
-3. **Slim & concise by construction:** `what` (what was tried and why) and `observed` are required 1–2 sentence summaries; `predicted` is optional (all soft-warn > 280 chars). Raw logs/diffs/captures live as path pointers in `evidence[]`. Legacy `ruled_out` / `distilled` keys in older `ledger.json` files are tolerated and stripped on load.
+3. **Slim & concise by construction:** `what` (what was tried and why) and `observed` are required 1–2 sentence summaries; `predicted` is optional (all soft-warn > 280 chars). Raw logs, diffs, and traces live as path pointers in `evidence[]`.
 4. **Ergonomic `reverted` defaults:** `verdict === "falsified"` defaults `reverted: true` (opt out via `reverted: false` / `--no-reverted`); `partial`, `fixed`, and `regressed` default `reverted: false` (opt in via `reverted: true` / `--reverted`).
 5. **Deterministic dedup & `aliases`:** Logging or importing a normalized duplicate name reuses the existing `P#`. `merge P4 P1` merges attempts chronologically and maps `"P4": "P1"` in `aliases`.
 6. **Optional audit provenance:** `harness` and `model` are strictly optional free-form strings (never required, omitted from compact briefings, shown in `show`).
@@ -170,7 +170,7 @@ All non-archived problems are ranked equally by:
 4. highest `P#` ID descending.
 
 Each header bracket shows `[tags | meta | verdict counts]` (plus `archived` if archived), e.g.:
-`- **P1** [vulkan, reflections | reference=refs/case_04.png | 2 falsified, 1 fixed]: Reflection pass output inverted and dark on case_04`
+`- **P1** [db, concurrency | repro=pytest tests/test_pool.py | 2 falsified, 1 fixed]: Connection pool deadlocks under concurrent reconnects`
 
 - **Within `summary_budget_chars` (default `16000`):** Full render of every non-archived problem + registered tools.
 - **Over `summary_budget_chars`:** Push-Index + Pull-Detail. Top-ranked problems expand (capped to their 5 most recent attempts); every remaining non-archived problem becomes a 1-line index entry (`-> sim show P#`).
@@ -212,7 +212,7 @@ Tool-to-skill enforcement is harness-agnostic and staged-only so parallel work i
 - Zero runtime dependencies (`package.json` has no `dependencies`; `dist/*.js` imports only `node:*` and local `./` modules).
 - `agy plugin validate --strict .` passes with 0 errors and 0 warnings (reporting `skills 1`, `mcpServers 1`).
 - Node.js built-in test runner (`pnpm test`) covers:
-  - `tests/ledger.test.ts`: evaluated-only creation, `what`/`observed`/optional `predicted`, `reverted` defaults & overrides, legacy `ruled_out`/`distilled` tolerance, archive/unarchive, archive protection & `--reopen`, equal ranking (`--focus` → `--tag` → `updated_at`), verdict counts, `merge`/aliases, `16000` default budget & Push-Index + Pull-Detail compression, static `maxChars: 0` pointer, and `push_max_chars > 0` cap invariants.
+  - `tests/ledger.test.ts`: evaluated-only creation, `what`/`observed`/optional `predicted`, `reverted` defaults & overrides, archive/unarchive, archive protection & `--reopen`, equal ranking (`--focus` → `--tag` → `updated_at`), verdict counts, `merge`/aliases, `16000` default budget & Push-Index + Pull-Detail compression, static `maxChars: 0` pointer, and `push_max_chars > 0` cap invariants.
   - `tests/import.test.ts`: atomic validation, dedup across existing + batch items, `reverted` defaults, `--dry-run`, `--archive-resolved`, auto-sync.
   - `tests/lock.test.ts`: parallel-process `sim log` concurrency (verifying zero lost updates, contiguous `P1..PN`, intact `AGENTS.md`), stale-lock recovery (dead PID and expired mtime), and lock timeout behavior.
   - `tests/tool-gate.test.ts`: script/package discovery, YAML frontmatter variants, `--staged` filtering.
