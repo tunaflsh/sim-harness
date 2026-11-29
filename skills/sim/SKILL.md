@@ -24,7 +24,10 @@ Use `sim summary --focus P#` or `--tag <t>` to expand the area you are about to 
 
 ## Running the CLI
 
-Use `sim <command>` (installed via `pnpm add -g` / `pnpm link --global` or `npx sim <command>`).
+Use `sim <command>` if `sim` is on `PATH` (via `pnpm add -g` / `pnpm link --global`).
+Otherwise run the bundled CLI directly at `node ../../dist/cli.js <command>` resolved relative to
+this `SKILL.md` file (i.e. `node <plugin-root>/dist/cli.js <command>`)—no separate global CLI
+install is required after `agy plugin install` or `dsh plugin add`.
 Commands find the project by walking up to the nearest `.sim/config.json`; pass `-C <dir>` to
 be explicit. All mutating commands acquire `.sim/.lock` automatically so parallel agents do not
 clobber `next_id`, `ledger.json`, or synced instruction files.

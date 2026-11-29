@@ -19,7 +19,7 @@ export const EXPANDED_HEADING = "### Evaluated Problems (DO NOT REPEAT falsified
 export const INDEX_HEADING = "### Other Tracked Problems (index — run `sim show <P#>` before editing)";
 export const PULL_RULE = "- **Run `sim summary` first** — at the start of every task and after context compaction. It prints the " +
     "current, complete briefing (this synced block stays static or size-capped to preserve prompt caching and " +
-    "avoid harness truncation). (No `sim` on PATH? Run `npx sim summary` or see the `/sim` skill.)";
+    "avoid harness truncation). (No `sim` on PATH? Load the `/sim` skill and run `node <plugin-root>/dist/cli.js summary`.)";
 // --------------------------------------------------------------------------- helpers
 export function nowIso() {
     return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");

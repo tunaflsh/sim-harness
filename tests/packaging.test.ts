@@ -83,6 +83,8 @@ test("skills/sim/SKILL.md validates, includes pull-first + /sim onboard, and has
   assert.ok(body.includes("--reopen"));
   assert.equal(body.includes("core/sim_cli.py"), false);
   assert.equal(body.includes("sim status"), false);
+  assert.equal(body.includes("npx sim"), false);
+  assert.ok(body.includes("dist/cli.js"));
 });
 
 test("Cordis/DSH apply() registers skills root safely", () => {
