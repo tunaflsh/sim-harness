@@ -8,7 +8,8 @@ export const LEDGER_VERSION = 1;
 export const VERDICTS = ["falsified", "partial", "fixed", "regressed"] as const;
 export type Verdict = (typeof VERDICTS)[number];
 
-export const TEXT_FIELDS = ["hypothesis", "change", "predicted", "observed"] as const;
+export const REQUIRED_TEXT_FIELDS = ["what", "observed"] as const;
+export const TEXT_FIELDS = ["what", "predicted", "observed"] as const;
 export const SOFT_LIMIT_CHARS = 280;
 export const BRIEFING_FIELD_LIMIT = 240; // per-field truncation inside the briefing
 export const OVERFLOW_MAX_ATTEMPTS = 5; // attempts shown per expanded problem once over budget
@@ -25,18 +26,18 @@ const ID_RE = /^\s*[Pp]?\s*(\d+)\s*$/;
 export const BRIEFING_TITLE = "## SIM Memory & Project Tools (managed by sim-harness — do not hand-edit)";
 export const EXPANDED_HEADING =
   "### Evaluated Problems (DO NOT REPEAT falsified attempts; guard fixed ones from regression)";
-export const INDEX_HEADING = "### Other Tracked Problems (index — run `sim show <P#>` before editing)";
+export const INDEX_HEADING = "### Other Tracked Problems (index — call `sim` show or run `sim show <P#>` before editing)";
 
 export const PULL_RULE =
-  "- **Run `sim summary` first** — at the start of every task and after context compaction. It prints the " +
-  "current, complete briefing (this synced block stays static or size-capped to preserve prompt caching and " +
-  "avoid harness truncation). (No `sim` on PATH? Load the `/sim` skill and run `node <plugin-root>/dist/cli.js summary`.)";
+  "- **Pull the SIM briefing first** — at the start of every task and after context compaction, call the `sim` MCP tool " +
+  "(`action: \"summary\"`, passing workspace `cwd`) when available, or run `sim summary` " +
+  "(or `node <plugin-root>/dist/cli.js summary`). This synced block stays static or size-capped to preserve prompt caching " +
+  "and avoid harness truncation.";
 
 export interface Attempt {
   attempt: number;
-  hypothesis: string;
-  change: string;
-  predicted: string;
+  what: string;
+  predicted?: string;
   observed: string;
   verdict: Verdict;
   reverted: boolean;
@@ -45,7 +46,6 @@ export interface Attempt {
   harness: string;
   model: string;
   timestamp: string;
-  distilled?: boolean;
   origin?: string;
 }
 
@@ -55,7 +55,6 @@ export interface Problem {
   archived: boolean;
   tags: string[];
   meta: Record<string, string>;
-  ruled_out: string[];
   opened_at: string;
   updated_at: string;
   attempts: Attempt[];
@@ -72,11 +71,10 @@ export interface Ledger {
 }
 
 export interface LogAttemptInput {
-  hypothesis: string;
-  change: string;
-  predicted: string;
+  what: string;
   observed: string;
   verdict: string;
+  predicted?: string;
   pid?: string;
   name?: string;
   reopen?: boolean;
@@ -130,8 +128,6 @@ export interface ImportResult {
   problems_updated: number;
   attempts_added: number;
   attempts_skipped: number;
-  ruled_out_added: number;
-  ruled_out_skipped: number;
   archived_count: number;
   warnings: string[];
   problem_ids: string[];
@@ -225,6 +221,37 @@ export function newLedger(project = ""): Ledger {
   };
 }
 
+function normalizeAttempt(raw: unknown, fallbackNum: number): Attempt {
+  const a = isPlainObject(raw) ? raw : {};
+  let what = typeof a.what === "string" ? a.what : "";
+  if (!what) {
+    // Tolerate legacy hypothesis + change fields from older ledgers.
+    const legacyHyp = typeof a.hypothesis === "string" ? a.hypothesis.trim() : "";
+    const legacyChg = typeof a.change === "string" ? a.change.trim() : "";
+    what = [legacyHyp, legacyChg].filter(Boolean).join(" — ");
+  }
+  const verdict: Verdict = isVerdict(a.verdict) ? a.verdict : "falsified";
+  const attempt: Attempt = {
+    attempt: isStrictInt(a.attempt) && a.attempt > 0 ? a.attempt : fallbackNum,
+    what,
+    observed: typeof a.observed === "string" ? a.observed : "",
+    verdict,
+    reverted: typeof a.reverted === "boolean" ? a.reverted : verdict === "falsified",
+    files: Array.isArray(a.files) ? a.files.map((f) => String(f)) : [],
+    evidence: Array.isArray(a.evidence) ? a.evidence.map((e) => String(e)) : [],
+    harness: typeof a.harness === "string" ? a.harness : "",
+    model: typeof a.model === "string" ? a.model : "",
+    timestamp: typeof a.timestamp === "string" ? a.timestamp : "",
+  };
+  if (typeof a.predicted === "string" && a.predicted.trim()) {
+    attempt.predicted = a.predicted.trim();
+  }
+  if (typeof a.origin === "string" && a.origin.trim()) {
+    attempt.origin = a.origin.trim();
+  }
+  return attempt;
+}
+
 export function normalizeLedger(data: unknown): Ledger {
   if (!isPlainObject(data)) {
     throw new SimError("ledger.json must contain a JSON object");
@@ -269,10 +296,6 @@ export function normalizeLedger(data: unknown): Ledger {
     if (!Array.isArray(tags)) {
       throw new SimError(`${id}: 'tags' must be a list`);
     }
-    const ruledOut = raw.ruled_out === undefined ? [] : raw.ruled_out;
-    if (!Array.isArray(ruledOut)) {
-      throw new SimError(`${id}: 'ruled_out' must be a list`);
-    }
     const attempts = raw.attempts === undefined ? [] : raw.attempts;
     if (!Array.isArray(attempts)) {
       throw new SimError(`${id}: 'attempts' must be a list`);
@@ -285,16 +308,16 @@ export function normalizeLedger(data: unknown): Ledger {
     const openedAt = typeof raw.opened_at === "string" ? raw.opened_at : "";
     const updatedAt = typeof raw.updated_at === "string" ? raw.updated_at : openedAt;
 
+    // Legacy `ruled_out` on problems and `distilled` on attempts are tolerated and ignored.
     const prob: Problem = {
       id,
       name: typeof raw.name === "string" ? raw.name : id,
       archived,
       tags: tags.map((t) => String(t)),
       meta: Object.fromEntries(Object.entries(meta).map(([k, v]) => [String(k), String(v)])),
-      ruled_out: ruledOut.map((r) => String(r)),
       opened_at: openedAt,
       updated_at: updatedAt,
-      attempts: attempts.map((a) => ({ ...(a as Attempt) })),
+      attempts: attempts.map((a, idx) => normalizeAttempt(a, idx + 1)),
     };
     if (Array.isArray(raw.aka) && raw.aka.length > 0) {
       prob.aka = raw.aka.map((x) => String(x));
@@ -431,18 +454,20 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
     throw new SimError(`--verdict must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(input.verdict)}`);
   }
 
-  const texts: Record<(typeof TEXT_FIELDS)[number], string> = {
-    hypothesis: input.hypothesis,
-    change: input.change,
-    predicted: input.predicted,
+  const requiredTexts: Record<(typeof REQUIRED_TEXT_FIELDS)[number], string> = {
+    what: input.what,
     observed: input.observed,
   };
-  for (const k of TEXT_FIELDS) {
-    const v = texts[k];
+  for (const k of REQUIRED_TEXT_FIELDS) {
+    const v = requiredTexts[k];
     if (typeof v !== "string" || !v.trim()) {
       throw new SimError(`--${k} is required and must be non-empty (only evaluated attempts are logged)`);
     }
   }
+  if (input.predicted !== undefined && typeof input.predicted !== "string") {
+    throw new SimError("--predicted must be a string");
+  }
+  const predictedTrimmed = typeof input.predicted === "string" ? input.predicted.trim() : "";
 
   if (input.pid !== undefined && input.name !== undefined) {
     throw new SimError("pass either --id or --name, not both");
@@ -452,11 +477,15 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
   }
 
   const warnings: string[] = [];
-  for (const k of TEXT_FIELDS) {
-    const len = texts[k].trim().length;
-    if (len > SOFT_LIMIT_CHARS) {
+  const checkLengths: Array<[string, string]> = [
+    ["what", requiredTexts.what.trim()],
+    ...(predictedTrimmed ? ([["predicted", predictedTrimmed]] as Array<[string, string]>) : []),
+    ["observed", requiredTexts.observed.trim()],
+  ];
+  for (const [k, text] of checkLengths) {
+    if (text.length > SOFT_LIMIT_CHARS) {
       warnings.push(
-        `--${k} is ${len} chars (> ${SOFT_LIMIT_CHARS}); keep it to 1-2 sentences and ` +
+        `--${k} is ${text.length} chars (> ${SOFT_LIMIT_CHARS}); keep it to 1-2 sentences and ` +
           "put raw logs/diffs in --evidence files",
       );
     }
@@ -495,7 +524,6 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
         archived: false,
         tags: [],
         meta: {},
-        ruled_out: [],
         opened_at: now,
         updated_at: now,
         attempts: [],
@@ -516,14 +544,14 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
   }
 
   const maxAttempt = problem.attempts.reduce((mx, a) => Math.max(mx, a.attempt ?? 0), 0);
+  const reverted = input.reverted !== undefined ? Boolean(input.reverted) : input.verdict === "falsified";
   const attempt: Attempt = {
     attempt: maxAttempt + 1,
-    hypothesis: texts.hypothesis.trim(),
-    change: texts.change.trim(),
-    predicted: texts.predicted.trim(),
-    observed: texts.observed.trim(),
+    what: requiredTexts.what.trim(),
+    ...(predictedTrimmed ? { predicted: predictedTrimmed } : {}),
+    observed: requiredTexts.observed.trim(),
     verdict: input.verdict,
-    reverted: Boolean(input.reverted),
+    reverted,
     files: cleanPaths(input.files),
     evidence: cleanPaths(input.evidence),
     harness: (input.harness ?? "").trim(),
@@ -540,27 +568,6 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
   Object.assign(problem.meta, metaMap);
   touch(problem, now);
   return { problem, attempt, created, reopened, resolvedFrom, warnings };
-}
-
-export function ruleOut(ledger: Ledger, pid: string, text: string, now?: string): { problem: Problem; added: boolean } {
-  const line = oneLine(text || "");
-  if (!line) {
-    throw new SimError("rule-out text must be non-empty");
-  }
-  const problem = getProblem(ledger, pid);
-  const key = normalizeName(line);
-  if (problem.ruled_out.some((r) => normalizeName(r) === key)) {
-    return { problem, added: false };
-  }
-  problem.ruled_out.push(line);
-  // Distill falsified attempts recorded so far; later falsified attempts remain visible until covered.
-  for (const a of problem.attempts) {
-    if (a.verdict === "falsified") {
-      a.distilled = true;
-    }
-  }
-  touch(problem, now || nowIso());
-  return { problem, added: true };
 }
 
 export function setArchived(
@@ -614,11 +621,6 @@ export function merge(ledger: Ledger, src: string, dst: string, now?: string): P
   });
   d.attempts = tagged.map((entry, idx) => ({ ...entry.attempt, attempt: idx + 1 }));
 
-  for (const r of s.ruled_out) {
-    if (!d.ruled_out.some((x) => normalizeName(x) === normalizeName(r))) {
-      d.ruled_out.push(r);
-    }
-  }
   for (const t of s.tags) {
     if (!d.tags.includes(t)) {
       d.tags.push(t);
@@ -668,20 +670,19 @@ export function merge(ledger: Ledger, src: string, dst: string, now?: string): P
 
 // --------------------------------------------------------------------------- bulk import
 
-function attemptSignature(a: Pick<Attempt, "hypothesis" | "change" | "predicted" | "observed" | "verdict">): string {
+function attemptSignature(a: Pick<Attempt, "what" | "predicted" | "observed" | "verdict">): string {
   return [
-    oneLine(a.hypothesis).toLowerCase(),
-    oneLine(a.change).toLowerCase(),
-    oneLine(a.predicted).toLowerCase(),
+    oneLine(a.what).toLowerCase(),
+    oneLine(a.predicted ?? "").toLowerCase(),
     oneLine(a.observed).toLowerCase(),
     a.verdict,
   ].join("\0");
 }
 
 /**
- * Atomically validate, deduplicate, and bulk-import problems, attempts, and
- * `ruled_out[]` rollups. Operates on a clone of `ledger`; throws `SimError`
- * before any partial mutation if any entry is invalid.
+ * Atomically validate, deduplicate, and bulk-import problems and attempts.
+ * Operates on a clone of `ledger`; throws `SimError` before any partial
+ * mutation if any entry is invalid.
  */
 export function importBatch(ledger: Ledger, rawBatch: unknown, options: ImportOptions = {}): ImportResult {
   const now = options.now || nowIso();
@@ -705,8 +706,6 @@ export function importBatch(ledger: Ledger, rawBatch: unknown, options: ImportOp
 
   let attemptsAdded = 0;
   let attemptsSkipped = 0;
-  let ruledOutAdded = 0;
-  let ruledOutSkipped = 0;
   const warnings: string[] = [];
   const allowedMeta = options.metaFields && options.metaFields.length > 0 ? new Set(options.metaFields) : null;
 
@@ -763,14 +762,6 @@ export function importBatch(ledger: Ledger, rawBatch: unknown, options: ImportOp
       }
     }
 
-    let rawRuledOut: string[] = [];
-    if (item.ruled_out !== undefined) {
-      if (!Array.isArray(item.ruled_out) || !item.ruled_out.every((r) => typeof r === "string" && oneLine(r).length > 0)) {
-        throw new SimError(`${loc}: 'ruled_out' must be a list of non-empty strings`);
-      }
-      rawRuledOut = item.ruled_out.map((r) => oneLine(r));
-    }
-
     let rawAttempts: unknown[];
     if (item.attempts === undefined) {
       rawAttempts = [];
@@ -791,21 +782,26 @@ export function importBatch(ledger: Ledger, rawBatch: unknown, options: ImportOp
       if (!isVerdict(rawA.verdict)) {
         throw new SimError(`${aloc}: verdict must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(rawA.verdict)}`);
       }
-      const fields: Record<(typeof TEXT_FIELDS)[number], string> = {
-        hypothesis: "",
-        change: "",
-        predicted: "",
+      const requiredFields: Record<(typeof REQUIRED_TEXT_FIELDS)[number], string> = {
+        what: "",
         observed: "",
       };
-      for (const k of TEXT_FIELDS) {
+      for (const k of REQUIRED_TEXT_FIELDS) {
         const v = rawA[k];
         if (typeof v !== "string" || !v.trim()) {
           throw new SimError(`${aloc}: '${k}' is required and must be non-empty (only evaluated attempts are imported)`);
         }
-        fields[k] = v.trim();
-        if (fields[k].length > SOFT_LIMIT_CHARS) {
-          warnings.push(`${aloc}: '${k}' is ${fields[k].length} chars (> ${SOFT_LIMIT_CHARS})`);
+        requiredFields[k] = v.trim();
+        if (requiredFields[k].length > SOFT_LIMIT_CHARS) {
+          warnings.push(`${aloc}: '${k}' is ${requiredFields[k].length} chars (> ${SOFT_LIMIT_CHARS})`);
         }
+      }
+      if (rawA.predicted !== undefined && typeof rawA.predicted !== "string") {
+        throw new SimError(`${aloc}: 'predicted' must be a string`);
+      }
+      const predictedTrimmed = typeof rawA.predicted === "string" ? rawA.predicted.trim() : "";
+      if (predictedTrimmed.length > SOFT_LIMIT_CHARS) {
+        warnings.push(`${aloc}: 'predicted' is ${predictedTrimmed.length} chars (> ${SOFT_LIMIT_CHARS})`);
       }
       if (rawA.reverted !== undefined && typeof rawA.reverted !== "boolean") {
         throw new SimError(`${aloc}: 'reverted' must be a boolean`);
@@ -832,12 +828,11 @@ export function importBatch(ledger: Ledger, rawBatch: unknown, options: ImportOp
       }
 
       parsedAttempts.push({
-        hypothesis: fields.hypothesis,
-        change: fields.change,
-        predicted: fields.predicted,
-        observed: fields.observed,
+        what: requiredFields.what,
+        ...(predictedTrimmed ? { predicted: predictedTrimmed } : {}),
+        observed: requiredFields.observed,
         verdict: rawA.verdict,
-        reverted: Boolean(rawA.reverted),
+        reverted: rawA.reverted !== undefined ? (rawA.reverted as boolean) : rawA.verdict === "falsified",
         files: cleanPaths(rawA.files as string[] | undefined),
         evidence: cleanPaths(rawA.evidence as string[] | undefined),
         harness: ((rawA.harness as string | undefined) ?? "").trim(),
@@ -871,7 +866,6 @@ export function importBatch(ledger: Ledger, rawBatch: unknown, options: ImportOp
         archived: false,
         tags: [],
         meta: {},
-        ruled_out: [],
         opened_at: parsedAttempts[0].timestamp,
         updated_at: parsedAttempts[0].timestamp,
         attempts: [],
@@ -928,18 +922,6 @@ export function importBatch(ledger: Ledger, rawBatch: unknown, options: ImportOp
     }
 
     const attemptTs = problem.attempts.map((a) => a.timestamp).filter(Boolean).sort();
-    const ruleOutTs = attemptTs.length > 0 ? attemptTs[attemptTs.length - 1] : now;
-
-    for (const r of rawRuledOut) {
-      const { added } = ruleOut(clone, problem.id, r, ruleOutTs);
-      if (added) {
-        ruledOutAdded += 1;
-        mutated = true;
-      } else {
-        ruledOutSkipped += 1;
-      }
-    }
-
     const allTs = [problem.opened_at, ...attemptTs].filter(Boolean).sort();
     if (allTs.length > 0) {
       problem.opened_at = allTs[0];
@@ -1002,8 +984,6 @@ export function importBatch(ledger: Ledger, rawBatch: unknown, options: ImportOp
     problems_updated: updatedExistingIds.size,
     attempts_added: attemptsAdded,
     attempts_skipped: attemptsSkipped,
-    ruled_out_added: ruledOutAdded,
-    ruled_out_skipped: ruledOutSkipped,
     archived_count: archivedCount,
     warnings,
     problem_ids: touchedOrder,
@@ -1014,8 +994,7 @@ export function importBatch(ledger: Ledger, rawBatch: unknown, options: ImportOp
 
 function attemptText(a: Attempt): string {
   const parts = [
-    a.hypothesis ?? "",
-    a.change ?? "",
+    a.what ?? "",
     a.predicted ?? "",
     a.observed ?? "",
     a.verdict ?? "",
@@ -1034,7 +1013,6 @@ function problemText(ledger: Ledger, p: Problem): string {
     p.archived ? "archived" : "",
     ...(p.aka ?? []),
     ...p.tags,
-    ...p.ruled_out,
     ...Object.entries(p.meta).map(([k, v]) => `${k}=${v}`),
     ...aliasesOf(ledger, p.id),
   ];
@@ -1142,24 +1120,8 @@ function evidenceSuffix(a: Attempt): string {
 
 export function renderExpanded(problem: Problem, maxAttempts: number | null = null): string[] {
   const lines = [`- **${problem.id}** [${headerBracket(problem)}]: ${brief(problem.name)}`];
-  for (const r of problem.ruled_out) {
-    lines.push(`  - ✗ ruled out: ${brief(r)}`);
-  }
 
-  let hidden = 0;
-  const hiddenEv: string[] = [];
-  let shown: Attempt[] = [];
-  for (const a of problem.attempts) {
-    if (problem.ruled_out.length > 0 && a.verdict === "falsified" && a.distilled) {
-      hidden += 1;
-      for (const e of a.evidence ?? []) {
-        if (!hiddenEv.includes(e)) hiddenEv.push(e);
-      }
-    } else {
-      shown.push(a);
-    }
-  }
-
+  let shown: Attempt[] = problem.attempts;
   let earlier = 0;
   if (maxAttempts !== null && shown.length > maxAttempts) {
     earlier = shown.length - maxAttempts;
@@ -1175,22 +1137,8 @@ export function renderExpanded(problem: Problem, maxAttempts: number | null = nu
     const flags = a.reverted ? " (reverted)" : "";
     lines.push(
       `  - A${a.attempt ?? "?"} ${mark} ${verdict}${flags}: ` +
-        `${brief(a.hypothesis)} | change: ${brief(a.change)} | ` +
-        `observed: ${brief(a.observed)}${evidenceSuffix(a)}`,
+        `${brief(a.what)} | observed: ${brief(a.observed)}${evidenceSuffix(a)}`,
     );
-  }
-
-  if (hidden > 0) {
-    let ev = "";
-    if (hiddenEv.length > 0) {
-      const evShown = hiddenEv
-        .slice(0, 3)
-        .map((e) => `\`${brief(e, 120)}\``)
-        .join(", ");
-      const more = hiddenEv.length > 3 ? ` +${hiddenEv.length - 3} more` : "";
-      ev = `; evidence: ${evShown}${more}`;
-    }
-    lines.push(`  - (+${hidden} falsified attempt(s) distilled above${ev} — \`sim show ${problem.id}\`)`);
   }
 
   return lines;
@@ -1207,17 +1155,17 @@ function buildRules(cfg: SimConfig, pushed: boolean, pointerOnly = false): strin
   }
   if (pointerOnly) {
     rules.push(
-      "- Before testing a hypothesis or modifying a tricky area, check evaluated attempts via " +
-        "`sim summary` / `sim show <P#>` / `sim find <query>`. Do not repeat `falsified` attempts " +
-        "without new contradicting evidence.",
-      "- After testing a hypothesis or landing a non-trivial fix, record the evaluated outcome with " +
-        "`sim log ...` (especially falsified/reverted attempts).",
+      "- Before testing a hypothesis or modifying a tricky area, check evaluated attempts via the `sim` MCP tool " +
+        "(`summary` / `show` / `find`) or CLI (`sim summary` / `sim show <P#>` / `sim find <query>`). Do not repeat " +
+        "`falsified` attempts without new contradicting evidence.",
+      "- After testing a hypothesis or landing a non-trivial fix, record the evaluated outcome via `sim` (`action: \"log\"`) " +
+        "or `sim log ...` (especially falsified/reverted attempts).",
     );
     if (cfg.tools_dir) {
       const td = brief(cfg.tools_dir, 200);
       const sd = brief(cfg.skills_dir || ".agents/skills", 200);
       rules.push(
-        `- Before building a helper script, check Registered Tools in \`sim summary\`. Every new reusable script in ` +
+        `- Before building a helper script, check Registered Tools in the SIM briefing. Every new reusable script in ` +
           `\`${td}/\` must have \`${sd}/<name>/SKILL.md\`.`,
       );
     }
@@ -1225,9 +1173,9 @@ function buildRules(cfg: SimConfig, pushed: boolean, pointerOnly = false): strin
   }
   rules.push(
     "- Before testing a hypothesis or modifying a tricky area, check the evaluated attempts below " +
-      "(run `sim show <P#>` for details). Do not repeat `falsified` attempts without new contradicting evidence.",
-    "- After testing a hypothesis or landing a non-trivial fix, record the evaluated outcome with " +
-      "`sim log ...` (especially falsified/reverted attempts).",
+      "(call `sim` `show` or run `sim show <P#>` for details). Do not repeat `falsified` attempts without new contradicting evidence.",
+    "- After testing a hypothesis or landing a non-trivial fix, record the evaluated outcome via `sim` (`action: \"log\"`) " +
+      "or `sim log ...` (especially falsified/reverted attempts).",
   );
   if (cfg.tools_dir) {
     const td = brief(cfg.tools_dir, 200);
@@ -1413,7 +1361,7 @@ export function renderSummary(
   }
 
   const pushed = options.maxChars !== undefined;
-  let budget = options.budget ?? cfg.summary_budget_chars ?? 3500;
+  let budget = options.budget ?? cfg.summary_budget_chars ?? 16000;
   if (options.maxChars !== undefined) {
     budget = Math.min(budget, options.maxChars);
   }
@@ -1493,12 +1441,6 @@ export function renderShow(ledger: Ledger, problem: Problem): string {
   }
   lines.push(`opened: ${problem.opened_at || ""}  updated: ${problem.updated_at || ""}`);
   lines.push(`verdicts: ${verdictCounts(problem)}`);
-  if (problem.ruled_out.length > 0) {
-    lines.push("ruled out:");
-    for (const r of problem.ruled_out) {
-      lines.push(`  - ${r}`);
-    }
-  }
   lines.push("attempts:");
   for (const a of problem.attempts) {
     const provParts: string[] = [];
@@ -1508,9 +1450,11 @@ export function renderShow(ledger: Ledger, problem: Problem): string {
     const flags = a.reverted ? " (reverted)" : "";
     const origin = a.origin ? ` (from ${a.origin})` : "";
     lines.push(`  #${a.attempt} ${a.verdict}${flags}${origin} — ${a.timestamp || ""}${prov}`.trimEnd());
-    for (const k of TEXT_FIELDS) {
-      lines.push(`     ${k}: ${a[k] ?? ""}`);
+    lines.push(`     what: ${a.what ?? ""}`);
+    if (a.predicted) {
+      lines.push(`     predicted: ${a.predicted}`);
     }
+    lines.push(`     observed: ${a.observed ?? ""}`);
     if (a.files && a.files.length > 0) {
       lines.push(`     files: ${a.files.join(", ")}`);
     }
@@ -1529,7 +1473,7 @@ export function renderFind(results: FindMatch[]): string {
   for (const { problem: p, attempts } of results) {
     lines.push(`${p.id} [${headerBracket(p)}]: ${p.name}`);
     for (const a of attempts) {
-      lines.push(`  #${a.attempt} ${a.verdict}: ${oneLine(a.hypothesis)}`);
+      lines.push(`  #${a.attempt} ${a.verdict}: ${oneLine(a.what)}`);
     }
   }
   return lines.join("\n") + "\n";

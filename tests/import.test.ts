@@ -15,23 +15,18 @@ function sampleBatch() {
         name: "Reflection pass dark on case_04",
         tags: ["vulkan", "reflections"],
         meta: { reference: "refs/case_04.png" },
-        ruled_out: ["Projection Y-flip (inverts geometry, brightness unchanged)"],
         attempts: [
           {
-            hypothesis: "Viewport Y-flip missing",
-            change: "Flipped projection Y",
+            what: "Flipped projection Y suspecting missing Vulkan viewport Y-flip",
             predicted: "Orientation matches ref",
             observed: "Geometry inverted; still dark",
             verdict: "falsified",
-            reverted: true,
             files: ["src/reflection.cpp"],
             evidence: ["captures/p1_a1.png"],
             timestamp: ts(1),
           },
           {
-            hypothesis: "Missing sRGB transfer on reflection target",
-            change: "Switched format to R8G8B8A8_SRGB",
-            predicted: "Brightness matches ref",
+            what: "Switched reflection target format to R8G8B8A8_SRGB for sRGB transfer",
             observed: "Output matches reference within 0.5% PSNR",
             verdict: "fixed",
             files: ["src/reflection.cpp"],
@@ -44,12 +39,10 @@ function sampleBatch() {
         tags: ["shadows"],
         attempts: [
           {
-            hypothesis: "Cascade split lambda too steep",
-            change: "Lowered lambda from 0.8 to 0.5",
-            predicted: "Seam disappears",
+            what: "Lowered cascade split lambda from 0.8 to 0.5",
             observed: "Seam shifted closer to camera",
             verdict: "falsified",
-            reverted: true,
+            reverted: false,
             timestamp: ts(3),
           },
         ],
@@ -67,9 +60,7 @@ test("importBatch atomically validates entire batch without mutating input ledge
         name: "Broken item",
         attempts: [
           {
-            hypothesis: "h",
-            change: "c",
-            predicted: "p",
+            what: "tried fix",
             observed: "   ", // invalid empty observed
             verdict: "falsified",
           },
@@ -109,23 +100,24 @@ test("sim import --dry-run validates and reports without touching disk, then rea
   assert.equal(dryData.dry_run, true);
   assert.equal(dryData.problems_created, 2);
   assert.equal(dryData.attempts_added, 3);
-  assert.equal(dryData.ruled_out_added, 1);
   assert.equal(dryData.archived_count, 1); // P1 latest verdict is 'fixed', P2 is 'falsified'
   assert.equal(fs.readFileSync(path.join(dir, ".sim", "ledger.json"), "utf8"), ledgerBefore);
   assert.equal(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8"), agentsBefore);
 
   // Real import with --archive-resolved
   const res = assertOk(runCliSync(dir, ["import", batchPath, "--archive-resolved"]));
-  assert.match(res.stdout, /Imported: 2 created, 0 updated, 3 attempt\(s\) added \(0 skipped\), 1 ruled-out added/);
-  assert.match(res.stdout, /1 archived/);
+  assert.match(res.stdout, /Imported: 2 created, 0 updated, 3 attempt\(s\) added \(0 skipped\), 1 archived/);
   assert.match(res.stdout, /synced AGENTS\.md \(updated\)/);
 
   const ledgerAfter = JSON.parse(fs.readFileSync(path.join(dir, ".sim", "ledger.json"), "utf8")) as led.Ledger;
   assert.equal(ledgerAfter.problems.length, 2);
   assert.equal(ledgerAfter.problems[0].archived, true); // P1 archived because latest attempt is fixed
-  assert.equal(ledgerAfter.problems[0].updated_at, ts(2)); // preserves historical attempt timestamp despite ruled_out
+  assert.equal(ledgerAfter.problems[0].updated_at, ts(2));
+  assert.equal(ledgerAfter.problems[0].attempts[0].reverted, true); // falsified defaults reverted: true
+  assert.equal(ledgerAfter.problems[0].attempts[1].reverted, false); // fixed defaults reverted: false
+  assert.equal("predicted" in ledgerAfter.problems[0].attempts[1], false);
   assert.equal(ledgerAfter.problems[1].archived, false); // P2 stays unarchived
-  assert.equal(ledgerAfter.problems[0].attempts[0].distilled, true);
+  assert.equal(ledgerAfter.problems[1].attempts[0].reverted, false); // explicit reverted: false respected
 
   // Empty batch succeeds cleanly with zero changes
   const emptyRes = assertOk(runCliSync(dir, ["import", "-", "--json"], { input: JSON.stringify({ problems: [] }) }));
@@ -143,8 +135,6 @@ test("sim import --dry-run validates and reports without touching disk, then rea
   assert.equal(data2.problems_updated, 0);
   assert.equal(data2.attempts_added, 0);
   assert.equal(data2.attempts_skipped, 3);
-  assert.equal(data2.ruled_out_added, 0);
-  assert.equal(data2.ruled_out_skipped, 1);
   assert.equal(data2.archived_count, 0);
 });
 
@@ -159,9 +149,7 @@ test("sim import deduplicates normalized names within the same batch and support
       name: "Loader race condition",
       attempts: [
         {
-          hypothesis: "Missing mutex",
-          change: "Added mutex",
-          predicted: "No race",
+          what: "Added mutex suspecting missing lock",
           observed: "Still races on shutdown",
           verdict: "partial",
           timestamp: ts(1),
@@ -173,8 +161,7 @@ test("sim import deduplicates normalized names within the same batch and support
       tags: ["concurrency"],
       attempts: [
         {
-          hypothesis: "Join thread before freeing queue",
-          change: "Joined worker in destructor",
+          what: "Joined worker thread in destructor before freeing queue",
           predicted: "Zero TSAN warnings",
           observed: "Clean 500-run stress test",
           verdict: "fixed",
@@ -208,9 +195,7 @@ test("importBatch validates ISO timestamps, preserves updated_at, and warns on n
             name: "Bad ts",
             attempts: [
               {
-                hypothesis: "h",
-                change: "c",
-                predicted: "p",
+                what: "w",
                 observed: "o",
                 verdict: "fixed",
                 timestamp: "not-a-date",
@@ -222,12 +207,10 @@ test("importBatch validates ISO timestamps, preserves updated_at, and warns on n
     /valid ISO timestamp/,
   );
 
-  // Never regresses updated_at backwards when adding ruled_out to an existing problem
+  // Never regresses updated_at backwards when importing older historical attempts
   led.logAttempt(ledger, {
     name: "Existing bug",
-    hypothesis: "h1",
-    change: "c1",
-    predicted: "p1",
+    what: "w1",
     observed: "o1",
     verdict: "falsified",
     now: ts(1),
@@ -239,12 +222,9 @@ test("importBatch validates ISO timestamps, preserves updated_at, and warns on n
     problems: [
       {
         id: "P1",
-        ruled_out: ["Distilled dead end"],
         attempts: [
           {
-            hypothesis: "h2",
-            change: "c2",
-            predicted: "p2",
+            what: "w2",
             observed: "o2",
             verdict: "partial",
             timestamp: ts(5),

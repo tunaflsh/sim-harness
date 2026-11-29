@@ -3,20 +3,20 @@ import type { ToolReport } from "./tool-gate.js";
 export declare const LEDGER_VERSION = 1;
 export declare const VERDICTS: readonly ["falsified", "partial", "fixed", "regressed"];
 export type Verdict = (typeof VERDICTS)[number];
-export declare const TEXT_FIELDS: readonly ["hypothesis", "change", "predicted", "observed"];
+export declare const REQUIRED_TEXT_FIELDS: readonly ["what", "observed"];
+export declare const TEXT_FIELDS: readonly ["what", "predicted", "observed"];
 export declare const SOFT_LIMIT_CHARS = 280;
 export declare const BRIEFING_FIELD_LIMIT = 240;
 export declare const OVERFLOW_MAX_ATTEMPTS = 5;
 export declare const VERDICT_MARK: Record<Verdict, string>;
 export declare const BRIEFING_TITLE = "## SIM Memory & Project Tools (managed by sim-harness \u2014 do not hand-edit)";
 export declare const EXPANDED_HEADING = "### Evaluated Problems (DO NOT REPEAT falsified attempts; guard fixed ones from regression)";
-export declare const INDEX_HEADING = "### Other Tracked Problems (index \u2014 run `sim show <P#>` before editing)";
+export declare const INDEX_HEADING = "### Other Tracked Problems (index \u2014 call `sim` show or run `sim show <P#>` before editing)";
 export declare const PULL_RULE: string;
 export interface Attempt {
     attempt: number;
-    hypothesis: string;
-    change: string;
-    predicted: string;
+    what: string;
+    predicted?: string;
     observed: string;
     verdict: Verdict;
     reverted: boolean;
@@ -25,7 +25,6 @@ export interface Attempt {
     harness: string;
     model: string;
     timestamp: string;
-    distilled?: boolean;
     origin?: string;
 }
 export interface Problem {
@@ -34,7 +33,6 @@ export interface Problem {
     archived: boolean;
     tags: string[];
     meta: Record<string, string>;
-    ruled_out: string[];
     opened_at: string;
     updated_at: string;
     attempts: Attempt[];
@@ -49,11 +47,10 @@ export interface Ledger {
     [key: string]: unknown;
 }
 export interface LogAttemptInput {
-    hypothesis: string;
-    change: string;
-    predicted: string;
+    what: string;
     observed: string;
     verdict: string;
+    predicted?: string;
     pid?: string;
     name?: string;
     reopen?: boolean;
@@ -101,8 +98,6 @@ export interface ImportResult {
     problems_updated: number;
     attempts_added: number;
     attempts_skipped: number;
-    ruled_out_added: number;
-    ruled_out_skipped: number;
     archived_count: number;
     warnings: string[];
     problem_ids: string[];
@@ -129,10 +124,6 @@ export declare function aliasesOf(ledger: Ledger, pid: string): string[];
  * Logging against an archived problem fails with a clear hint unless `reopen: true`.
  */
 export declare function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult;
-export declare function ruleOut(ledger: Ledger, pid: string, text: string, now?: string): {
-    problem: Problem;
-    added: boolean;
-};
 export declare function setArchived(ledger: Ledger, pid: string, archived: boolean, now?: string): {
     problem: Problem;
     changed: boolean;
@@ -147,9 +138,9 @@ export declare function unarchiveProblem(ledger: Ledger, pid: string, now?: stri
 };
 export declare function merge(ledger: Ledger, src: string, dst: string, now?: string): Problem;
 /**
- * Atomically validate, deduplicate, and bulk-import problems, attempts, and
- * `ruled_out[]` rollups. Operates on a clone of `ledger`; throws `SimError`
- * before any partial mutation if any entry is invalid.
+ * Atomically validate, deduplicate, and bulk-import problems and attempts.
+ * Operates on a clone of `ledger`; throws `SimError` before any partial
+ * mutation if any entry is invalid.
  */
 export declare function importBatch(ledger: Ledger, rawBatch: unknown, options?: ImportOptions): ImportResult;
 export declare function find(ledger: Ledger, query?: string, options?: FindOptions): FindMatch[];

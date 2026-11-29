@@ -11,6 +11,7 @@ export const REPO = path.basename(path.dirname(HERE)) === ".test-dist"
   ? path.resolve(HERE, "..", "..")
   : path.resolve(HERE, "..");
 export const CLI_DIST = path.join(REPO, "dist", "cli.js");
+export const MCP_DIST = path.join(REPO, "dist", "mcp.js");
 export const TOY_FIXTURE = path.join(REPO, "tests", "fixtures", "toy_project");
 
 export function makeTempDir(prefix = "sim-test-"): string {

@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 
-import { defaultConfig, SimError, validateConfig, type SimConfig } from "../src/config.js";
+import { DEFAULT_CONFIG, defaultConfig, SimError, validateConfig, type SimConfig } from "../src/config.js";
 import * as led from "../src/ledger.js";
 import { makeTempDir, rmDir, ts } from "./helpers.js";
 
@@ -25,9 +25,8 @@ function log(
     verdict,
     pid,
     name,
-    hypothesis: opts.hypothesis ?? `hypothesis ${n}`,
-    change: opts.change ?? `change ${n}`,
-    predicted: opts.predicted ?? `predicted ${n}`,
+    what: opts.what ?? `tried approach ${n}`,
+    predicted: opts.predicted,
     observed: opts.observed ?? `observed ${n}`,
     now: opts.now ?? ts(n),
     reopen: opts.reopen,
@@ -51,14 +50,15 @@ function omittedCount(out: string): number {
   return m ? Number(m[1]) : 0;
 }
 
-function bigLedger(nFalsified = 20, nFixed = 5, attempts = 3): led.Ledger {
+function bigLedger(nFalsified = 35, nFixed = 5, attempts = 3): led.Ledger {
   const ledger = led.newLedger();
   let k = 0;
   for (let i = 0; i < nFalsified; i++) {
     for (let j = 0; j < attempts; j++) {
       log(ledger, "falsified", k, {
         name: `Problem number ${i}`,
-        hypothesis: `Hypothesis ${i}.${j} ` + "detail ".repeat(20),
+        what: `Approach ${i}.${j} ` + "detail ".repeat(25),
+        observed: `Observed ${i}.${j} ` + "output ".repeat(15),
         tags: [`area${i % 4}`],
       });
       k += 1;
@@ -73,19 +73,22 @@ function bigLedger(nFalsified = 20, nFixed = 5, attempts = 3): led.Ledger {
 
 // --------------------------------------------------------------------------- creation, verdicts & archive protection
 
-test("newLedger is empty and has no unattempted create API", () => {
+test("newLedger is empty, default budget is 16000, and has no unattempted or ruleOut APIs", () => {
   const ledger = led.newLedger("demo");
   assert.deepEqual(ledger, { version: 1, project: "demo", next_id: 1, aliases: {}, problems: [] });
+  assert.equal(DEFAULT_CONFIG.summary_budget_chars, 16000);
+  assert.equal(DEFAULT_CONFIG.push_max_chars, 0);
   assert.equal("createProblem" in led, false);
   assert.equal("addProblem" in led, false);
   assert.equal("setStatus" in led, false);
+  assert.equal("ruleOut" in led, false);
 });
 
-test("logAttempt creates problem with archived: false and no status field", () => {
+test("logAttempt creates problem with slim schema, optional predicted, and ergonomic reverted defaults", () => {
   const ledger = led.newLedger("demo");
+  // falsified defaults reverted: true even when reverted is omitted; predicted is optional
   const res = log(ledger, "falsified", 0, {
     name: "Reflection pass dark",
-    reverted: true,
     files: ["a.cpp"],
     evidence: ["cap.png"],
     tags: ["vulkan", "reflections"],
@@ -100,25 +103,42 @@ test("logAttempt creates problem with archived: false and no status field", () =
   assert.equal(ledger.next_id, 2);
   assert.equal(p.archived, false);
   assert.equal("status" in p, false);
+  assert.equal("ruled_out" in p, false);
   assert.deepEqual(p.tags, ["vulkan", "reflections"]);
   assert.deepEqual(p.meta, { reference: "refs/c4.png" });
-  const a = p.attempts[0];
-  assert.equal(a.attempt, 1);
-  assert.equal(a.verdict, "falsified");
-  assert.equal(a.reverted, true);
-  assert.deepEqual(a.files, ["a.cpp"]);
-  assert.deepEqual(a.evidence, ["cap.png"]);
-  assert.equal(a.harness, "dsh");
-  assert.equal(a.model, "m1");
-  assert.equal(a.timestamp, ts(0));
+  const a1 = p.attempts[0];
+  assert.equal(a1.attempt, 1);
+  assert.equal(a1.verdict, "falsified");
+  assert.equal(a1.reverted, true);
+  assert.equal("predicted" in a1, false);
+  assert.deepEqual(a1.files, ["a.cpp"]);
+  assert.deepEqual(a1.evidence, ["cap.png"]);
+  assert.equal(a1.harness, "dsh");
+  assert.equal(a1.model, "m1");
+  assert.equal(a1.timestamp, ts(0));
   assert.equal(p.opened_at, ts(0));
   assert.equal(p.updated_at, ts(0));
+
+  // falsified with explicit reverted: false keeps diagnostic change
+  const a2 = log(ledger, "falsified", 1, {
+    pid: "P1",
+    predicted: "Draw count differs",
+    reverted: false,
+  }).attempt;
+  assert.equal(a2.reverted, false);
+  assert.equal(a2.predicted, "Draw count differs");
+
+  // partial / fixed / regressed default reverted: false, with opt-in reverted: true
+  assert.equal(log(ledger, "partial", 2, { pid: "P1" }).attempt.reverted, false);
+  assert.equal(log(ledger, "fixed", 3, { pid: "P1" }).attempt.reverted, false);
+  assert.equal(log(ledger, "regressed", 4, { pid: "P1" }).attempt.reverted, false);
+  assert.equal(log(ledger, "regressed", 5, { pid: "P1", reverted: true }).attempt.reverted, true);
 });
 
 test("verdicts accumulate without mutating archived flag; harness/model omitted from briefing and shown in show", () => {
   const ledger = led.newLedger();
-  log(ledger, "falsified", 0, { name: "Cache race", harness: "dsh", model: "model-x" });
-  log(ledger, "falsified", 1, { pid: "P1" });
+  log(ledger, "falsified", 0, { name: "Cache race", what: "Tried atomic flag", harness: "dsh", model: "model-x" });
+  log(ledger, "falsified", 1, { pid: "P1", predicted: "No race", reverted: false });
   log(ledger, "fixed", 2, { pid: "P1", harness: "codex", model: "model-y" });
   const p = ledger.problems[0];
   assert.equal(p.archived, false);
@@ -126,12 +146,18 @@ test("verdicts accumulate without mutating archived flag; harness/model omitted 
 
   const summary = led.renderSummary(ledger, makeCfg());
   assert.match(summary, /- \*\*P1\*\* \[2 falsified, 1 fixed\]: Cache race/);
+  assert.ok(summary.includes("A1 ✗ falsified (reverted): Tried atomic flag | observed: observed 0"));
+  assert.ok(summary.includes("A2 ✗ falsified: tried approach 1 | observed: observed 1"));
   assert.equal(summary.includes("model-x"), false);
   assert.equal(summary.includes("harness="), false);
 
   const shown = led.renderShow(ledger, p);
   assert.match(shown, /harness=dsh model=model-x/);
   assert.match(shown, /harness=codex model=model-y/);
+  assert.ok(shown.includes("what: Tried atomic flag"));
+  assert.ok(shown.includes("predicted: No race"));
+  // A1 had no predicted, so only 1 predicted line should appear
+  assert.equal(shown.split("predicted:").length - 1, 1);
 });
 
 test("logging against an archived problem fails with clear hint unless --reopen is passed (by id, alias, and name)", () => {
@@ -173,7 +199,7 @@ test("logging against an archived problem fails with clear hint unless --reopen 
 
 test("logAttempt rejects unevaluated attempts, bad verdict, bad targets, and warns on long fields/unknown meta", () => {
   const ledger = led.newLedger();
-  for (const field of led.TEXT_FIELDS) {
+  for (const field of led.REQUIRED_TEXT_FIELDS) {
     assert.throws(() => log(ledger, "falsified", 0, { [field]: "   " }), SimError);
   }
   assert.equal(ledger.problems.length, 0);
@@ -186,10 +212,14 @@ test("logAttempt rejects unevaluated attempts, bad verdict, bad targets, and war
   assert.throws(() => log(ledger, "partial", 0, { meta: ["novalue"] }), /key=value/);
 
   const res = log(ledger, "partial", 0, {
+    what: "w".repeat(281),
+    predicted: "p".repeat(281),
     observed: "x".repeat(281),
     meta: ["phase=2"],
     metaFields: ["reference"],
   });
+  assert.ok(res.warnings.some((w) => w.includes("--what is 281 chars")));
+  assert.ok(res.warnings.some((w) => w.includes("--predicted is 281 chars")));
   assert.ok(res.warnings.some((w) => w.includes("--observed is 281 chars")));
   assert.ok(res.warnings.some((w) => w.includes("phase") && w.includes("meta_fields")));
 
@@ -216,7 +246,6 @@ test("normalized name dedup, canonicalId, and chronological merge with aliases",
   assert.equal(c.created, true);
   assert.equal(c.problem.id, "P2");
 
-  led.ruleOut(ledger, "P2", "dead end from P2", ts(3));
   const merged = led.merge(ledger, "P2", "P1", ts(4));
   assert.equal(merged.id, "P1");
   assert.deepEqual(
@@ -227,7 +256,6 @@ test("normalized name dedup, canonicalId, and chronological merge with aliases",
     merged.attempts.map((x) => x.origin),
     [undefined, undefined, "P2#1"],
   );
-  assert.deepEqual(merged.ruled_out, ["dead end from P2"]);
   assert.deepEqual(merged.tags, ["gpu"]);
   assert.deepEqual(ledger.aliases, { P2: "P1" });
 
@@ -249,33 +277,6 @@ test("merge stays unarchived if either problem is unarchived and chains aliases"
   assert.deepEqual(ledger.aliases, { P3: "P1", P2: "P1" });
   assert.deepEqual(led.aliasesOf(ledger, "P1"), ["P2", "P3"]);
   assert.throws(() => led.merge(ledger, "P3", "P1"), /already the same/);
-});
-
-// --------------------------------------------------------------------------- ruled_out rollups
-
-test("rule_out distills prior falsified attempts while keeping newer falsified attempts visible", () => {
-  const cfg = makeCfg();
-  const ledger = led.newLedger();
-  for (let i = 0; i < 5; i++) {
-    log(ledger, "falsified", i, { name: "Shadow seams", evidence: [`cap${i}.png`] });
-  }
-  log(ledger, "partial", 5, { name: "Shadow seams", hypothesis: "bias tweak" });
-  const r1 = led.ruleOut(ledger, "P1", "  Cascade split\nlambda changes (no effect) ", ts(6));
-  assert.equal(r1.added, true);
-  assert.deepEqual(r1.problem.ruled_out, ["Cascade split lambda changes (no effect)"]);
-  assert.equal(led.ruleOut(ledger, "p1", "cascade split lambda changes (NO effect)").added, false);
-
-  let out = led.renderSummary(ledger, cfg);
-  assert.ok(out.includes("✗ ruled out: Cascade split lambda changes (no effect)"));
-  assert.ok(out.includes("(+5 falsified attempt(s) distilled above; evidence: `cap0.png`, `cap1.png`, `cap2.png` +2 more"));
-  assert.ok(out.includes("A6 ◐ partial: bias tweak"));
-  assert.equal(out.includes("A1 ✗"), false);
-
-  // Newer falsified attempt after rollup stays visible
-  log(ledger, "falsified", 7, { pid: "P1", hypothesis: "NEWER idea after rollup", evidence: ["new.png"] });
-  out = led.renderSummary(ledger, cfg);
-  assert.ok(out.includes("A7 ✗ falsified: NEWER idea after rollup"));
-  assert.ok(out.includes("`new.png`"));
 });
 
 // --------------------------------------------------------------------------- equal ranking & compression
@@ -304,8 +305,8 @@ test("all non-archived problems rank equally by focus -> tag -> updated_at (no a
 test("archive hides problem from default briefing and find, unless focused or --include-archived", () => {
   const cfg = makeCfg();
   const ledger = led.newLedger();
-  log(ledger, "fixed", 0, { name: "Old fixed bug", hypothesis: "stale cache key", tags: ["cache"] });
-  log(ledger, "falsified", 1, { name: "Live bug", hypothesis: "race in loader", tags: ["io"] });
+  log(ledger, "fixed", 0, { name: "Old fixed bug", what: "Fixed stale cache key", tags: ["cache"] });
+  log(ledger, "falsified", 1, { name: "Live bug", what: "Checked race in loader", tags: ["io"] });
   led.archiveProblem(ledger, "P1", ts(2));
 
   const out = led.renderSummary(ledger, cfg);
@@ -326,30 +327,30 @@ test("archive hides problem from default briefing and find, unless focused or --
 
 test("overflow Push-Index + Pull-Detail never drops non-archived problems and expands newest regardless of verdict", () => {
   const cfg = makeCfg();
-  const ledger = bigLedger(20, 5, 3);
+  const ledger = bigLedger(35, 5, 3);
   const fullLen = led.renderSummary(ledger, cfg, null, { budget: 1e9 }).length;
-  assert.ok(fullLen > cfg.summary_budget_chars);
+  assert.ok(fullLen > cfg.summary_budget_chars, `expected fullLen (${fullLen}) > ${cfg.summary_budget_chars}`);
 
   const out = led.renderSummary(ledger, cfg);
   const ids = idsIn(out);
-  assert.equal(ids.length, 25);
-  assert.equal(new Set(ids).size, 25);
+  assert.equal(ids.length, 40);
+  assert.equal(new Set(ids).size, 40);
   assert.ok(out.includes(led.INDEX_HEADING));
   assert.ok(out.length <= cfg.summary_budget_chars);
 
-  // Newest problem (P25, which has verdict 'fixed') ranks first and expands!
+  // Newest problem (P40, which has verdict 'fixed') ranks first and expands!
   const expSection = out.split(led.INDEX_HEADING)[0];
-  assert.equal(idsIn(expSection)[0], "P25");
+  assert.equal(idsIn(expSection)[0], "P40");
   assert.ok(out.includes("[area0 | 3 falsified]: Problem number 0 -> `sim show P1`"));
 });
 
 test("overflow caps expanded attempts to 5 most recent and escapes marker injection", () => {
-  const cfg = makeCfg();
+  const cfg = { ...makeCfg(), summary_budget_chars: 3500 };
   const ledger = bigLedger(8, 0, 3);
   for (let k = 0; k < 12; k++) {
     log(ledger, "partial", 1000 + k, {
       pid: "P1",
-      hypothesis: `Late idea ${k} ` + "x ".repeat(60),
+      what: `Late idea ${k} ` + "x ".repeat(60),
     });
   }
   const out = led.renderSummary(ledger, cfg, null, { focus: ["P1"] });
@@ -442,7 +443,7 @@ test("pushed briefing (maxChars > 0) leads with PULL_RULE, respects every hard c
   assert.ok(floor.includes("(+11 more tool(s) not pushed here — run `sim summary`)"));
 
   const fullLen = led.renderSummary(ledger, cfg, fakeTools, { budget: 1e9 }).length;
-  for (let cap = floor.length; cap <= fullLen + 200; cap += 113) {
+  for (let cap = floor.length; cap <= fullLen + 200; cap += 313) {
     const out = led.renderSummary(ledger, cfg, fakeTools, { maxChars: cap });
     assert.ok(out.length <= cap, `exceeded cap ${cap}: got ${out.length}`);
     assert.equal(idsIn(out).length + omittedCount(out), 35, `mismatch at cap ${cap}`);
@@ -451,7 +452,7 @@ test("pushed briefing (maxChars > 0) leads with PULL_RULE, respects every hard c
 
 // --------------------------------------------------------------------------- persistence & normalization
 
-test("save/load roundtrip and normalizeLedger validation", (t) => {
+test("save/load roundtrip, legacy ruled_out/distilled tolerance, and normalizeLedger validation", (t) => {
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
 
@@ -460,14 +461,43 @@ test("save/load roundtrip and normalizeLedger validation", (t) => {
   led.saveLedger(dir, ledger);
   assert.deepEqual(led.loadLedger(dir), ledger);
 
+  // Tolerates and strips legacy ruled_out / distilled and synthesizes what from legacy hypothesis + change
   const norm = led.normalizeLedger({
     version: 1,
     project: "x",
     next_id: 1,
     aliases: { P7: "P2" },
-    problems: [{ id: "P2", name: "n", archived: false, attempts: [] }],
+    problems: [
+      {
+        id: "P2",
+        name: "Legacy entry",
+        archived: false,
+        ruled_out: ["old dead end"],
+        attempts: [
+          {
+            attempt: 1,
+            hypothesis: "old hyp",
+            change: "old chg",
+            predicted: "old pred",
+            observed: "old obs",
+            verdict: "falsified",
+            reverted: true,
+            distilled: true,
+            files: [],
+            evidence: [],
+            harness: "",
+            model: "",
+            timestamp: ts(0),
+          },
+        ],
+      },
+    ],
   });
   assert.equal(norm.next_id, 8);
+  assert.equal("ruled_out" in norm.problems[0], false);
+  assert.equal("distilled" in norm.problems[0].attempts[0], false);
+  assert.equal(norm.problems[0].attempts[0].what, "old hyp — old chg");
+  assert.equal(norm.problems[0].attempts[0].predicted, "old pred");
 
   assert.throws(() => led.normalizeLedger({ problems: [{ id: "P1" }, { id: "p1" }] }), SimError);
   assert.throws(() => led.normalizeLedger({ problems: [{ id: "P1", archived: "yes" }] }), /boolean/);

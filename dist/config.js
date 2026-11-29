@@ -20,7 +20,7 @@ export const DEFAULT_CONFIG = {
     skills_dir: ".agents/skills",
     tool_gate_mode: "enforce",
     tools_ignore: [],
-    summary_budget_chars: 3500,
+    summary_budget_chars: 16000,
     // Hard cap on each synced block. Defaults to 0 (100% static pull-only pointer)
     // so routine ledger writes never edit instruction files and invalidate the LLM
     // input prompt cache, nor push files over harness truncation limits (~24 KB /

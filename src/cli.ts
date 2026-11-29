@@ -37,7 +37,6 @@ import {
   renderShow,
   renderSummary,
   resolveId,
-  ruleOut,
   saveLedger,
   unarchiveProblem,
   VERDICTS,
@@ -81,7 +80,6 @@ Usage: sim [-C DIR] <command> [options]
 Commands:
   init               Create or reconfigure .sim/ and sync instruction files
   log                Record an evaluated attempt (creates P# only here)
-  rule-out           Add a distilled 1-line dead end to P#
   archive            Archive P# out of the default briefing
   unarchive          Restore an archived P# back to the briefing
   merge              Merge duplicate problem SRC into DST
@@ -106,7 +104,7 @@ const COMMAND_HELP: Record<string, string> = {
   --tools-dir DIR             Tools directory ('' disables the tool gate)
   --skills-dir DIR            Skills directory (default: .agents/skills)
   --tool-gate-mode MODE       enforce | warn | off
-  --summary-budget-chars N    Soft budget for Push-Index compression (default: 3500)
+  --summary-budget-chars N    Soft budget for Push-Index compression (default: 16000)
   --push-max-chars N          Hard cap for synced blocks (default: 0 = static pointer; e.g. 6000 for pushed snapshot)
   --auto-sync / --no-auto-sync
   --vcs-mode MODE             tracked | local
@@ -114,12 +112,10 @@ const COMMAND_HELP: Record<string, string> = {
   -i, --interactive           Ask the 4 tailoring questions (requires a TTY)
   --force                     Reset config to defaults (+flags); ledger is kept
 `,
-  log: `Usage: sim log (--id P# | --name "...") --hypothesis "..." --change "..."
-               --predicted "..." --observed "..." --verdict falsified|partial|fixed|regressed
-               [--reopen] [--reverted] [--files ...] [--evidence ...] [--tags ...]
-               [--meta KEY=VALUE ...] [--harness NAME] [--model NAME]
-`,
-  "rule-out": `Usage: sim rule-out <P#> <concise dead end...>
+  log: `Usage: sim log (--id P# | --name "...") --what "..." --observed "..."
+               --verdict falsified|partial|fixed|regressed [--predicted "..."]
+               [--reopen] [--reverted | --no-reverted] [--files ...] [--evidence ...]
+               [--tags ...] [--meta KEY=VALUE ...] [--harness NAME] [--model NAME]
 `,
   archive: `Usage: sim archive <P#>
 `,
@@ -604,12 +600,11 @@ async function cmdInit(args: string[], globalProject: string | undefined, io: Cl
 
 async function cmdLog(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
   const parsed = parseSubArgs(args, {
-    booleans: new Set(["reverted", "reopen"]),
+    booleans: new Set(["reverted", "no-reverted", "reopen"]),
     strings: new Set([
       "id",
       "name",
-      "hypothesis",
-      "change",
+      "what",
       "predicted",
       "observed",
       "verdict",
@@ -635,7 +630,11 @@ async function cmdLog(args: string[], globalProject: string | undefined, io: Cli
     throw new UsageError("pass either --id or --name, not both");
   }
 
-  const required = ["hypothesis", "change", "predicted", "observed", "verdict"] as const;
+  if (parsed.flags.reverted && parsed.flags["no-reverted"]) {
+    throw new UsageError("pass either --reverted or --no-reverted, not both");
+  }
+
+  const required = ["what", "observed", "verdict"] as const;
   for (const req of required) {
     if (parsed.flags[req] === undefined) {
       throw new UsageError(`--${req} is required`);
@@ -646,6 +645,7 @@ async function cmdLog(args: string[], globalProject: string | undefined, io: Cli
     throw new UsageError(`--verdict must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(verdict)}`);
   }
 
+  const reverted = parsed.flags.reverted ? true : parsed.flags["no-reverted"] ? false : undefined;
   const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
 
   await withProjectLock(root, () => {
@@ -654,13 +654,12 @@ async function cmdLog(args: string[], globalProject: string | undefined, io: Cli
     const res = logAttempt(ledger, {
       pid,
       name,
-      hypothesis: parsed.flags.hypothesis as string,
-      change: parsed.flags.change as string,
-      predicted: parsed.flags.predicted as string,
+      what: parsed.flags.what as string,
+      predicted: parsed.flags.predicted as string | undefined,
       observed: parsed.flags.observed as string,
       verdict,
       reopen: Boolean(parsed.flags.reopen),
-      reverted: Boolean(parsed.flags.reverted),
+      reverted,
       files: (parsed.flags.files as string[] | undefined) ?? [],
       evidence: (parsed.flags.evidence as string[] | undefined) ?? [],
       tags: splitCsv((parsed.flags.tags as string[] | undefined) ?? []),
@@ -676,38 +675,11 @@ async function cmdLog(args: string[], globalProject: string | undefined, io: Cli
     }
     const via = res.resolvedFrom ? ` (via alias ${res.resolvedFrom})` : "";
     const reopenedNote = res.reopened ? " (reopened)" : "";
-    const what = res.created ? "Created" : "Updated";
-    printLine(io, `${what} ${res.problem.id}${via}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}`);
+    const verb = res.created ? "Created" : "Updated";
+    printLine(io, `${verb} ${res.problem.id}${via}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}`);
     autoSync(io, root, cfg, ledger);
   });
 
-  return 0;
-}
-
-async function cmdRuleOut(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
-  const parsed = parseSubArgs(args, {});
-  if (parsed.help) {
-    io.stdout(COMMAND_HELP["rule-out"]);
-    return 0;
-  }
-  if (parsed.positionals.length < 2) {
-    throw new UsageError("usage: sim rule-out <P#> <text...>");
-  }
-  const [pid, ...rest] = parsed.positionals;
-  const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
-
-  await withProjectLock(root, () => {
-    const cfg = loadConfig(root);
-    const ledger = loadLedger(root);
-    const { problem, added } = ruleOut(ledger, pid, rest.join(" "));
-    if (added) {
-      saveLedger(root, ledger);
-      printLine(io, `${problem.id}: ruled out (${problem.ruled_out.length} total)`);
-    } else {
-      printLine(io, `${problem.id}: already ruled out (unchanged)`);
-    }
-    autoSync(io, root, cfg, ledger, false, added);
-  });
   return 0;
 }
 
@@ -826,8 +798,6 @@ async function cmdImport(args: string[], globalProject: string | undefined, io: 
       problems_updated: res.problems_updated,
       attempts_added: res.attempts_added,
       attempts_skipped: res.attempts_skipped,
-      ruled_out_added: res.ruled_out_added,
-      ruled_out_skipped: res.ruled_out_skipped,
       archived_count: res.archived_count,
       problem_ids: res.problem_ids,
     };
@@ -838,7 +808,6 @@ async function cmdImport(args: string[], globalProject: string | undefined, io: 
         io,
         `Dry-run import: ${res.problems_created} created, ${res.problems_updated} updated, ` +
           `${res.attempts_added} attempt(s) added (${res.attempts_skipped} skipped), ` +
-          `${res.ruled_out_added} ruled-out added (${res.ruled_out_skipped} skipped), ` +
           `${res.archived_count} archived (no files modified)`,
       );
     }
@@ -859,8 +828,6 @@ async function cmdImport(args: string[], globalProject: string | undefined, io: 
       problems_updated: res.problems_updated,
       attempts_added: res.attempts_added,
       attempts_skipped: res.attempts_skipped,
-      ruled_out_added: res.ruled_out_added,
-      ruled_out_skipped: res.ruled_out_skipped,
       archived_count: res.archived_count,
       problem_ids: res.problem_ids,
     };
@@ -871,7 +838,6 @@ async function cmdImport(args: string[], globalProject: string | undefined, io: 
         io,
         `Imported: ${res.problems_created} created, ${res.problems_updated} updated, ` +
           `${res.attempts_added} attempt(s) added (${res.attempts_skipped} skipped), ` +
-          `${res.ruled_out_added} ruled-out added (${res.ruled_out_skipped} skipped), ` +
           `${res.archived_count} archived`,
       );
     }
@@ -1053,7 +1019,7 @@ async function cmdInstallGitHook(args: string[], globalProject: string | undefin
     throw new UsageError(`unexpected positional argument(s): ${parsed.positionals.join(" ")}`);
   }
   const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
-  const res = installGitHook(root);
+  const res = await withProjectLock(root, () => installGitHook(root));
   printLine(io, `pre-commit hook: ${path.relative(root, res.path) || res.path} (${res.status})`);
   return 0;
 }
@@ -1107,8 +1073,6 @@ export async function runCli(argv: string[], ioOverride?: Partial<CliIO>): Promi
         return await cmdInit(rest, globalProject, io);
       case "log":
         return await cmdLog(rest, globalProject, io);
-      case "rule-out":
-        return await cmdRuleOut(rest, globalProject, io);
       case "archive":
         return await cmdArchiveToggle(true, rest, globalProject, io);
       case "unarchive":

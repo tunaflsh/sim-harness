@@ -38,8 +38,8 @@ function logArgs(
     pid?: string;
     verdict?: string;
     i?: number;
-    hypothesis?: string;
-    change?: string;
+    what?: string;
+    predicted?: string;
     observed?: string;
     more?: string[];
   } = {},
@@ -52,17 +52,16 @@ function logArgs(
     args.push("--name", opts.name ?? `Problem ${i}`);
   }
   args.push(
-    "--hypothesis",
-    opts.hypothesis ?? `Hypothesis ${i}`,
-    "--change",
-    opts.change ?? `Change ${i}`,
-    "--predicted",
-    `Predicted ${i}`,
+    "--what",
+    opts.what ?? `Approach ${i}`,
     "--observed",
     opts.observed ?? `Observed ${i}`,
     "--verdict",
     opts.verdict ?? "falsified",
   );
+  if (opts.predicted !== undefined) {
+    args.push("--predicted", opts.predicted);
+  }
   if (opts.more) args.push(...opts.more);
   return args;
 }
@@ -72,15 +71,16 @@ test("default push_max_chars: 0 keeps AGENTS.md byte-identical with zero mtime c
   t.after(() => rmDir(p));
   copyToyProject(p);
 
-  // Default init writes push_max_chars: 0 and syncs the static pointer block once.
+  // Default init writes push_max_chars: 0, summary_budget_chars: 16000, and syncs the static pointer block once.
   const initOut = assertOk(runCliSync(p, ["init"])).stdout;
   assert.ok(initOut.includes("Initialized sim-harness") && initOut.includes("sync: AGENTS.md (updated)"));
   const cfg = JSON.parse(fs.readFileSync(path.join(p, ".sim", "config.json"), "utf8"));
   assert.equal(cfg.push_max_chars, 0);
+  assert.equal(cfg.summary_budget_chars, 16000);
 
   const agentsPath = path.join(p, "AGENTS.md");
   const initialBlk = blockOf(p);
-  assert.ok(initialBlk.includes("**Run `sim summary` first**"));
+  assert.ok(initialBlk.includes("**Pull the SIM briefing first**"));
   assert.equal(initialBlk.includes("more problem"), false);
   assert.equal(initialBlk.includes("more tool"), false);
   assert.equal(initialBlk.includes("### Evaluated Problems"), false);
@@ -108,22 +108,18 @@ test("default push_max_chars: 0 keeps AGENTS.md byte-identical with zero mtime c
   const l2 = assertOk(runCliSync(p, logArgs({ pid: "P1", verdict: "partial", i: 2 })));
   assertAgentsUntouched("sim log (update P1)", l2.stdout);
 
-  // 2. sim rule-out
-  const ro = assertOk(runCliSync(p, ["rule-out", "P1", "Dead end summary"]));
-  assertAgentsUntouched("sim rule-out", ro.stdout);
-
-  // 3. sim archive / sim unarchive
+  // 2. sim archive / sim unarchive
   const arch = assertOk(runCliSync(p, ["archive", "P1"]));
   assertAgentsUntouched("sim archive", arch.stdout);
   const unarch = assertOk(runCliSync(p, ["unarchive", "P1"]));
   assertAgentsUntouched("sim unarchive", unarch.stdout);
 
-  // 4. sim merge
+  // 3. sim merge
   assertOk(runCliSync(p, logArgs({ name: "Duplicate cache bug", i: 3 })));
   const merged = assertOk(runCliSync(p, ["merge", "P2", "P1"]));
   assertAgentsUntouched("sim merge", merged.stdout);
 
-  // 5. sim import
+  // 4. sim import
   const batchPath = path.join(p, "batch.json");
   fs.writeFileSync(
     batchPath,
@@ -133,9 +129,7 @@ test("default push_max_chars: 0 keeps AGENTS.md byte-identical with zero mtime c
           name: "Imported regression",
           attempts: [
             {
-              hypothesis: "Missing lock",
-              change: "Added lock",
-              predicted: "No race",
+              what: "Added lock suspecting race",
               observed: "Still races",
               verdict: "falsified",
             },
@@ -148,7 +142,7 @@ test("default push_max_chars: 0 keeps AGENTS.md byte-identical with zero mtime c
   const imp = assertOk(runCliSync(p, ["import", batchPath]));
   assertAgentsUntouched("sim import", imp.stdout);
 
-  // 6. Adding a tool (undocumented, then documented) + sim check-tools
+  // 5. Adding a tool (undocumented, then documented) + sim check-tools
   makeTool(p, "diff-frames.sh", "#!/bin/sh\necho diff\n");
   const failTools = runCliSync(p, ["check-tools"]);
   assert.equal(failTools.status, 1);
@@ -158,7 +152,7 @@ test("default push_max_chars: 0 keeps AGENTS.md byte-identical with zero mtime c
   const okTools = assertOk(runCliSync(p, ["check-tools"]));
   assertAgentsUntouched("documenting tool + check-tools", okTools.stdout);
 
-  // 7. Explicit sim sync reports unchanged and leaves mtime untouched
+  // 6. Explicit sim sync reports unchanged and leaves mtime untouched
   const synced = assertOk(runCliSync(p, ["sync"]));
   assert.equal(synced.stdout.trim(), "AGENTS.md: unchanged");
   assertAgentsUntouched("sim sync");
@@ -226,7 +220,7 @@ test("default push_max_chars: 0 preserves bytes and mtime across CRLF AGENTS.md,
       problems: [
         {
           name: "Imported standalone check",
-          attempts: [{ hypothesis: "h", change: "c", predicted: "p", observed: "o", verdict: "fixed" }],
+          attempts: [{ what: "w", observed: "o", verdict: "fixed" }],
         },
       ],
     }),
@@ -262,7 +256,6 @@ test("opt-in --push-max-chars 6000 --no-auto-sync keeps AGENTS.md untouched mid-
   const initialStat = fs.statSync(agentsPath);
 
   assertOk(runCliSync(p, logArgs({ name: "Deferred sync problem", i: 1 })));
-  assertOk(runCliSync(p, ["rule-out", "P1", "Dead end deferred"]));
   makeTool(p, "snap-tool.sh", "#!/bin/sh\necho snap\n");
   makeSkill(p, "snap-tool", "Snapshot test tool");
   assertOk(runCliSync(p, ["check-tools"]));
@@ -277,7 +270,6 @@ test("opt-in --push-max-chars 6000 --no-auto-sync keeps AGENTS.md untouched mid-
   assert.equal(sync1.stdout.trim(), "AGENTS.md: updated");
   const blk = blockOf(p);
   assert.ok(blk.includes("Deferred sync problem"));
-  assert.ok(blk.includes("Dead end deferred"));
   assert.ok(blk.includes("tools/snap-tool.sh"));
 
   // Second manual `sim sync` is strictly unchanged with zero mtime change
@@ -288,7 +280,7 @@ test("opt-in --push-max-chars 6000 --no-auto-sync keeps AGENTS.md untouched mid-
   assert.equal(fs.statSync(agentsPath).mtimeMs, afterSyncStat.mtimeMs);
 });
 
-test("full CLI E2E workflow (opt-in pushed snapshot): init -> log -> rule-out -> overflow -> tools -> archive/reopen -> sync", (t) => {
+test("full CLI E2E workflow (opt-in pushed snapshot): init -> log (--no-reverted) -> overflow -> tools -> archive/reopen -> sync", (t) => {
   const p = makeTempDir();
   t.after(() => rmDir(p));
   copyToyProject(p);
@@ -301,16 +293,16 @@ test("full CLI E2E workflow (opt-in pushed snapshot): init -> log -> rule-out ->
   assert.ok(fs.readFileSync(path.join(p, "AGENTS.md"), "utf8").startsWith(FIXTURE_PROSE));
   assert.ok(blockOf(p).includes("(none yet"));
 
-  // log falsified attempts + rule-out
+  // log falsified attempt: reverted defaults to true without passing --reverted
   assertOk(
     runCliSync(
       p,
       logArgs({
         name: "Reflection pass output inverted and dark on case_04",
         i: 1,
-        hypothesis: "Vulkan viewport Y-flip missing in reflection pass",
+        what: "Flipped projection Y suspecting missing Vulkan viewport Y-flip",
+        predicted: "Reflections match reference orientation",
         more: [
-          "--reverted",
           "--files",
           "src/app.py",
           "--evidence",
@@ -329,17 +321,27 @@ test("full CLI E2E workflow (opt-in pushed snapshot): init -> log -> rule-out ->
     ),
   );
 
-  const dup = assertOk(runCliSync(p, logArgs({ name: "reflection pass output INVERTED and dark on case_04!", i: 2 })));
+  // falsified with --no-reverted keeps reverted: false
+  const dup = assertOk(
+    runCliSync(
+      p,
+      logArgs({
+        name: "reflection pass output INVERTED and dark on case_04!",
+        i: 2,
+        what: "Added reflection draw counter for diagnostics",
+        more: ["--no-reverted"],
+      }),
+    ),
+  );
   assert.ok(dup.stdout.includes("Updated P1"));
 
-  const ro = assertOk(
-    runCliSync(p, [
-      "rule-out",
-      "P1",
-      "Projection Y-flip in reflection_pass.cpp (inverted geometry; brightness unchanged)",
-    ]),
+  // Passing both --reverted and --no-reverted fails cleanly
+  assert.equal(
+    runCliSync(p, logArgs({ pid: "P1", i: 99, more: ["--reverted", "--no-reverted"] })).status,
+    2,
   );
-  assert.ok(ro.stdout.includes("synced AGENTS.md (updated)"));
+  // `sim rule-out` was removed
+  assert.equal(runCliSync(p, ["rule-out", "P1", "Dead end"]).status, 2);
 
   let b = blockOf(p);
   assert.ok(
@@ -348,12 +350,15 @@ test("full CLI E2E workflow (opt-in pushed snapshot): init -> log -> rule-out ->
         "Reflection pass output inverted and dark on case_04",
     ),
   );
-  assert.ok(b.includes("  - ✗ ruled out: Projection Y-flip in reflection_pass.cpp (inverted geometry; brightness unchanged)"));
+  assert.ok(b.includes("A1 ✗ falsified (reverted): Flipped projection Y"));
+  assert.ok(b.includes("A2 ✗ falsified: Added reflection draw counter"));
   assert.ok(b.includes("`captures/p1_a1_diff.png`"));
   assert.equal(proseOutsideBlock(p).trimEnd(), FIXTURE_PROSE.trimEnd());
 
   const show = assertOk(runCliSync(p, ["show", "p1"])).stdout;
   assert.ok(show.includes("#1 falsified (reverted)"));
+  assert.ok(show.includes("#2 falsified —"));
+  assert.ok(show.includes("predicted: Reflections match reference orientation"));
   assert.ok(show.includes("harness=dsh model=deepseek-v4.1-flash-1017"));
   assert.ok(show.includes("evidence: captures/p1_a1_diff.png"));
 
@@ -365,7 +370,7 @@ test("full CLI E2E workflow (opt-in pushed snapshot): init -> log -> rule-out ->
         logArgs({
           name: `Distinct problem ${i}`,
           i,
-          hypothesis: `Hypothesis ${i} ` + "with plenty of supporting detail ".repeat(4),
+          what: `Approach ${i} ` + "with plenty of supporting detail ".repeat(4),
         }),
       ),
     );
@@ -388,7 +393,7 @@ test("full CLI E2E workflow (opt-in pushed snapshot): init -> log -> rule-out ->
 
   // Focus expands P1
   const focused = assertOk(runCliSync(p, ["summary", "--focus", "P1"])).stdout;
-  assert.ok(focused.split("### Other Tracked Problems")[0].includes("✗ ruled out: Projection Y-flip"));
+  assert.ok(focused.split("### Other Tracked Problems")[0].includes("Flipped projection Y"));
 
   // Tool gate
   makeTool(p, "capture-frame.py", "#!/usr/bin/env python3\nprint('capture')\n");
@@ -493,18 +498,18 @@ test("push_max_chars caps synced block while sim summary pulls everything, and o
 
   for (let i = 1; i <= 20; i++) {
     assertOk(
-      runCliSync(p, logArgs({ name: `Capped problem ${i}`, i, hypothesis: `Hyp ${i} ` + "detail ".repeat(20) })),
+      runCliSync(p, logArgs({ name: `Capped problem ${i}`, i, what: `Approach ${i} ` + "detail ".repeat(20) })),
     );
   }
   let b = blockOf(p);
   assert.ok(b.length < 1500);
-  assert.ok(b.includes("**Run `sim summary` first**"));
+  assert.ok(b.includes("**Pull the SIM briefing first**"));
   assert.ok(b.includes("not pushed here to keep this file small — run `sim summary`"));
 
   const summary = assertOk(runCliSync(p, ["summary"])).stdout;
   const ids = Array.from(summary.matchAll(/^- \*\*(P\d+)\*\*/gm), (m) => m[1]);
   assert.equal(ids.length, 20);
-  assert.equal(summary.includes("Run `sim summary` first"), false);
+  assert.equal(summary.includes("Pull the SIM briefing first"), false);
 
   // Oversized AGENTS.md warns on sync and snapshot-updating writes, while still succeeding
   const agents = path.join(p, "AGENTS.md");
@@ -518,8 +523,8 @@ test("push_max_chars caps synced block while sim summary pulls everything, and o
   assertOk(runCliSync(p, ["init", "--push-max-chars", "0"]));
   b = blockOf(p);
   assert.ok(
-    b.includes("**Run `sim summary` first**") &&
-      !b.includes("- **P") &&
+    b.includes("**Pull the SIM briefing first**") &&
+      !/- \*\*P\d+\*\*/.test(b) &&
       !b.includes("more problem") &&
       !b.includes("more tool"),
   );
@@ -585,6 +590,7 @@ test("interactive init requires TTY and supports defaults + custom answers", asy
   assert.ok(d.out.includes("Initialized sim-harness"));
   const defaultCfg = JSON.parse(fs.readFileSync(path.join(p, ".sim", "config.json"), "utf8"));
   assert.equal(defaultCfg.push_max_chars, 0);
+  assert.equal(defaultCfg.summary_budget_chars, 16000);
 
   // Custom answers
   const c = await runInteractive([
