@@ -10,18 +10,18 @@ Long-running engineering projects fail in two recurring ways across sessions and
 
 `sim-harness` solves both with **zero runtime dependencies, zero automated LLM outer loop, and minimal surface area**:
 - **Evaluated evidence only:** SIM is *not* a TODO or issue tracker. Entries are created only when an attempt has actually been tested (`verdict`: `falsified | partial | fixed | regressed`), specifically to prevent **repetition** and **regression**.
-- **Problem model without arbitrary `status`:** Matching arXiv:2611.18856, problems carry only `archived: boolean` (default `false`) toggled explicitly via `sim archive P#` / `sim unarchive P#`. Logging against an archived problem fails with a clear hint unless `--reopen` is passed. All non-archived problems rank equally in briefings by `--focus` → `--tag` → most recently updated (`updated_at`), displaying verdict counts (`2 falsified, 1 fixed`).
-- **Cache-friendly pull-first briefing (`sim summary`) + optional size-capped push via peer instruction files:** `sim summary` prints the authoritative, uncapped SIM briefing + registered `tools/` index. The "run `sim summary` first" instruction travels on two channels: the `/sim` skill description and the first rule of a managed fenced block (`<!-- SIM:START --> ... <!-- SIM:END -->`) synced into peer targets (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and/or `.agents/rules/`). Because editing always-on instruction files mid-session invalidates the LLM input prompt cache, `push_max_chars` defaults to `0` (a **100% static** pointer block with zero dynamic counts so writes never touch `AGENTS.md` after `sim init`); users can still opt into size-capped pushed snapshots via `--push-max-chars 6000` (and manual `sim sync` between sessions) (§6.1).
-- **Adaptive Push-Index + Pull-Detail:** Small ledgers push in full; large ledgers never silently drop non-archived problems in `sim summary`—they expand top-ranked entries and compress remaining ones to 1-line index entries (`sim show P#` pulls full detail on demand).
+- **Explicit archiving (`archived: boolean`):** Matching arXiv:2611.18856, problems stay visible with their verdict counts (`2 falsified, 1 fixed`) until explicitly archived via `sim archive P#` (restored via `sim unarchive P#`). Logging against an archived problem fails with a clear hint unless `--reopen` is passed. All non-archived problems rank equally in briefings by `--focus` → `--tag` → most recently updated (`updated_at`).
+- **Cache-friendly pull-first briefing (`sim summary`) + optional size-capped push via peer instruction files:** `sim summary` prints the authoritative, uncapped SIM briefing + registered `tools/` index. The "run `sim summary` first" instruction travels on two channels: the `/sim` skill description and the first rule of a managed fenced block (`<!-- SIM:START --> ... <!-- SIM:END -->`) synced into peer targets (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and/or `.agents/rules/`). Because editing always-on instruction files mid-session invalidates the LLM input prompt cache, `push_max_chars` defaults to `0` (a **100% static** pointer block so ledger writes never modify instruction files after `sim init`); users can opt into size-capped pushed snapshots via `--push-max-chars 6000` (and manual `sim sync` between sessions) (§6.1).
+- **Adaptive Push-Index + Pull-Detail:** Small ledgers render in full; large ledgers never silently drop non-archived problems in `sim summary`—they expand top-ranked entries and compress remaining ones to 1-line index entries (`sim show P#` pulls full detail on demand).
 - **Multi-agent file locking:** All mutating ledger and sync operations coordinate through `.sim/.lock` (with jittered retry, timeout, and race-safe stale-lock recovery) so parallel swarm/agent workers cannot clobber `next_id`, `ledger.json`, or synced instruction files.
-- **Harness-agnostic staged tool gate:** Instead of harness-specific `Stop` hooks (which race when another agent is mid-edit in `tools/`), enforcement runs via `sim check-tools --staged` and an idempotent Git `pre-commit` hook (`sim install-git-hook`) that inspects only staged files under `tools_dir`.
+- **Harness-agnostic staged tool gate:** Enforcement runs via `sim check-tools --staged` and an idempotent Git `pre-commit` hook (`sim install-git-hook`) that inspects only staged files under `tools_dir`, so unstaged work-in-progress scripts never block unrelated commits across parallel agents.
 - **Existing-project onboarding:** `sim import <batch.json> [--dry-run] [--archive-resolved]` and `/sim onboard` canonicalize existing repos' git history, notes, and scattered helper tools.
 
 ---
 
 ## 2. Flat Single-Root Repository Layout
 
-One flat repository root installs cleanly across Antigravity, DSH/Cordis, pnpm/npm, and generic skill directories without nested adapter path traversal:
+A single flat repository root installs directly across Antigravity, DSH/Cordis, pnpm/npm, and generic skill directories:
 
 ```text
 sim-harness/
@@ -154,7 +154,7 @@ Strictly stores **evaluated attempts** grouped by problem (`P#`), matching Appen
 
 ### Ledger Invariants
 1. **No unattempted entries:** A problem `P#` is created only by `sim log` or `sim import` with at least one evaluated attempt.
-2. **Explicit archiving (`archived: boolean`):** There is no `status` field. Non-archived problems remain visible with their verdict counts until explicitly archived via `sim archive P#` (restored via `sim unarchive P#`). Logging against an archived problem fails with a clear hint unless `--reopen` is passed.
+2. **Explicit archiving (`archived: boolean`):** Non-archived problems remain visible with their verdict counts until explicitly archived via `sim archive P#` (restored via `sim unarchive P#`). Logging against an archived problem fails with a clear hint unless `--reopen` is passed.
 3. **Concise by construction:** `hypothesis`, `change`, `predicted`, and `observed` are short 1–2 sentence summaries (soft warning > 280 chars). Raw logs/diffs/captures live as path pointers in `evidence[]`.
 4. **Distilled `ruled_out[]` rollups:** `sim rule-out P# "..."` records 1-line dead ends and marks prior falsified attempts as `distilled: true` so briefings stay compact while newer falsified attempts stay visible and full `attempts[]` remain intact for `sim show P#`.
 5. **Deterministic dedup & `aliases`:** Logging or importing a normalized duplicate name reuses the existing `P#`. `sim merge P4 P1` merges attempts chronologically and maps `"P4": "P1"` in `aliases`.
@@ -174,9 +174,9 @@ All non-archived problems are ranked equally by:
 Each header bracket shows `[tags | meta | verdict counts]` (plus `archived` if archived), e.g.:
 `- **P1** [vulkan, reflections | reference=refs/case_04.png | 2 falsified, 1 fixed]: Reflection pass output inverted and dark on case_04`
 
-- **Within `summary_budget_chars`:** Full push of every non-archived problem + registered tools.
+- **Within `summary_budget_chars`:** Full render of every non-archived problem + registered tools.
 - **Over `summary_budget_chars`:** Push-Index + Pull-Detail. Top-ranked problems expand (capped to their 5 most recent non-distilled attempts); every remaining non-archived problem becomes a 1-line index entry (`-> sim show P#`).
-- **Static pointer mode (`push_max_chars: 0`, default):** Renders a **100% static** block containing only the title + rules leading with `PULL_RULE` ("Run `sim summary` first"), with **no** problem/tool entries and **no** dynamic `+N more problem(s)` or `+M more tool(s)` counts. After `sim init`, `syncTarget` is strictly `"unchanged"` on `sim log`, `sim rule-out`, `sim archive`, `sim unarchive`, `sim merge`, `sim import`, and tool additions — never rewriting `AGENTS.md` or changing its mtime.
+- **Static pointer mode (`push_max_chars: 0`, default):** Renders a 100% static block containing only the title and operating rules leading with `PULL_RULE` ("Run `sim summary` first"). After `sim init`, `syncTarget` returns `"unchanged"` across `sim log`, `sim rule-out`, `sim archive`, `sim unarchive`, `sim merge`, `sim import`, and tool changes—never rewriting instruction files or changing their mtime.
 - **Opt-in pushed snapshot (`push_max_chars > 0`, e.g. `--push-max-chars 6000`):** Leads with `PULL_RULE` ("Run `sim summary` first") and enforces a hard character cap, sacrificing detail before coverage (expanded entries → lowest-priority index lines → tool lines) with explicit `+N more ... run sim summary` counts. Pair with `--no-auto-sync` and manual `sim sync` between sessions if you want snapshots without mid-session prompt-cache invalidation.
 
 ### 6.1 Prompt-Cache Preservation & Harness-Neutral Instruction-File Limits
@@ -191,9 +191,9 @@ Any edit to always-on instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, 
 
 ## 7. Staged Git `pre-commit` Tool Gate
 
-Instead of a harness-specific `Stop` hook (which causes multi-agent workspace races when another agent has an unfinished script in `tools/`), enforcement is harness-agnostic and staged-only:
+Tool-to-skill enforcement is harness-agnostic and staged-only so parallel work in `tools/` never interferes with unrelated commits:
 - `sim check-tools --staged` inspects only staged entries under `tools_dir` via `git diff --cached --name-only -z --diff-filter=ACMR --relative -- <tools_dir>`. Unstaged WIP scripts in `tools/` never block unrelated commits, and `--staged` skips auto-sync so commits never dirty instruction files.
-- `sim install-git-hook` idempotently inserts a fenced `# SIM:PRE-COMMIT:START ... # SIM:PRE-COMMIT:END` block running `sim check-tools --staged --strict` into the repository's `pre-commit` hook (worktree- and `core.hooksPath`-aware), preserving all existing hook contents and ensuring the executable bit is set.
+- `sim install-git-hook` idempotently inserts a fenced `# SIM:PRE-COMMIT:START ... # SIM:PRE-COMMIT:END` block running `sim check-tools --staged --strict` right after the POSIX shell shebang (before any `exit`/`exec`) in the repository's `pre-commit` hook (worktree- and `core.hooksPath`-aware), preserving existing hook contents, ensuring the executable bit is set, and cleanly rejecting non-shell hooks.
 
 ---
 

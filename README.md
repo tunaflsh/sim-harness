@@ -1,114 +1,135 @@
 # sim-harness
 
-Portable **Self-Improvement Memory (SIM)** ledger + **tools/ → SKILL.md** gate for
-human-in-the-loop, multi-session, multi-agent engineering. Zero runtime dependencies
-(Node.js 20+ ESM, compiled from TypeScript), zero LLM outer loop, and harness-agnostic:
-agents are instructed (via the `/sim` skill and a 100% static pointer — or optional size-capped
-snapshot — synced into a managed block of `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, or
-`.agents/rules/`) to run `sim summary` at the start of every task. See [DESIGN.md](DESIGN.md).
+> **Inspired by:** Self-Improvement Memory (SIM) from Yu et al., *Self-Improvement Memory Enables Continual Recursive Self-Improvement* ([arXiv:2611.18856](https://arxiv.org/pdf/2611.18856), Nov 2026).
 
-- **Only evaluated evidence**: entries are created only by `sim log` (or bulk `sim import`) with
-  an evaluated verdict (`falsified | partial | fixed | regressed`). It is not a TODO list.
-- **No arbitrary `active`/`resolved` split**: problems have only `archived: boolean` (default
-  `false`). All non-archived problems rank equally by `--focus` → `--tag` → most recently
-  updated (`updated_at`), displaying verdict counts (`2 falsified, 1 fixed`). Logging against an
-  archived problem fails with a clear hint unless `--reopen` is passed.
-- **Cache-friendly pull-only default (`push_max_chars: 0`)**: editing always-on instruction
-  files mid-session invalidates the LLM input prompt cache, and harnesses commonly truncate
-  files beyond 24 KB (24,000 bytes) or demote always-on files above ~20k aggregate tokens to
-  path pointers. By default (`push_max_chars: 0`), `sim init` writes a **100% static** pointer
-  block leading with "Run `sim summary` first" (with zero dynamic counts), so `sim log`,
-  `sim rule-out`, `sim archive`, `sim import`, and tool additions leave `AGENTS.md`
-  byte-identical with zero mtime change. Users who want pushed snapshots can opt in with
-  `--push-max-chars 6000` (optionally with `--no-auto-sync` and manual `sim sync` between
-  sessions); omitted snapshot entries show explicit `+N more ... run sim summary` counts and
-  oversized files warn on stderr.
-- **Push-Index + Pull-Detail**: `sim summary` pushes everything while it fits
-  `summary_budget_chars`. Beyond that, top-ranked problems expand and every remaining
-  non-archived problem compresses to a 1-line index entry (`sim show P#` pulls full history).
-- **Multi-agent safe**: all mutating ledger and sync operations coordinate through `.sim/.lock`
-  with jittered retry, timeout, and stale-lock recovery so parallel agents never clobber
-  `next_id`, `ledger.json`, or synced instruction files.
-- **Harness-agnostic staged tool gate**: `sim check-tools --staged` verifies only staged files
-  under `tools_dir` (so unstaged WIP scripts in `tools/` never block unrelated commits), and
-  `sim install-git-hook` idempotently wires it into `.git/hooks/pre-commit`.
-- **Existing-project onboarding**: `sim import <batch.json> [--dry-run] [--archive-resolved]`
-  and the `/sim onboard` skill procedure canonicalize existing repos cleanly.
+Self-Improvement Memory for coding agents — works standalone and as an Antigravity / DSH plugin.
+
+Long-running, multi-session, and multi-agent coding runs hit two recurring failure modes:
+1. **Repeating falsified hypotheses & regressing past fixes** — chronological Git history grows unnavigable, and fresh agents rarely check it before retrying dead ends.
+2. **Rebuilding duplicate helper tools** — agents write one-off inspection, capture, or diff scripts without documenting them as skills, so later agents rebuild the same utilities.
+
+`sim-harness` solves both with a zero-dependency Node.js CLI (`sim`), an open `/sim` skill, and a staged Git `pre-commit` gate—usable from **Antigravity, DSH, Claude Code, Codex CLI, Cursor, OpenCode**, or your terminal. See [DESIGN.md](DESIGN.md) for the full architecture.
+
+---
+
+## Key Features
+
+- **Problem-grouped experiment memory:** Records tested hypotheses and fixes in `.sim/ledger.json` (grouped by problem ID with predicted vs. observed outcomes and path pointers to logs/captures), so agents see what already failed or succeeded without digging through raw Git history.
+- **Prompt-cache-friendly by default:** Editing always-on instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/rules/`) mid-session invalidates the LLM input prompt cache. By default (`push_max_chars: 0`), `sim init` writes a **static** pointer block telling agents to pull `sim summary`—so ledger writes never touch instruction files or bust your cache. *(Opt-in pushed snapshots remain available via `--push-max-chars 6000`.)*
+- **Compact Push-Index + Pull-Detail briefings:** `sim summary` renders every non-archived problem in full while within `summary_budget_chars` (default `3500`); beyond that, top-ranked problems (`--focus` → `--tag` → most recently updated) expand and all remaining ones compress to 1-line index entries (`sim show P#` pulls full history). `sim rule-out` distills many dead ends into 1-line bullets.
+- **Explicit archiving:** Problems stay visible with their verdict counts (`2 falsified, 1 fixed`) until explicitly archived (`sim archive P#` / `sim unarchive P#`). Logging against an archived problem is blocked unless `--reopen` is passed.
+- **Multi-agent safe:** All writes coordinate through `.sim/.lock` (with retry, timeout, and stale-lock recovery) so parallel agents never clobber problem IDs or `ledger.json`.
+- **Automatic tool documentation (`tools/` → `SKILL.md`):** Keeps a live catalog of reusable project scripts by checking that every script in `tools/` has a matching `.agents/skills/<name>/SKILL.md` (and listing registered tools in `sim summary` so agents reuse them instead of rebuilding them). `sim install-git-hook` enforces this in `.git/hooks/pre-commit`, checking only staged files so another agent's in-progress script never blocks unrelated commits.
+- **Existing-repo onboarding:** `/sim onboard` and `sim import <batch.json> --dry-run` distill existing Git history, notes, and scattered helper scripts into a clean ledger and skill set.
+
+---
 
 ## Install
 
-Single flat repository root — installs directly across ecosystems without nested adapters:
+Single flat repository root with zero runtime dependencies (Node.js 20+):
 
-### CLI (`sim` on `PATH`)
+### 1. Agent Plugin / Skill (includes bundled CLI)
 
-```bash
-# Global install via pnpm (builds dist/ via prepare)
-pnpm add -g github:<owner>/sim-harness
-
-# Or from a local checkout
-pnpm install
-pnpm run build
-pnpm link --global
-```
-
-### Agent Skill / Plugin
-
-- **Antigravity** (root `plugin.json` + `skills/sim/SKILL.md`, validated with `agy plugin validate --strict .`):
+- **Antigravity** (root `plugin.json` + `skills/sim/SKILL.md`):
   ```bash
-  agy plugin install https://github.com/<owner>/sim-harness
+  agy plugin install https://github.com/tunaflsh/sim-harness
   ```
 - **DSH / Cordis** (root `package.json` + `cordis.patch.yml`):
   ```bash
-  dsh plugin add github:<owner>/sim-harness
+  dsh plugin add github:tunaflsh/sim-harness
   ```
-- **Codex CLI, Claude Code, OpenCode, Cursor, Gemini CLI**: instruction files (`AGENTS.md`,
-  `CLAUDE.md`, `GEMINI.md`, `.agents/rules/`) are read natively. To expose the `/sim` skill
-  globally, symlink `skills/sim` into your harness's skills directory, e.g.:
+- **Claude Code, Codex CLI, OpenCode, Cursor, Gemini CLI:**
+  Instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) are read natively. Link the canonical skill into your harness's skills directory, e.g.:
   ```bash
-  ln -s "$PWD/skills/sim" ~/.agents/skills/sim
+  ln -s /path/to/sim-harness/skills/sim ~/.agents/skills/sim
   ```
+
+> **Note on `sim` on `PATH`:** Both `agy plugin install` and `dsh plugin add` bundle `dist/cli.js` right alongside `skills/sim/SKILL.md` (and `sim install-git-hook` records that path as a fallback in `.git/hooks/pre-commit`), so agents can invoke `node <plugin-dir>/dist/cli.js` without a separate global install. Installing `sim` globally below is optional, but recommended so both you and agents can run short `sim <command>` calls from any directory.
+
+### 2. Optional: Global `sim` CLI on `PATH`
+
+```bash
+# Global install from GitHub via pnpm
+pnpm add -g github:tunaflsh/sim-harness
+
+# Or from a local checkout
+pnpm install && pnpm run build && pnpm link --global
+```
+
+---
 
 ## Quickstart
 
+### New project
+
 ```bash
 cd my-project
-sim init                                   # or /sim init: 4 tailoring questions -> flags
-sim install-git-hook                       # optional: enforce SKILL.md on staged tools/ commits
-sim log --name "Reflections dark on case_04" \
-  --hypothesis "Viewport Y-flip missing" --change "Flipped projection Y" \
-  --predicted "Orientation matches reference" --observed "Geometry inverted; still dark" \
-  --verdict falsified --reverted --evidence captures/p1_a1.png --tags vulkan
-sim rule-out P1 "Projection Y-flip (inverts geometry, brightness unchanged)"
-sim summary                                # full briefing (agents run this first)
-sim show P1                                # full history (including optional harness/model audit tags)
-sim find "y-flip" --include-archived
-sim check-tools                            # verify all tools/ scripts have SKILL.md docs
-sim check-tools --staged                   # verify only staged files in tools/
-sim archive P1                             # hide from default briefing, still searchable
-sim log --id P1 --reopen ...               # explicitly reopen and log against an archived problem
-sim import batch.json --dry-run            # validate + preview bulk onboarding import
+sim init                                   # or run /sim init for interactive setup
+sim install-git-hook                       # enforce SKILL.md on staged tools/ commits
 ```
 
-## CLI Commands
+### Recording & reading attempts
+
+```bash
+# Log a falsified hypothesis (creates P1 automatically)
+sim log --name "Reflections dark on case_04" \
+  --hypothesis "Viewport Y-flip missing" \
+  --change "Flipped projection Y in reflection_pass.cpp" \
+  --predicted "Orientation matches reference" \
+  --observed "Geometry inverted; still dark" \
+  --verdict falsified --reverted --evidence captures/p1_a1.png --tags vulkan
+
+# Distill repeated dead ends into a compact 1-line rollup
+sim rule-out P1 "Projection Y-flip (inverts geometry, brightness unchanged)"
+
+# Pull briefings & inspect history
+sim summary                                # agents run this at task start & after compaction
+sim summary --focus P1                     # expand a specific problem
+sim show P1                                # full history + evidence paths
+sim find "y-flip" --include-archived       # search across all problems (including archived)
+
+# Retire settled problems from the default briefing
+sim archive P1
+sim log --id P1 --reopen ...               # explicitly reopen if it regresses later
+```
+
+### Existing project with prior logs or scripts
+
+Run **`/sim onboard`** in your agent session (or build a `batch.json` and preview with `sim import batch.json --dry-run [--archive-resolved]`). The agent mines existing Git history/notes into evaluated attempts, reports duplicate scripts for consolidation, and generates missing `.agents/skills/<name>/SKILL.md` files.
+
+---
+
+## Attempt Verdicts
+
+| Verdict | Mark | Meaning |
+|---|---|---|
+| `falsified` | `✗` | Approach did not produce the predicted result (usually `--reverted`). Do not repeat without new contradicting evidence. |
+| `partial` | `◐` | Partial progress kept in place; remaining gap still needs work. |
+| `fixed` | `✓` | Solved and verified; acts as a regression guard for future edits. |
+| `regressed` | `↺` | Degraded another area or re-broke a previously fixed problem. |
+
+---
+
+## CLI Reference
 
 | Command | Purpose |
 |---|---|
-| `init` | Create or reconfigure `.sim/config.json` + `.sim/ledger.json`, apply VCS mode, sync. Re-running only changes passed flags; the ledger is never overwritten. |
-| `log` | Record an evaluated attempt (`--id P#` or `--name`; normalized names dedup). Fails on archived problems unless `--reopen` is passed. Optional `--harness` / `--model` audit tags. |
-| `rule-out P# "..."` | Add a distilled 1-line dead end (replaces prior falsified attempts in the briefing; later ones stay visible). |
-| `archive P#` / `unarchive P#` | Toggle `archived: boolean` to hide or restore a problem in the default briefing. |
-| `merge SRC DST` | Merge duplicates chronologically and record alias `SRC -> DST`. |
-| `import <batch.json> [--dry-run] [--archive-resolved] [--json]` | Atomically validate, deduplicate, and bulk-import problems, attempts, and `ruled_out[]` rollups (followed by auto-sync). |
-| `summary [--focus P#] [--tag t] [--budget N]` | Print the full briefing (pull path; never capped by `push_max_chars`). |
-| `show P# [--json]` | Full attempt history (including optional `harness` / `model` provenance). |
-| `find [query] [--tag] [--verdict] [--include-archived] [--json]` | Search problems and attempts (exit 1 when nothing matches). |
-| `check-tools [--staged] [--json] [--strict] [--no-sync]` | Verify `tools_dir` scripts have valid `SKILL.md` docs (`--staged` checks only staged files via `git diff --cached`). |
-| `install-git-hook` | Idempotently add a fenced `sim check-tools --staged --strict` block to `.git/hooks/pre-commit`, preserving existing hooks. |
-| `sync` | Re-render managed blocks (static pointer when `push_max_chars: 0`, or capped snapshot when `push_max_chars > 0`) across all configured `sync_targets`; warns about oversized instruction files. |
+| `init` | Create or update `.sim/config.json` + `.sim/ledger.json`, apply VCS mode (`tracked` or `.git/info/exclude`), and sync managed instruction blocks. Re-running only updates passed flags; the ledger is never overwritten. |
+| `log` | Record an evaluated attempt (`--id P#` or `--name`; normalized names dedup). Blocks on archived problems unless `--reopen` is passed. Optional `--harness` / `--model` audit tags (or `$SIM_HARNESS` / `$SIM_MODEL`). |
+| `rule-out P# "..."` | Add a distilled 1-line dead end (collapses prior falsified attempts in briefings; newer attempts stay visible). |
+| `archive P#` / `unarchive P#` | Hide or restore a problem in default briefings. |
+| `merge SRC DST` | Merge duplicate problems chronologically and record alias `SRC -> DST`. |
+| `import <file\|-> [--dry-run] [--archive-resolved] [--json]` | Atomically validate, deduplicate, and bulk-import problems, attempts, and `ruled_out[]` rollups. |
+| `summary [--focus P#] [--tag t] [--budget N]` | Print the authoritative agent-first briefing (problems + registered `tools/`). |
+| `show P# [--json]` | Print full attempt history, files, evidence paths, and optional provenance. |
+| `find [query] [--tag] [--verdict] [--include-archived] [--json]` | Search problems and attempts (exits `1` when nothing matches). |
+| `check-tools [--staged] [--json] [--strict] [--no-sync]` | Verify scripts in `tools_dir` have valid `SKILL.md` frontmatter (`--staged` checks only staged files via `git diff --cached`). |
+| `install-git-hook` | Idempotently insert `sim check-tools --staged --strict` into `.git/hooks/pre-commit`, preserving existing shell hooks. |
+| `sync` | Re-render managed `<!-- SIM:START --> ... <!-- SIM:END -->` blocks across configured `sync_targets` and warn if instruction files exceed ~24 KB or ~20k aggregate tokens. |
 
-Pass `-C DIR` with any command to target a specific project; otherwise the nearest parent with
-`.sim/config.json` is used. `SIM_HARNESS` / `SIM_MODEL` optionally populate audit provenance
-for `log`.
+Pass `-C <dir>` to any command to target a specific project; otherwise `sim` walks up to the nearest `.sim/config.json`.
+
+---
 
 ## Development & Tests
 
