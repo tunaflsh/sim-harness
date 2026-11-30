@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 
 import { defaultConfig, loadConfig, SimError, validateConfig, writeConfig } from "../src/config.js";
-import * as led from "../src/ledger.js";
+import { renderStaticPointer } from "../src/ledger.js";
 import * as sync from "../src/sync.js";
 import {
   assertOk,
@@ -100,6 +100,8 @@ test("sync creates, updates, preserves prose byte-for-byte, writes through symli
   });
   const rulePath = path.join(dir, ".agents/rules/sim-harness.md");
   const ruleText = fs.readFileSync(rulePath, "utf8");
+  assert.ok(sync.STANDALONE_NOTE.includes(".sim/config.json"));
+  assert.equal(sync.STANDALONE_NOTE.includes(".sim/ledger.json"), false);
   assert.ok(ruleText.startsWith("---\ntrigger: always_on\n---\n" + sync.STANDALONE_NOTE + "\n<!-- SIM:START -->\n"));
 
   // Standalone CRLF preservation: existing CRLF standalone file stays unchanged without rewriting bytes or mtime
@@ -108,7 +110,11 @@ test("sync creates, updates, preserves prose byte-for-byte, writes through symli
   const oldTime = new Date(Date.now() - 60_000);
   fs.utimesSync(rulePath, oldTime, oldTime);
   const crlfBefore = fs.statSync(rulePath);
-  const crlfRes = sync.syncTarget(dir, { path: ".agents/rules/sim-harness.md", mode: "standalone" }, sync.buildBriefing(dir, cfg));
+  const crlfRes = sync.syncTarget(
+    dir,
+    { path: ".agents/rules/sim-harness.md", mode: "standalone" },
+    renderStaticPointer(cfg),
+  );
   assert.equal(crlfRes, "unchanged");
   assert.equal(fs.readFileSync(rulePath, "utf8"), crlfRule);
   assert.equal(fs.statSync(rulePath).mtimeMs, crlfBefore.mtimeMs);
@@ -184,16 +190,17 @@ test("neutral contextWarnings checks UTF-8 bytes, peer instruction files, symlin
   fs.unlinkSync(agents);
 
   // Symlinks between peer files (AGENTS.md / CLAUDE.md / GEMINI.md) are not double-counted
+  const noTargetsCfg = { ...cfg, sync_targets: [] };
   const half = Math.floor((sync.CONTEXT_TOKEN_LIMIT * sync.CHARS_PER_TOKEN) / 2) + 100;
   fs.writeFileSync(agents, "a".repeat(half), "utf8");
   fs.symlinkSync("AGENTS.md", path.join(dir, "CLAUDE.md"));
   fs.symlinkSync("AGENTS.md", path.join(dir, "GEMINI.md"));
-  assert.deepEqual(sync.contextWarnings(dir, cfg, []), []);
+  assert.deepEqual(sync.contextWarnings(dir, noTargetsCfg), []);
 
   // Distinct CLAUDE.md pushes aggregate over 20k tokens
   fs.unlinkSync(path.join(dir, "CLAUDE.md"));
   fs.writeFileSync(path.join(dir, "CLAUDE.md"), "c".repeat(half), "utf8");
-  msgs = sync.contextWarnings(dir, cfg, []);
+  msgs = sync.contextWarnings(dir, noTargetsCfg);
   assert.equal(msgs.length, 1);
   assert.ok(msgs[0].includes("AGENTS.md / CLAUDE.md / GEMINI.md + .agents/rules/*.md"));
   assert.equal(msgs[0].includes("Antigravity"), false);
@@ -207,11 +214,11 @@ test("neutral contextWarnings checks UTF-8 bytes, peer instruction files, symlin
   const huge = "x".repeat(sync.CONTEXT_TOKEN_LIMIT * sync.CHARS_PER_TOKEN + 1000);
   fs.writeFileSync(path.join(rules, "manual.md"), `---\ntrigger: manual\n---\n${huge}`);
   fs.writeFileSync(path.join(rules, "scoped.md"), `---\ntrigger: glob\nglobs: '*.py'\n---\n${huge}`);
-  assert.deepEqual(sync.contextWarnings(dir, cfg, []), []);
+  assert.deepEqual(sync.contextWarnings(dir, noTargetsCfg), []);
 
   fs.mkdirSync(path.join(rules, "team"), { recursive: true });
   fs.writeFileSync(path.join(rules, "team", "always.md"), `---\ntrigger: always_on\n---\n${huge}`);
-  msgs = sync.contextWarnings(dir, cfg, []);
+  msgs = sync.contextWarnings(dir, noTargetsCfg);
   assert.equal(msgs.length, 1);
   assert.ok(msgs[0].includes("20000") || msgs[0].includes("20,000"));
 });

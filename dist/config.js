@@ -66,8 +66,7 @@ export function findProjectRoot(start) {
 }
 /**
  * Resolve symlinks for the deepest existing ancestor of `targetPath` and join
- * the remaining segments. Matches Python's `os.path.realpath` even when the
- * target file does not exist yet.
+ * the remaining segments, even when the target file does not exist yet.
  */
 export function realpathSafe(targetPath) {
     let cur = path.resolve(targetPath);

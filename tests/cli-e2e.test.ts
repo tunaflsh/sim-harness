@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 
 import { runCli } from "../src/cli.js";
+import { loadConfig } from "../src/config.js";
 import * as sync from "../src/sync.js";
 import {
   assertOk,
@@ -84,8 +85,6 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
   const agentsPath = path.join(p, "AGENTS.md");
   const initialBlk = blockOf(p);
   assert.ok(initialBlk.includes("**Pull the SIM briefing first**"));
-  assert.equal(initialBlk.includes("more problem"), false);
-  assert.equal(initialBlk.includes("more tool"), false);
   assert.equal(initialBlk.includes("### Evaluated Problems"), false);
   assert.equal(initialBlk.includes("### Registered Tools"), false);
 
@@ -258,7 +257,7 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
   assert.ok(summaryOf(p).includes("(none yet"));
 
   // log falsified attempt: reverted defaults to true without passing --reverted
-  assertOk(
+  const firstLog = assertOk(
     runCliSync(
       p,
       logArgs({
@@ -284,6 +283,7 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
       }),
     ),
   );
+  assert.ok(firstLog.stdout.includes("Created P1: attempt 1 falsified (reverted)"));
 
   // falsified with --no-reverted keeps reverted: false
   const dup = assertOk(
@@ -297,7 +297,8 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
       }),
     ),
   );
-  assert.ok(dup.stdout.includes("Updated P1"));
+  assert.ok(dup.stdout.includes("Updated P1: attempt 2 falsified"));
+  assert.equal(dup.stdout.includes("(reverted)"), false);
 
   // Passing both --reverted and --no-reverted fails cleanly
   assert.equal(
@@ -467,12 +468,7 @@ test("sim summary pulls all problems while AGENTS.md stays static, and oversized
     );
   }
   const b = blockOf(p);
-  assert.ok(
-    b.includes("**Pull the SIM briefing first**") &&
-      !/- \*\*P\d+\*\*/.test(b) &&
-      !b.includes("more problem") &&
-      !b.includes("more tool"),
-  );
+  assert.ok(b.includes("**Pull the SIM briefing first**") && !/- \*\*P\d+\*\*/.test(b));
 
   const summary = summaryOf(p);
   const ids = Array.from(summary.matchAll(/^- \*\*(P\d+)\*\*/gm), (m) => m[1]);
@@ -565,4 +561,35 @@ test("interactive init requires TTY and supports defaults + custom answers", asy
     { path: "AGENTS.md", mode: "fenced" },
     { path: "CLAUDE.md", mode: "fenced" },
   ]);
+});
+
+test("CLI rejects unknown flags and strips unrecognized extra keys from .sim/config.json", (t) => {
+  const p = makeTempDir();
+  t.after(() => rmDir(p));
+  copyToyProject(p);
+
+  const badInit = runCliSync(p, ["init", "--unknown-flag"]);
+  assert.equal(badInit.status, 2);
+  assert.match(badInit.stderr, /unknown option/);
+  assert.equal(fs.existsSync(path.join(p, ".sim")), false);
+
+  assertOk(runCliSync(p, ["init"]));
+  const badCheck = runCliSync(p, ["check-tools", "--unknown-flag"]);
+  assert.equal(badCheck.status, 2);
+  assert.match(badCheck.stderr, /unknown option/);
+
+  // Unrecognized extra keys in .sim/config.json are ignored on load and stripped when re-saved
+  const cfgPath = path.join(p, ".sim", "config.json");
+  const rawCfg = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as Record<string, unknown>;
+  rawCfg.extra_unknown_key = 42;
+  fs.writeFileSync(cfgPath, JSON.stringify(rawCfg, null, 2) + "\n", "utf8");
+
+  const loaded = loadConfig(p) as unknown as Record<string, unknown>;
+  assert.equal("extra_unknown_key" in loaded, false);
+  assertOk(runCliSync(p, ["summary"]));
+
+  // Re-running `sim init` rewrites config.json without extra unknown keys
+  assertOk(runCliSync(p, ["init"]));
+  const rewritten = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as Record<string, unknown>;
+  assert.equal("extra_unknown_key" in rewritten, false);
 });

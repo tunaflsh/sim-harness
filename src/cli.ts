@@ -190,12 +190,6 @@ function projectRoot(projectArg: string | undefined, cwd: string): string {
   return root;
 }
 
-function warnContext(io: CliIO, root: string, cfg: SimConfig, paths?: string[]): void {
-  for (const msg of contextWarnings(root, cfg, paths)) {
-    printErr(io, `warning: ${msg}`);
-  }
-}
-
 function syncReporting(
   io: CliIO,
   root: string,
@@ -214,7 +208,9 @@ function syncReporting(
       throw err;
     }
   }
-  warnContext(io, root, cfg);
+  for (const msg of contextWarnings(root, cfg)) {
+    printErr(io, `warning: ${msg}`);
+  }
   return { results, failed };
 }
 
@@ -505,18 +501,13 @@ async function cmdInit(args: string[], globalProject: string | undefined, io: Cl
         ? interactiveCfg
         : validateConfig(applyInitFlags(existing ? loadConfig(root) : defaultConfig(path.basename(root))));
     const lpath = ledgerPath(root);
-    let ledger: Ledger;
-    let created: boolean;
-    if (fs.existsSync(lpath)) {
-      ledger = loadLedger(root); // validate before writing config; never clobber
-      created = false;
-    } else {
-      ledger = newLedger(cfg.project);
-      created = true;
+    const created = !fs.existsSync(lpath);
+    if (!created) {
+      loadLedger(root); // validate before writing config; never clobber
     }
     const savedCfg = writeConfig(root, cfg);
     if (created) {
-      saveLedger(root, ledger);
+      saveLedger(root, newLedger(savedCfg.project));
     }
     const vcsMsgs = configureVcs(root, savedCfg.vcs_mode);
     const { results, failed } = syncReporting(io, root, savedCfg);
@@ -612,8 +603,12 @@ async function cmdLog(args: string[], globalProject: string | undefined, io: Cli
     }
     const via = res.resolvedFrom ? ` (via alias ${res.resolvedFrom})` : "";
     const reopenedNote = res.reopened ? " (reopened)" : "";
+    const revertedNote = res.attempt.reverted ? " (reverted)" : "";
     const verb = res.created ? "Created" : "Updated";
-    printLine(io, `${verb} ${res.problem.id}${via}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}`);
+    printLine(
+      io,
+      `${verb} ${res.problem.id}${via}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`,
+    );
   });
 
   return 0;

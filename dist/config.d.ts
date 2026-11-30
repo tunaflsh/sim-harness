@@ -39,8 +39,7 @@ export declare function isInitialized(root: string): boolean;
 export declare function findProjectRoot(start?: string): string | null;
 /**
  * Resolve symlinks for the deepest existing ancestor of `targetPath` and join
- * the remaining segments. Matches Python's `os.path.realpath` even when the
- * target file does not exist yet.
+ * the remaining segments, even when the target file does not exist yet.
  */
 export declare function realpathSafe(targetPath: string): string;
 export declare function safeRelpath(root: string, rel: string, what?: string): string;

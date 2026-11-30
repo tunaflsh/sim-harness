@@ -4,7 +4,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 
-import { executeSimTool, handleJsonRpcMessage, SIM_ACTIONS, type JsonRpcResponse } from "../src/mcp.js";
+import {
+  executeSimTool,
+  handleJsonRpcMessage,
+  SIM_ACTIONS,
+  SIM_TOOL_INPUT_SCHEMA,
+  type JsonRpcResponse,
+} from "../src/mcp.js";
 import {
   CLI_DIST,
   copyToyProject,
@@ -624,4 +630,246 @@ test("MCP server input validation, protocol fallback, split >64KB UTF-8 EOF, and
     assert.notEqual(blocked.status, 0);
     assert.match(blocked.stdout + blocked.stderr, /Undocumented tool\(s\) in tools\/: quoted-path-tool/);
   }
+});
+
+test("MCP init config covers all 9 keys and rejects invalid/misplaced/unknown action keys", async (t) => {
+  const project = makeTempDir("sim-mcp-init-keys-");
+  t.after(() => rmDir(project));
+  copyToyProject(project, true);
+
+  // Non-object config rejected
+  for (const badConfig of ["AGENTS.md", ["AGENTS.md"], 42, true]) {
+    const res = await executeSimTool({ action: "init", cwd: project, config: badConfig });
+    assert.equal(res.isError, true);
+    assert.match(res.text, /'config' must be a JSON object/);
+  }
+
+  // Unknown keys inside config rejected (including explicit undefined)
+  for (const val of [123, undefined]) {
+    const res = await executeSimTool({ action: "init", cwd: project, config: { bogus_key: val } });
+    assert.equal(res.isError, true);
+    assert.match(res.text, /unknown init config key\(s\): bogus_key/);
+  }
+
+  // Misplaced flat top-level init keys rejected with clear hint to pass under 'config' (including null/undefined)
+  const flatInitCases: Record<string, unknown> = {
+    project_name: "demo",
+    meta_fields: ["repro"],
+    tools_dir: "scripts",
+    skills_dir: "docs/skills",
+    tool_gate_mode: "warn",
+    summary_budget_chars: 4000,
+    vcs_mode: "local",
+    sync_targets: ["AGENTS.md:fenced"],
+    force: true,
+  };
+  for (const [k, v] of Object.entries(flatInitCases)) {
+    const res = await executeSimTool({ action: "init", cwd: project, [k]: v });
+    assert.equal(res.isError, true, `expected flat init key '${k}' to be rejected`);
+    assert.match(res.text, /pass init option\(s\) under 'config'/);
+    assert.ok(res.text.includes(k));
+  }
+  for (const val of [null, undefined]) {
+    const res = await executeSimTool({ action: "init", cwd: project, project_name: val });
+    assert.equal(res.isError, true);
+    assert.match(res.text, /pass init option\(s\) under 'config': project_name/);
+  }
+
+  // Unknown top-level init keys rejected (solo and mixed with misplaced keys)
+  const unknownTop = await executeSimTool({ action: "init", cwd: project, bogus: true });
+  assert.equal(unknownTop.isError, true);
+  assert.match(unknownTop.text, /unknown argument\(s\) for action 'init': bogus/);
+
+  const mixedTop = await executeSimTool({
+    action: "init",
+    cwd: project,
+    project_name: "demo",
+    bogus: 1,
+  });
+  assert.equal(mixedTop.isError, true);
+  assert.match(mixedTop.text, /pass init option\(s\) under 'config': project_name/);
+  assert.match(mixedTop.text, /unknown argument\(s\) for action 'init': bogus/);
+
+  // All 9 config keys applied accurately via config object
+  const initAll = await executeSimTool({
+    action: "init",
+    cwd: project,
+    config: {
+      project_name: "custom-proj",
+      meta_fields: ["repro", "metric"],
+      tools_dir: "scripts",
+      skills_dir: "docs/skills",
+      tool_gate_mode: "warn",
+      summary_budget_chars: 8192,
+      vcs_mode: "local",
+      sync_targets: ["AGENTS.md:fenced", ".agents/rules/sim-harness.md:standalone"],
+      force: false,
+    },
+  });
+  assert.equal(Boolean(initAll.isError), false, initAll.text);
+  const cfg1 = JSON.parse(fs.readFileSync(path.join(project, ".sim", "config.json"), "utf8"));
+  assert.equal(cfg1.project, "custom-proj");
+  assert.deepEqual(cfg1.meta_fields, ["repro", "metric"]);
+  assert.equal(cfg1.tools_dir, "scripts");
+  assert.equal(cfg1.skills_dir, "docs/skills");
+  assert.equal(cfg1.tool_gate_mode, "warn");
+  assert.equal(cfg1.summary_budget_chars, 8192);
+  assert.equal(cfg1.vcs_mode, "local");
+  assert.deepEqual(cfg1.sync_targets, [
+    { path: "AGENTS.md", mode: "fenced" },
+    { path: ".agents/rules/sim-harness.md", mode: "standalone" },
+  ]);
+
+  // Log an entry, then re-init with force: true resets config to defaults while keeping ledger
+  await executeSimTool({
+    action: "log",
+    cwd: project,
+    name: "Survives force reinit",
+    what: "Tested reset",
+    observed: "Kept ledger",
+    verdict: "fixed",
+  });
+  const forced = await executeSimTool({
+    action: "init",
+    cwd: project,
+    config: { force: true, project_name: "reset-proj" },
+  });
+  assert.equal(Boolean(forced.isError), false, forced.text);
+  assert.ok(forced.text.includes("kept existing"));
+  const cfg2 = JSON.parse(fs.readFileSync(path.join(project, ".sim", "config.json"), "utf8"));
+  assert.equal(cfg2.project, "reset-proj");
+  assert.deepEqual(cfg2.meta_fields, []);
+  assert.equal(cfg2.tools_dir, "tools");
+  assert.equal(cfg2.summary_budget_chars, 16000);
+  assert.equal(cfg2.vcs_mode, "tracked");
+
+  // check_tools rejects unknown arguments (including null/undefined)
+  for (const val of [true, null, undefined]) {
+    const badCheckRes = await executeSimTool({ action: "check_tools", cwd: project, bogus: val });
+    assert.equal(badCheckRes.isError, true);
+    assert.match(badCheckRes.text, /unknown argument\(s\) for action 'check_tools': bogus/);
+  }
+
+  // Other actions reject concrete misplaced keys and non-schema null/undefined keys,
+  // while tolerating null/undefined on unset schema-defined optional fields from MCP clients.
+  const unknownSummaryKey = await executeSimTool({ action: "summary", cwd: project, query: "wrong-action-key" });
+  assert.equal(unknownSummaryKey.isError, true);
+  assert.match(unknownSummaryKey.text, /unknown argument\(s\) for action 'summary': query/);
+
+  for (const val of [null, undefined]) {
+    const bogusSummary = await executeSimTool({ action: "summary", cwd: project, bogus: val });
+    assert.equal(bogusSummary.isError, true);
+    assert.match(bogusSummary.text, /unknown argument\(s\) for action 'summary': bogus/);
+  }
+
+  const allSchemaNulls: Record<string, unknown> = Object.fromEntries(
+    Object.keys(SIM_TOOL_INPUT_SCHEMA.properties).map((k) => [k, null]),
+  );
+  const schemaNullSummary = await executeSimTool({ ...allSchemaNulls, action: "summary", cwd: project });
+  assert.equal(Boolean(schemaNullSummary.isError), false, schemaNullSummary.text);
+
+  const schemaNullCheckTools = await executeSimTool({ ...allSchemaNulls, action: "check_tools", cwd: project });
+  assert.equal(Boolean(schemaNullCheckTools.isError), false, schemaNullCheckTools.text);
+
+  const schemaNullInit = await executeSimTool({ ...allSchemaNulls, action: "init", cwd: project });
+  assert.equal(Boolean(schemaNullInit.isError), false, schemaNullInit.text);
+
+  const schemaUndefSummary = await executeSimTool({ action: "summary", cwd: project, query: undefined });
+  assert.equal(Boolean(schemaUndefSummary.isError), false, schemaUndefSummary.text);
+});
+
+test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across log/archive/unarchive/merge/import/check_tools/sync", async (t) => {
+  const project = makeTempDir("sim-mcp-invariance-");
+  t.after(() => rmDir(project));
+  copyToyProject(project, true);
+
+  const initRes = await executeSimTool({ action: "init", cwd: project });
+  assert.equal(Boolean(initRes.isError), false, initRes.text);
+
+  const agentsPath = path.join(project, "AGENTS.md");
+  const fixedTime = new Date(Date.now() - 60_000);
+  fs.utimesSync(agentsPath, fixedTime, fixedTime);
+  const initialBytes = fs.readFileSync(agentsPath);
+  const initialStat = fs.statSync(agentsPath);
+
+  const assertAgentsUntouched = (step: string) => {
+    assert.deepEqual(fs.readFileSync(agentsPath), initialBytes, `AGENTS.md bytes changed after ${step}`);
+    const st = fs.statSync(agentsPath);
+    assert.equal(st.mtimeMs, initialStat.mtimeMs, `AGENTS.md mtime changed after ${step}`);
+    assert.equal(st.ino, initialStat.ino, `AGENTS.md inode changed after ${step}`);
+  };
+
+  // log (create + update)
+  const l1 = await executeSimTool({
+    action: "log",
+    cwd: project,
+    name: "MCP cache bug",
+    what: "Tried bypass",
+    observed: "Still broken",
+    verdict: "falsified",
+  });
+  assert.equal(Boolean(l1.isError), false, l1.text);
+  assertAgentsUntouched("log (create)");
+
+  const l2 = await executeSimTool({
+    action: "log",
+    cwd: project,
+    id: "P1",
+    what: "Tried key prefix",
+    observed: "Partially fixed",
+    verdict: "partial",
+  });
+  assert.equal(Boolean(l2.isError), false, l2.text);
+  assertAgentsUntouched("log (update)");
+
+  // archive & unarchive
+  assert.equal(Boolean((await executeSimTool({ action: "archive", cwd: project, id: "P1" })).isError), false);
+  assertAgentsUntouched("archive");
+  assert.equal(Boolean((await executeSimTool({ action: "unarchive", cwd: project, id: "P1" })).isError), false);
+  assertAgentsUntouched("unarchive");
+
+  // merge
+  await executeSimTool({
+    action: "log",
+    cwd: project,
+    name: "Duplicate MCP cache bug",
+    what: "Another check",
+    observed: "Same root cause",
+    verdict: "falsified",
+  });
+  assert.equal(Boolean((await executeSimTool({ action: "merge", cwd: project, src: "P2", dst: "P1" })).isError), false);
+  assertAgentsUntouched("merge");
+
+  // import
+  const imp = await executeSimTool({
+    action: "import",
+    cwd: project,
+    batch: {
+      problems: [
+        {
+          name: "Imported invariance entry",
+          attempts: [{ what: "Checked", observed: "Fixed", verdict: "fixed" }],
+        },
+      ],
+    },
+  });
+  assert.equal(Boolean(imp.isError), false, imp.text);
+  assertAgentsUntouched("import");
+
+  // check_tools (failing then passing)
+  makeTool(project, "mcp-helper.sh", "#!/bin/sh\necho ok\n");
+  const badTools = await executeSimTool({ action: "check_tools", cwd: project });
+  assert.equal(badTools.isError, true);
+  assertAgentsUntouched("check_tools (failing)");
+
+  makeSkill(project, "mcp-helper", "MCP helper script");
+  const goodTools = await executeSimTool({ action: "check_tools", cwd: project });
+  assert.equal(Boolean(goodTools.isError), false, goodTools.text);
+  assertAgentsUntouched("check_tools (passing)");
+
+  // sync
+  const synced = await executeSimTool({ action: "sync", cwd: project });
+  assert.equal(Boolean(synced.isError), false, synced.text);
+  assert.equal(synced.text.trim(), "AGENTS.md: unchanged");
+  assertAgentsUntouched("sync");
 });

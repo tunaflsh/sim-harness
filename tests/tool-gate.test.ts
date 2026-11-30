@@ -226,7 +226,7 @@ test("check-tools --staged outside git repository fails cleanly", (t) => {
   setupProj(dir);
   assert.throws(
     () => tg.checkTools(dir, loadConfig(dir), { staged: true }),
-    (err: unknown) => err instanceof SimError && err.message.includes("--staged requires a git repository"),
+    (err: unknown) => err instanceof SimError && err.message.includes("staged tool check requires a git repository"),
   );
 });
 

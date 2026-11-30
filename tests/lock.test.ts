@@ -6,10 +6,10 @@ import { test } from "node:test";
 
 import { lockPath, SimError, withProjectLock } from "../src/config.js";
 import * as led from "../src/ledger.js";
-import { extractBlock } from "../src/sync.js";
+import { END, extractBlock, START } from "../src/sync.js";
 import { assertOk, copyToyProject, makeTempDir, rmDir, runCliAsync, runCliSync } from "./helpers.js";
 
-test("parallel sim log processes do not clobber next_id, ledger.json, or AGENTS.md", async (t) => {
+test("parallel sim log processes do not clobber next_id or ledger.json", async (t) => {
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
   copyToyProject(dir, false);
@@ -174,7 +174,7 @@ test("withProjectLock never unlinks a 0-byte replacement lockfile created by ano
   assert.equal(fs.existsSync(lp), true, "finally must not unlink a 0-byte lockfile it cannot verify as its own");
 });
 
-test("parallel sim init reconfigurations serialize cleanly without clobbering each other", async (t) => {
+test("parallel sim init reconfigurations serialize cleanly without clobbering config.json or AGENTS.md", async (t) => {
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
   copyToyProject(dir, false);
@@ -190,4 +190,11 @@ test("parallel sim init reconfigurations serialize cleanly without clobbering ea
   const cfg = JSON.parse(fs.readFileSync(path.join(dir, ".sim", "config.json"), "utf8"));
   assert.deepEqual(cfg.meta_fields, ["reference"]);
   assert.equal(cfg.summary_budget_chars, 4200);
+
+  const agentsText = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
+  assert.equal(agentsText.split(START).length - 1, 1, "AGENTS.md must contain exactly one SIM:START fence");
+  assert.equal(agentsText.split(END).length - 1, 1, "AGENTS.md must contain exactly one SIM:END fence");
+  const blk = extractBlock(agentsText);
+  assert.ok(blk !== null && blk.includes(led.PULL_RULE));
+  assert.equal(fs.existsSync(lockPath(dir)), false);
 });

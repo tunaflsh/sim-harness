@@ -4,7 +4,6 @@ import { ledgerPath, readJson, SimError, writeJson } from "./config.js";
 export const LEDGER_VERSION = 1;
 export const VERDICTS = ["falsified", "partial", "fixed", "regressed"];
 export const REQUIRED_TEXT_FIELDS = ["what", "observed"];
-export const TEXT_FIELDS = ["what", "predicted", "observed"];
 export const SOFT_LIMIT_CHARS = 280;
 export const BRIEFING_FIELD_LIMIT = 240; // per-field truncation inside the briefing
 export const OVERFLOW_MAX_ATTEMPTS = 5; // attempts shown per expanded problem once over budget
@@ -280,12 +279,12 @@ function parseMeta(meta) {
     for (const item of meta) {
         const eq = item.indexOf("=");
         if (eq === -1) {
-            throw new SimError(`--meta expects key=value, got ${JSON.stringify(item)}`);
+            throw new SimError(`meta entry expects key=value, got ${JSON.stringify(item)}`);
         }
         const k = item.slice(0, eq).trim();
         const v = item.slice(eq + 1).trim();
         if (!k) {
-            throw new SimError(`--meta key must not be empty in ${JSON.stringify(item)}`);
+            throw new SimError(`meta key must not be empty in ${JSON.stringify(item)}`);
         }
         out[k] = v;
     }
@@ -298,7 +297,7 @@ function parseMeta(meta) {
 export function logAttempt(ledger, input) {
     const now = input.now || nowIso();
     if (!isVerdict(input.verdict)) {
-        throw new SimError(`--verdict must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(input.verdict)}`);
+        throw new SimError(`verdict must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(input.verdict)}`);
     }
     const requiredTexts = {
         what: input.what,
@@ -307,18 +306,18 @@ export function logAttempt(ledger, input) {
     for (const k of REQUIRED_TEXT_FIELDS) {
         const v = requiredTexts[k];
         if (typeof v !== "string" || !v.trim()) {
-            throw new SimError(`--${k} is required and must be non-empty (only evaluated attempts are logged)`);
+            throw new SimError(`'${k}' is required and must be non-empty (only evaluated attempts are logged)`);
         }
     }
     if (input.predicted !== undefined && typeof input.predicted !== "string") {
-        throw new SimError("--predicted must be a string");
+        throw new SimError("'predicted' must be a string");
     }
     const predictedTrimmed = typeof input.predicted === "string" ? input.predicted.trim() : "";
     if (input.pid !== undefined && input.name !== undefined) {
-        throw new SimError("pass either --id or --name, not both");
+        throw new SimError("pass either 'id' or 'name', not both");
     }
     if (input.pid === undefined && (input.name === undefined || !normalizeName(input.name))) {
-        throw new SimError('pass --id P# for an existing problem or --name "..." (with letters/digits)');
+        throw new SimError("pass 'id' (P#) for an existing problem or a non-empty 'name' (with letters/digits)");
     }
     const warnings = [];
     const checkLengths = [
@@ -328,8 +327,8 @@ export function logAttempt(ledger, input) {
     ];
     for (const [k, text] of checkLengths) {
         if (text.length > SOFT_LIMIT_CHARS) {
-            warnings.push(`--${k} is ${text.length} chars (> ${SOFT_LIMIT_CHARS}); keep it to 1-2 sentences and ` +
-                "put raw logs/diffs in --evidence files");
+            warnings.push(`'${k}' is ${text.length} chars (> ${SOFT_LIMIT_CHARS}); keep it to 1-2 sentences and ` +
+                "put raw logs/diffs in evidence files");
         }
     }
     const metaMap = parseMeta(input.meta);
@@ -375,7 +374,7 @@ export function logAttempt(ledger, input) {
     }
     if (!created && problem.archived) {
         if (!input.reopen) {
-            throw new SimError(`${problem.id} is archived; pass --reopen to log against and unarchive it (or run \`sim unarchive ${problem.id}\` first)`);
+            throw new SimError(`${problem.id} is archived; pass reopen (--reopen / reopen: true) to log against and unarchive it (or unarchive ${problem.id} first)`);
         }
         problem.archived = false;
         reopened = true;
@@ -780,7 +779,7 @@ export function importBatch(ledger, rawBatch, options = {}) {
         }
         if (wasArchived && problem.archived && addedNewAttempts && explicitArchived === undefined) {
             warnings.push(`${problem.id} is archived; new attempt(s) were imported while keeping archived=true ` +
-                `(set "archived": false or run \`sim unarchive ${problem.id}\` to surface it)`);
+                `(set "archived": false or unarchive ${problem.id} to surface it)`);
         }
     }
     return {
@@ -829,7 +828,7 @@ export function find(ledger, query = "", options = {}) {
     const wantVerdicts = new Set(cleanList(options.verdicts));
     const badVerdicts = Array.from(wantVerdicts).filter((v) => !isVerdict(v));
     if (badVerdicts.length > 0) {
-        throw new SimError(`--verdict must be among ${VERDICTS.join(", ")}; got ${badVerdicts.sort().join(", ")}`);
+        throw new SimError(`verdict must be one of ${VERDICTS.join(", ")}; got ${badVerdicts.sort().join(", ")}`);
     }
     const results = [];
     const sortedProblems = [...ledger.problems].sort((a, b) => idNum(a.id) - idNum(b.id));
@@ -985,11 +984,8 @@ function assemble(cfg, expanded, index, tools, blocks, idxLines) {
             out.push(...(blocks.get(p.id) ?? []));
         }
     }
-    else if (index.length === 0) {
-        out.push("- (none yet — record tested attempts with `sim log`)");
-    }
     else {
-        out.push("- (over summary budget — all problems are indexed below; run `sim show <P#>`)");
+        out.push("- (none yet — record tested attempts with `sim log`)");
     }
     if (index.length > 0) {
         out.push("", INDEX_HEADING);

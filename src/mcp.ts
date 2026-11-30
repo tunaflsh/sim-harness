@@ -39,7 +39,6 @@ import {
   saveLedger,
   unarchiveProblem,
   VERDICTS,
-  type Ledger,
 } from "./ledger.js";
 import { configureVcs, contextWarnings, installGitHook, syncAll, SyncError } from "./sync.js";
 import { checkTools, formatToolReport } from "./tool-gate.js";
@@ -266,6 +265,75 @@ function requireProjectRoot(cwd: string): string {
 
 // --------------------------------------------------------------------------- action executor
 
+const ALLOWED_INIT_CONFIG_KEYS = new Set([
+  "project_name",
+  "meta_fields",
+  "tools_dir",
+  "skills_dir",
+  "tool_gate_mode",
+  "summary_budget_chars",
+  "vcs_mode",
+  "sync_targets",
+  "force",
+]);
+
+const SCHEMA_KEYS: ReadonlySet<string> = new Set(Object.keys(SIM_TOOL_INPUT_SCHEMA.properties));
+
+const ALLOWED_ACTION_KEYS: Record<SimAction, ReadonlySet<string>> = {
+  init: new Set(["action", "cwd", "config"]),
+  summary: new Set(["action", "cwd", "focus", "tags", "budget"]),
+  log: new Set([
+    "action",
+    "cwd",
+    "id",
+    "name",
+    "what",
+    "observed",
+    "verdict",
+    "predicted",
+    "reverted",
+    "reopen",
+    "files",
+    "evidence",
+    "tags",
+    "meta",
+    "harness",
+    "model",
+  ]),
+  show: new Set(["action", "cwd", "id", "json"]),
+  find: new Set(["action", "cwd", "query", "tags", "verdicts", "verdict", "include_archived", "json"]),
+  archive: new Set(["action", "cwd", "id"]),
+  unarchive: new Set(["action", "cwd", "id"]),
+  merge: new Set(["action", "cwd", "src", "dst"]),
+  import: new Set(["action", "cwd", "batch", "batch_path", "dry_run", "archive_resolved", "json"]),
+  check_tools: new Set(["action", "cwd", "staged", "strict", "json"]),
+  install_git_hook: new Set(["action", "cwd"]),
+  sync: new Set(["action", "cwd"]),
+};
+
+function validateActionKeys(action: SimAction, rawArgs: Record<string, unknown>): void {
+  const allowed = ALLOWED_ACTION_KEYS[action];
+  const extraKeys = Object.keys(rawArgs).filter(
+    (k) => !allowed.has(k) && ((rawArgs[k] !== undefined && rawArgs[k] !== null) || !SCHEMA_KEYS.has(k)),
+  );
+  if (extraKeys.length === 0) return;
+
+  if (action === "init") {
+    const misplaced = extraKeys.filter((k) => ALLOWED_INIT_CONFIG_KEYS.has(k));
+    const unknown = extraKeys.filter((k) => !ALLOWED_INIT_CONFIG_KEYS.has(k));
+    const parts: string[] = [];
+    if (misplaced.length > 0) {
+      parts.push(`pass init option(s) under 'config': ${misplaced.join(", ")}`);
+    }
+    if (unknown.length > 0) {
+      parts.push(`unknown argument(s) for action 'init': ${unknown.join(", ")}`);
+    }
+    throw new SimError(parts.join("; "));
+  }
+
+  throw new SimError(`unknown argument(s) for action '${action}': ${extraKeys.join(", ")}`);
+}
+
 export async function executeSimTool(
   rawArgs: unknown,
   options: { env?: NodeJS.ProcessEnv; defaultCwd?: string } = {},
@@ -279,6 +347,7 @@ export async function executeSimTool(
     if (!(SIM_ACTIONS as readonly string[]).includes(action)) {
       throw new SimError(`unknown action ${JSON.stringify(action)}; expected one of ${SIM_ACTIONS.join(", ")}`);
     }
+    validateActionKeys(action as SimAction, rawArgs);
 
     const cwd = resolveStartCwd(rawArgs, options.defaultCwd);
 
@@ -294,18 +363,7 @@ export async function executeSimTool(
           }
           initOpts = rawArgs.config;
         }
-        const allowedInitKeys = new Set([
-          "project_name",
-          "meta_fields",
-          "tools_dir",
-          "skills_dir",
-          "tool_gate_mode",
-          "summary_budget_chars",
-          "vcs_mode",
-          "sync_targets",
-          "force",
-        ]);
-        const unknownInitKeys = Object.keys(initOpts).filter((k) => !allowedInitKeys.has(k));
+        const unknownInitKeys = Object.keys(initOpts).filter((k) => !ALLOWED_INIT_CONFIG_KEYS.has(k));
         if (unknownInitKeys.length > 0) {
           throw new SimError(`unknown init config key(s): ${unknownInitKeys.join(", ")}`);
         }
@@ -358,18 +416,13 @@ export async function executeSimTool(
           const existing = isInitialized(cwd) && !force;
           const cfg = validateConfig(applyInitArgs(existing ? loadConfig(cwd) : defaultConfig(path.basename(cwd))));
           const lpath = ledgerPath(cwd);
-          let ledger: Ledger;
-          let created: boolean;
-          if (fs.existsSync(lpath)) {
-            ledger = loadLedger(cwd);
-            created = false;
-          } else {
-            ledger = newLedger(cfg.project);
-            created = true;
+          const created = !fs.existsSync(lpath);
+          if (!created) {
+            loadLedger(cwd); // validate before writing config; never clobber
           }
           const savedCfg = writeConfig(cwd, cfg);
           if (created) {
-            saveLedger(cwd, ledger);
+            saveLedger(cwd, newLedger(savedCfg.project));
           }
           const vcsMsgs = configureVcs(cwd, savedCfg.vcs_mode);
           let results: Array<[string, string]>;

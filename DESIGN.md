@@ -180,7 +180,7 @@ Any edit to always-on instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, 
 
 1. Synced instruction blocks are always a tiny, 100% static pointer written on `init` (and refreshed on `sync`), keeping instruction files byte-identical across all ledger and tool updates so prompt caches stay warm and files stay well below size limits.
 2. The `/sim` skill's `description` carries the "pull the SIM briefing at the start of every task" rule independently of instruction-file budgets.
-3. `init` and `sync` warn whenever any sync target exceeds 24,000 bytes (UTF-8 byte length) or deduplicated always-on instruction files exceed ~20,000 tokens (estimated at 4 chars/token; symlink peers like `CLAUDE.md -> AGENTS.md` are counted once, and `manual`/`glob`-triggered rules are excluded).
+3. `init` and `sync` warn whenever any sync target exceeds 24,000 bytes (UTF-8 byte length) or deduplicated always-on instruction files exceed ~20,000 tokens (estimated at 4 UTF-8 bytes/token; symlink peers like `CLAUDE.md -> AGENTS.md` are counted once, and `manual`/`glob`-triggered rules are excluded).
 
 ---
 
@@ -211,9 +211,9 @@ Tool-to-skill enforcement is harness-agnostic and staged-only so parallel work i
 - Node.js built-in test runner (`pnpm test`) covers:
   - `tests/ledger.test.ts`: evaluated-only creation, `what`/`observed`/optional `predicted`, `reverted` defaults & overrides, archive/unarchive, archive protection & `--reopen`, equal ranking (`--focus` → `--tag` → `updated_at`), verdict counts, `merge`/aliases, `16000` default budget & Push-Index + Pull-Detail compression, and `renderStaticPointer` invariants.
   - `tests/import.test.ts`: atomic validation, dedup across existing + batch items, `reverted` defaults, `--dry-run`, `--archive-resolved`.
-  - `tests/lock.test.ts`: parallel-process `sim log` concurrency (verifying zero lost updates, contiguous `P1..PN`, intact `AGENTS.md`), stale-lock recovery (dead PID and expired mtime), and lock timeout behavior.
+  - `tests/lock.test.ts`: parallel-process `sim log` concurrency (verifying zero lost updates, contiguous `P1..PN`, intact `ledger.json`), parallel-process `sim init` concurrency (verifying merged config and intact `AGENTS.md`), stale-lock recovery (dead PID and expired mtime), and lock timeout behavior.
   - `tests/tool-gate.test.ts`: script/package discovery, YAML frontmatter variants, `--staged` filtering.
   - `tests/sync.test.ts`: fenced & standalone sync, prose/CRLF/symlink preservation, neutral 24KB/20k-token warnings, VCS `local`/`tracked`, and `install-git-hook` preservation + idempotency + real `git commit` E2E test.
   - `tests/cli-e2e.test.ts`: full workflow on `tests/fixtures/toy_project/`, prompt-cache-safe static-pointer invariance across all writes/tools, `--no-reverted`, interactive init, error handling, merge/aliases, oversized file warnings.
-  - `tests/mcp.test.ts`: spawning `dist/mcp.js` over stdio and exercising `initialize`, `notifications/initialized`, `tools/list`, `init`, `log` (`falsified` default `reverted: true` + `reverted: false` override), `summary`, `show`, `find`, `archive`/`reopen`/`unarchive`, `merge`, `import`, `check_tools`, `install_git_hook` (verifying `dist/cli.js` fallback), and `sync` via `cwd`.
+  - `tests/mcp.test.ts`: spawning `dist/mcp.js` over stdio and exercising `initialize`, `notifications/initialized`, `tools/list`, `init` (`config`-grouped options + unknown/misplaced-key rejection), `log` (`falsified` default `reverted: true` + `reverted: false` override), `summary`, `show`, `find`, `archive`/`reopen`/`unarchive`, `merge`, `import`, `check_tools`, `install_git_hook` (verifying `dist/cli.js` fallback), `sync` via `cwd`, and `AGENTS.md` byte/mtime invariance across writes.
   - `tests/packaging.test.ts`: `plugin.json`, `mcp_config.json`, `package.json` zero-runtime-deps & DSH/Cordis metadata, `cordis.patch.yml`, `dist/cli.js` & `dist/mcp.js` executable & zero third-party imports, `skills/sim/SKILL.md` validation, Cordis/DSH `apply(ctx)` (`skills`, `tools`, `commands`, `mcp`), and `agy plugin validate --strict .`.

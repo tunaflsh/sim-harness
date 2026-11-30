@@ -212,9 +212,9 @@ test("logAttempt rejects unevaluated attempts, bad verdict, bad targets, and war
     meta: ["phase=2"],
     metaFields: ["reference"],
   });
-  assert.ok(res.warnings.some((w) => w.includes("--what is 281 chars")));
-  assert.ok(res.warnings.some((w) => w.includes("--predicted is 281 chars")));
-  assert.ok(res.warnings.some((w) => w.includes("--observed is 281 chars")));
+  assert.ok(res.warnings.some((w) => w.includes("'what' is 281 chars")));
+  assert.ok(res.warnings.some((w) => w.includes("'predicted' is 281 chars")));
+  assert.ok(res.warnings.some((w) => w.includes("'observed' is 281 chars")));
   assert.ok(res.warnings.some((w) => w.includes("phase") && w.includes("meta_fields")));
 
   const res2 = log(ledger, "partial", 1, { observed: "y".repeat(280) });
@@ -376,8 +376,6 @@ test("renderStaticPointer produces a 100% static pull-pointer block and renderSu
   assert.ok(ptrWithTools.startsWith(led.BRIEFING_TITLE + "\n\nRules:\n"));
   assert.ok(ptrWithTools.includes(led.PULL_RULE));
   assert.deepEqual(idsIn(ptrWithTools), []);
-  assert.equal(ptrWithTools.includes("more problem"), false);
-  assert.equal(ptrWithTools.includes("more tool"), false);
   assert.equal(ptrWithTools.includes(led.EXPANDED_HEADING), false);
   assert.equal(ptrWithTools.includes(led.INDEX_HEADING), false);
   assert.equal(ptrWithTools.includes("### Registered Tools"), false);

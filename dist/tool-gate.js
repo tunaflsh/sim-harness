@@ -398,7 +398,7 @@ export function getStagedToolEntries(root, toolsDir) {
         timeout: 10_000,
     });
     if (inside.error || inside.status !== 0 || inside.stdout.trim() !== "true") {
-        throw new SimError("--staged requires a git repository");
+        throw new SimError("staged tool check requires a git repository");
     }
     const diff = spawnSync("git", ["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--relative", "--", toolsDir], {
         cwd: root,

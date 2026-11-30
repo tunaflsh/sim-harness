@@ -194,8 +194,8 @@ sim log --name "Connection pool deadlocks under concurrent reconnects" \
   `sim unarchive P#` restores it. Logging against an archived problem fails with a hint unless
   `reopen: true` / `--reopen` is passed.
 - Deduplicate problems: `merge` / `sim merge <src> <dst>`.
-- Reading: `summary` (`focus`, `tags`), `show`, `find` (`query`, `tags`, `verdicts`,
-  `include_archived`).
+- Reading: `summary` (`focus`, `tags`, `budget`), `show` (`json`), `find` (`query`, `tags`,
+  `verdicts`, `include_archived`, `json`).
 - `sync` / `sim sync` re-renders the static managed pointer blocks into configured `sync_targets`
   (useful after editing `.sim/config.json` or adding a new peer target) and reports size warnings.
 
@@ -205,9 +205,9 @@ Every reusable script in `tools_dir` needs `<skills_dir>/<name>/SKILL.md` with `
 (matching `<name>`, the file name without extension) and `description` frontmatter.
 
 ```bash
-sim check-tools             # or MCP action: "check_tools"
-sim check-tools --staged    # check only staged files under tools_dir (ignores unstaged WIP)
-sim install-git-hook        # or MCP action: "install_git_hook"
+sim check-tools [--strict] [--json]           # or MCP action: "check_tools" (strict, json)
+sim check-tools --staged [--strict] [--json]  # check only staged files under tools_dir (ignores unstaged WIP)
+sim install-git-hook                          # or MCP action: "install_git_hook"
 ```
 
 Before writing a new helper script, check **Registered Tools** in the SIM briefing; reuse or

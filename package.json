@@ -28,10 +28,10 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(fs => { fs.chmodSync('dist/cli.js', 0o755); fs.chmodSync('dist/mcp.js', 0o755); })\"",
+    "build": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\" && tsc -p tsconfig.json && node -e \"import('node:fs').then(fs => { fs.chmodSync('dist/cli.js', 0o755); fs.chmodSync('dist/mcp.js', 0o755); })\"",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "pnpm run build && tsc -p tsconfig.test.json && node --test .test-dist/tests/*.test.js",
-    "prepare": "node -e \"import('node:fs').then(async fs => { const tsc = 'node_modules/typescript/bin/tsc'; if (fs.existsSync(tsc)) { const { execFileSync } = await import('node:child_process'); execFileSync(process.execPath, [tsc, '-p', 'tsconfig.json'], { stdio: 'inherit' }); fs.chmodSync('dist/cli.js', 0o755); fs.chmodSync('dist/mcp.js', 0o755); } else if (fs.existsSync('dist/cli.js') && fs.existsSync('dist/mcp.js')) { fs.chmodSync('dist/cli.js', 0o755); fs.chmodSync('dist/mcp.js', 0o755); } else { throw new Error('dist/cli.js or dist/mcp.js missing and typescript is not installed'); } })\""
+    "prepare": "node -e \"import('node:fs').then(async fs => { const tsc = 'node_modules/typescript/bin/tsc'; if (fs.existsSync(tsc) && fs.existsSync('tsconfig.json')) { fs.rmSync('dist', { recursive: true, force: true }); const { execFileSync } = await import('node:child_process'); execFileSync(process.execPath, [tsc, '-p', 'tsconfig.json'], { stdio: 'inherit' }); fs.chmodSync('dist/cli.js', 0o755); fs.chmodSync('dist/mcp.js', 0o755); } else if (fs.existsSync('dist/cli.js') && fs.existsSync('dist/mcp.js')) { fs.chmodSync('dist/cli.js', 0o755); fs.chmodSync('dist/mcp.js', 0o755); } else { throw new Error('dist/cli.js or dist/mcp.js missing and typescript is not installed'); } })\""
   },
   "dsh": {
     "bundle": {

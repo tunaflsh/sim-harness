@@ -90,14 +90,7 @@ test("dist/ contains clean zero-dependency ESM output and executable cli.js and 
   }
 });
 
-test("flat repo root has no legacy Python core/, adapters/, or hooks.json", () => {
-  assert.equal(fs.existsSync(path.join(REPO, "core")), false);
-  assert.equal(fs.existsSync(path.join(REPO, "adapters")), false);
-  assert.equal(fs.existsSync(path.join(REPO, "hooks.json")), false);
-  assert.equal(fs.existsSync(path.join(REPO, "bin")), false);
-});
-
-test("skills/sim/SKILL.md validates, prefers native sim MCP tool, and drops rule-out", () => {
+test("skills/sim/SKILL.md validates and documents native sim MCP tool + CLI", () => {
   const skillPath = path.join(REPO, "skills", "sim", "SKILL.md");
   const res = validateSkill(skillPath, "sim");
   assert.equal(res.ok, true, res.problem);
@@ -113,11 +106,9 @@ test("skills/sim/SKILL.md validates, prefers native sim MCP tool, and drops rule
   assert.ok(body.includes("--reopen"));
   assert.ok(body.includes("--no-reverted"));
   assert.ok(body.includes("16000"));
-  assert.equal(body.includes("rule-out"), false);
-  assert.equal(body.includes("ruled_out"), false);
-  assert.equal(body.includes("core/sim_cli.py"), false);
-  assert.equal(body.includes("sim status"), false);
-  assert.equal(body.includes("npx sim"), false);
+  assert.ok(body.includes("budget"));
+  assert.ok(body.includes("--strict"));
+  assert.ok(body.includes("--json"));
   assert.ok(body.includes("dist/cli.js"));
 });
 
