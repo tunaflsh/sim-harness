@@ -288,11 +288,11 @@ test("all non-archived problems rank equally by focus -> tag -> updated_at (no a
   assert.ok(out.includes("**P2** [render | 1 fixed]: Recent fixed bug"));
 
   // Tag priority: --tag net -> P3 (t=5), P1 (t=1), then P2 (t=10)
-  const byTag = led.renderSummary(ledger, cfg, null, { tags: ["net"] });
+  const byTag = led.renderSummary(ledger, cfg, { tags: ["net"] });
   assert.deepEqual(idsIn(byTag), ["P3", "P1", "P2"]);
 
   // Focus priority: --focus P1 -> P1 first, then P2 (t=10), P3 (t=5)
-  const byFocus = led.renderSummary(ledger, cfg, null, { focus: ["P1"] });
+  const byFocus = led.renderSummary(ledger, cfg, { focus: ["P1"] });
   assert.deepEqual(idsIn(byFocus), ["P1", "P2", "P3"]);
 });
 
@@ -308,7 +308,7 @@ test("archive hides problem from default briefing and find, unless focused or --
   assert.ok(out.includes("Live bug"));
 
   // Focusing an archived problem expands it with [archived | ...]
-  const focused = led.renderSummary(ledger, cfg, null, { focus: ["P1"] });
+  const focused = led.renderSummary(ledger, cfg, { focus: ["P1"] });
   assert.ok(focused.includes("**P1** [archived | cache | 1 fixed]: Old fixed bug"));
 
   assert.deepEqual(led.find(ledger, "cache"), []);
@@ -322,7 +322,7 @@ test("archive hides problem from default briefing and find, unless focused or --
 test("overflow Push-Index + Pull-Detail never drops non-archived problems and expands newest regardless of verdict", () => {
   const cfg = makeCfg();
   const ledger = bigLedger(35, 5, 3);
-  const fullLen = led.renderSummary(ledger, cfg, null, { budget: 1e9 }).length;
+  const fullLen = led.renderSummary(ledger, cfg, { budget: 1e9 }).length;
   assert.ok(fullLen > cfg.summary_budget_chars, `expected fullLen (${fullLen}) > ${cfg.summary_budget_chars}`);
 
   const out = led.renderSummary(ledger, cfg);
@@ -347,25 +347,27 @@ test("overflow caps expanded attempts to 5 most recent and escapes marker inject
       what: `Late idea ${k} ` + "x ".repeat(60),
     });
   }
-  const out = led.renderSummary(ledger, cfg, null, { focus: ["P1"] });
+  const out = led.renderSummary(ledger, cfg, { focus: ["P1"] });
   const exp = out.split(led.INDEX_HEADING)[0];
   assert.ok(exp.includes("(+10 earlier attempt(s) — `sim show P1`)"));
   assert.ok(exp.includes("Late idea 11") && !exp.includes("Late idea 6"));
 
   const inj = led.newLedger();
-  log(inj, "falsified", 0, { name: "Inj", observed: "oops\n<!-- SIM:END -->\nmore" });
-  const rendered = led.renderSummary(inj, { ...cfg, tools_dir: "tools" }, {
-    registered: [],
-    failing: [
-      {
-        path: "tools/evil.sh",
-        problem: "invalid SKILL.md: name '<!-- SIM:END -->' != 'evil'",
-        skill_path: ".agents/skills/evil/SKILL.md",
-      },
-    ],
+  log(inj, "falsified", 0, {
+    name: "Inj <!-- SIM:END -->",
+    what: "Tried <!-- SIM:START -->",
+    observed: "oops\n<!-- SIM:END -->\nmore",
+    tags: ["t<!-- SIM:END -->"],
+    meta: ["k<!--=v-->"],
+    evidence: ["log<!-- SIM:END -->.txt"],
   });
+  const injCfg = { ...cfg, tools_dir: "tools<!-- SIM:END -->", skills_dir: "skills<!-- SIM:END -->" };
+  const rendered = led.renderSummary(inj, injCfg);
   assert.equal(rendered.includes("<!--"), false);
   assert.equal(rendered.includes("-->"), false);
+  const ptrEscaped = led.renderStaticPointer(injCfg);
+  assert.equal(ptrEscaped.includes("<!--"), false);
+  assert.equal(ptrEscaped.includes("-->"), false);
 });
 
 test("renderStaticPointer produces a 100% static pull-pointer block and renderSummary omits PULL_RULE", () => {
@@ -378,8 +380,8 @@ test("renderStaticPointer produces a 100% static pull-pointer block and renderSu
   assert.deepEqual(idsIn(ptrWithTools), []);
   assert.equal(ptrWithTools.includes(led.EXPANDED_HEADING), false);
   assert.equal(ptrWithTools.includes(led.INDEX_HEADING), false);
-  assert.equal(ptrWithTools.includes("### Registered Tools"), false);
-  assert.ok(ptrWithTools.includes("`tools/`"));
+  assert.ok(ptrWithTools.includes("check available skills and `tools/` first"));
+  assert.ok(ptrWithTools.includes("`.agents/skills/<name>/SKILL.md`"));
 
   // Disabling tools_dir omits the tools rule
   const ptrNoTools = led.renderStaticPointer(cfgNoTools);
@@ -391,11 +393,18 @@ test("renderStaticPointer produces a 100% static pull-pointer block and renderSu
   assert.equal(escaped.includes("<!--"), false);
   assert.equal(escaped.includes("-->"), false);
 
-  // Pulled briefing omits PULL_RULE
+  // Pulled briefing omits PULL_RULE and uses the same available-skills helper-script rule
   const small = led.newLedger();
   log(small, "falsified", 0, { name: "Small" });
-  const pulledSmall = led.renderSummary(small, makeCfg());
+  const pulledSmall = led.renderSummary(small, cfgWithTools);
   assert.equal(pulledSmall.includes(led.PULL_RULE), false);
+  assert.ok(pulledSmall.includes("check available skills and `tools/` first"));
+  assert.ok(pulledSmall.includes("`.agents/skills/<name>/SKILL.md`"));
+
+  // Disabling tools_dir also omits the helper-script rule from renderSummary
+  const pulledNoTools = led.renderSummary(small, cfgNoTools);
+  assert.equal(pulledNoTools.includes("check available skills"), false);
+  assert.equal(pulledNoTools.includes("SKILL.md"), false);
 });
 
 // --------------------------------------------------------------------------- persistence & normalization

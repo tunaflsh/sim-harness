@@ -5,7 +5,6 @@ import * as path from "node:path";
 import { test } from "node:test";
 
 import { defaultConfig, loadConfig, SimError, validateConfig, writeConfig } from "../src/config.js";
-import * as led from "../src/ledger.js";
 import * as tg from "../src/tool-gate.js";
 import { assertOk, copyToyProject, gitAvailable, initGitRepo, makeSkill, makeTempDir, makeTool, rmDir, runCliSync } from "./helpers.js";
 
@@ -129,7 +128,7 @@ test("ignores non-tool files and detects by exec bit, extension, shebang, and pa
   );
 });
 
-test("tools_ignore globs, disabled gate, custom dirs, and summary rendering", (t) => {
+test("tools_ignore globs, disabled gate, custom dirs, and formatToolReport", (t) => {
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
   setupProj(dir);
@@ -154,10 +153,12 @@ test("tools_ignore globs, disabled gate, custom dirs, and summary rendering", (t
 
   makeSkill(dir, "real", "Real tool");
   const cfg = loadConfig(dir);
-  const summary = led.renderSummary(led.newLedger(), cfg, tg.checkTools(dir, cfg));
-  assert.ok(summary.includes("### Registered Tools (`tools/` -> `.agents/skills/`)"));
-  assert.ok(summary.includes("- `tools/real.sh` — Real tool (`.agents/skills/real/SKILL.md`)"));
-  assert.ok(summary.includes("- `tools/common_lib.py` — ⚠ UNDOCUMENTED (missing SKILL.md)"));
+  const report = tg.checkTools(dir, cfg);
+  assert.equal(report.ok, false);
+  const formatted = tg.formatToolReport(report);
+  assert.ok(formatted.includes("[ok  ] tools/real.sh: .agents/skills/real/SKILL.md"));
+  assert.ok(formatted.includes("[FAIL] tools/common_lib.py: missing SKILL.md -> expected .agents/skills/common_lib/SKILL.md"));
+  assert.ok(formatted.includes(report.failureMessage()));
 });
 
 test("check-tools --staged ignores unstaged WIP tools and checks only staged tools", (t) => {

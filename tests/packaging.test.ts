@@ -31,6 +31,14 @@ test("root plugin.json and mcp_config.json satisfy strict manifest contract", ()
   assert.equal(manifest.version, "1.0.0");
   assert.ok(Array.isArray(manifest.suggestedPrompts));
   assert.ok(manifest.suggestedPrompts.length >= 1 && manifest.suggestedPrompts.length <= 3);
+  assert.ok(
+    (manifest.suggestedPrompts[0] as string).includes("/sim init") &&
+      (manifest.suggestedPrompts[0] as string).includes("onboard"),
+    `suggestedPrompts[0] should describe unified /sim init: ${String(manifest.suggestedPrompts[0])}`,
+  );
+  for (const prompt of manifest.suggestedPrompts as string[]) {
+    assert.equal(prompt.includes("/sim onboard"), false, `suggestedPrompts should not reference /sim onboard: ${prompt}`);
+  }
 
   const mcpCfgPath = path.join(REPO, "mcp_config.json");
   assert.ok(fs.existsSync(mcpCfgPath), "mcp_config.json must exist at repo root");
@@ -99,7 +107,23 @@ test("skills/sim/SKILL.md validates and documents native sim MCP tool + CLI", ()
 
   const body = fs.readFileSync(skillPath, "utf8");
   assert.ok(body.includes("MCP tool"));
-  assert.ok(body.includes("## /sim onboard"));
+  assert.ok(body.includes("## /sim init"));
+  const initSectionStart = body.indexOf("## /sim init");
+  const nextSectionIdx = body.indexOf("\n## ", initSectionStart + 1);
+  const initSection = nextSectionIdx === -1 ? body.slice(initSectionStart) : body.slice(initSectionStart, nextSectionIdx);
+  assert.ok(initSection.includes("import"), "## /sim init should document import");
+  assert.ok(initSection.includes("dry_run"), "## /sim init should document dry_run");
+  assert.ok(initSection.includes("check_tools"), "## /sim init should document check_tools");
+  assert.equal(body.includes("/sim onboard"), false, "SKILL.md should not reference /sim onboard");
+  assert.equal(res.description.includes("/sim onboard"), false, "SKILL.md description should not reference /sim onboard");
+  assert.equal(body.includes("Registered Tools"), false, "SKILL.md should not reference Registered Tools");
+  const checkSectionStart = body.indexOf("## /sim check");
+  assert.ok(checkSectionStart !== -1, "SKILL.md should document ## /sim check");
+  const checkSection = body.slice(checkSectionStart);
+  assert.ok(
+    checkSection.includes("available skills") && checkSection.includes("tools_dir"),
+    "## /sim check should refer to available skills and tools_dir",
+  );
   assert.ok(body.includes("sim import"));
   assert.ok(body.includes("sim install-git-hook"));
   assert.ok(body.includes("sim check-tools --staged"));

@@ -940,21 +940,16 @@ function buildRules(cfg, pointerOnly = false) {
             "(`summary` / `show` / `find`) or CLI (`sim summary` / `sim show <P#>` / `sim find <query>`). Do not repeat " +
             "`falsified` attempts without new contradicting evidence.", "- After testing a hypothesis or landing a non-trivial fix, record the evaluated outcome via `sim` (`action: \"log\"`) " +
             "or `sim log ...` (especially falsified/reverted attempts).");
-        if (cfg.tools_dir) {
-            const td = brief(cfg.tools_dir, 200);
-            const sd = brief(cfg.skills_dir || ".agents/skills", 200);
-            rules.push(`- Before building a helper script, check Registered Tools in the SIM briefing. Every new reusable script in ` +
-                `\`${td}/\` must have \`${sd}/<name>/SKILL.md\`.`);
-        }
-        return rules;
     }
-    rules.push("- Before testing a hypothesis or modifying a tricky area, check the evaluated attempts below " +
-        "(call `sim` `show` or run `sim show <P#>` for details). Do not repeat `falsified` attempts without new contradicting evidence.", "- After testing a hypothesis or landing a non-trivial fix, record the evaluated outcome via `sim` (`action: \"log\"`) " +
-        "or `sim log ...` (especially falsified/reverted attempts).");
+    else {
+        rules.push("- Before testing a hypothesis or modifying a tricky area, check the evaluated attempts below " +
+            "(call `sim` `show` or run `sim show <P#>` for details). Do not repeat `falsified` attempts without new contradicting evidence.", "- After testing a hypothesis or landing a non-trivial fix, record the evaluated outcome via `sim` (`action: \"log\"`) " +
+            "or `sim log ...` (especially falsified/reverted attempts).");
+    }
     if (cfg.tools_dir) {
         const td = brief(cfg.tools_dir, 200);
         const sd = brief(cfg.skills_dir || ".agents/skills", 200);
-        rules.push(`- Before building a helper script, check Registered Tools below. Every new reusable script in ` +
+        rules.push(`- Before building a helper script, check available skills and \`${td}/\` first. Every new reusable script in ` +
             `\`${td}/\` must have \`${sd}/<name>/SKILL.md\`.`);
     }
     return rules;
@@ -962,22 +957,7 @@ function buildRules(cfg, pointerOnly = false) {
 export function renderStaticPointer(cfg) {
     return [BRIEFING_TITLE, "", ...buildRules(cfg, true)].join("\n") + "\n";
 }
-function buildToolLines(cfg, tools) {
-    if (!cfg.tools_dir)
-        return [];
-    const td = brief(cfg.tools_dir, 200);
-    const skillsDir = brief(cfg.skills_dir || ".agents/skills", 200);
-    const header = `### Registered Tools (\`${td}/\` -> \`${skillsDir}/\`)`;
-    const entries = [
-        ...(tools?.registered ?? []).map((t) => `- \`${brief(t.path, 200)}\` — ${brief(t.description, 200)} (\`${brief(t.skill_path, 200)}\`)`),
-        ...(tools?.failing ?? []).map((t) => `- \`${brief(t.path, 200)}\` — ⚠ UNDOCUMENTED (${brief(t.problem, 200)}): add \`${brief(t.skill_path, 200)}\``),
-    ];
-    if (entries.length === 0) {
-        return [header, "- (none yet)"];
-    }
-    return [header, ...entries];
-}
-function assemble(cfg, expanded, index, tools, blocks, idxLines) {
+function assemble(cfg, expanded, index, blocks, idxLines) {
     const out = [BRIEFING_TITLE, "", ...buildRules(cfg, false), "", EXPANDED_HEADING];
     if (expanded.length > 0) {
         for (const p of expanded) {
@@ -993,10 +973,6 @@ function assemble(cfg, expanded, index, tools, blocks, idxLines) {
             out.push(idxLines.get(p.id) ?? "");
         }
     }
-    const toolLines = buildToolLines(cfg, tools);
-    if (toolLines.length > 0) {
-        out.push("", ...toolLines);
-    }
     return out.join("\n") + "\n";
 }
 function negTs(ts) {
@@ -1010,7 +986,7 @@ function negTs(ts) {
  *   `--focus` -> `--tag` -> most recently updated (`updated_at`) -> highest id.
  * Renders in full if it fits `budget`; otherwise Push-Index + Pull-Detail compression.
  */
-export function renderSummary(ledger, cfg, tools, options = {}) {
+export function renderSummary(ledger, cfg, options = {}) {
     if (options.budget !== undefined && (!isStrictInt(options.budget) || options.budget <= 0)) {
         throw new SimError("summary budget must be a positive integer");
     }
@@ -1038,7 +1014,7 @@ export function renderSummary(ledger, cfg, tools, options = {}) {
         blocks.set(p.id, renderExpanded(p));
         idxLines.set(p.id, renderIndex(p));
     }
-    const full = assemble(cfg, visible, [], tools, blocks, idxLines);
+    const full = assemble(cfg, visible, [], blocks, idxLines);
     if (full.length <= budget) {
         return full;
     }
@@ -1056,14 +1032,14 @@ export function renderSummary(ledger, cfg, tools, options = {}) {
         trial.add(cand.id);
         const exp = visible.filter((p) => trial.has(p.id));
         const idx = visible.filter((p) => !trial.has(p.id));
-        if (!guaranteed || assemble(cfg, exp, idx, tools, blocks, idxLines).length <= budget) {
+        if (!guaranteed || assemble(cfg, exp, idx, blocks, idxLines).length <= budget) {
             expandedIds.add(cand.id);
         }
         guaranteed = true;
     }
     const expanded = visible.filter((p) => expandedIds.has(p.id));
     const index = visible.filter((p) => !expandedIds.has(p.id));
-    return assemble(cfg, expanded, index, tools, blocks, idxLines);
+    return assemble(cfg, expanded, index, blocks, idxLines);
 }
 export function renderShow(ledger, problem) {
     const arch = problem.archived ? " [archived]" : "";

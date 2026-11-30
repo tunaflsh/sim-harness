@@ -1,6 +1,6 @@
 ---
 name: sim
-description: Self-Improvement Memory (SIM) ledger of evaluated attempts plus tools/ -> SKILL.md enforcement. In any project with a .sim/ directory, pull the SIM briefing at the start of every task and after context compaction — prefer calling the native `sim` MCP tool (`action: "summary"`, passing workspace `cwd`) when available, or run `sim summary`. Use for /sim init, /sim onboard (canonicalize existing repos), /sim log (record tested attempts), /sim check (verify tools have SKILL.md), and before retrying an approach or building a helper script.
+description: Self-Improvement Memory (SIM) ledger of evaluated attempts plus tools/ -> SKILL.md enforcement. In any project with a .sim/ directory, pull the SIM briefing at the start of every task and after context compaction — prefer calling the native `sim` MCP tool (`action: "summary"`, passing workspace `cwd`) when available, or run `sim summary`. Use for /sim init (initialize and onboard a project), /sim log (record tested attempts), /sim check (verify tools have SKILL.md), and before retrying an approach or building a helper script.
 ---
 
 # /sim — evaluated SIM ledger & tool-skill gate
@@ -40,10 +40,16 @@ under harness size limits (~24 KB per file / ~20k aggregate tokens).
 - Both MCP and CLI share `.sim/.lock` automatically so parallel agents never clobber `next_id`,
   `ledger.json`, or synced instruction files.
 
-## /sim init — tailor to this project
+## /sim init — initialize and onboard a project
+
+Use `/sim init` both for fresh projects and when adopting `sim-harness` in an existing repository.
+Follow these 3 steps in order:
+
+### 1. Configure & initialize
 
 Ask the user these 4 brief questions (offer the defaults), then call `sim` with `action: "init"`,
-`cwd: "<workspace-root>"`, and optional `config: { ... }` (or run `sim init`):
+`cwd: "<workspace-root>"`, and optional `config: { ... }` (or run `sim init`), plus optional
+`install_git_hook`:
 
 1. **Optional metadata fields** to tag problems with (e.g. `repro`, `issue`, `metric`,
    `reference`). Default: none → omit `meta_fields`.
@@ -89,64 +95,66 @@ sim install-git-hook   # optional: idempotently adds staged tool-skill check to 
 Re-running `init` reconfigures (only passed options change); the ledger is never overwritten.
 `init` and `sync` warn when a sync target exceeds 24 KB (24,000 bytes) or aggregate always-on
 instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/rules/*.md`) exceed ~20k
-tokens.
+tokens, and `init` also emits a non-fatal warning if `tools_dir` already contains undocumented
+scripts.
 
-## /sim onboard — canonicalize an existing project
+### 2. Run a read-only onboarding audit
 
-Use `/sim onboard` when adopting `sim-harness` in a repository that already has experiment
-history, debugging notes, or helper scripts. Follow these 5 steps in order:
+Always inspect the repository (read-only) for prior experiment history and helper scripts:
+- Check recent/relevant git history (`git log --stat`, revert commits, PR/commit messages
+  describing failed attempts or regressions).
+- Scan project notes, docs, ADRs, issue/debug logs, and existing instruction files
+  (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `docs/`) for already-tested hypotheses, dead ends,
+  and fixes.
+- Inventory scripts and helper tools across `tools/`, `scripts/`, `bin/`, or scattered root
+  directories, noting overlapping/duplicate scripts and missing `<skills_dir>/<name>/SKILL.md`
+  files.
 
-1. **Initialize if needed:** If `.sim/config.json` does not exist yet, run `/sim init` first.
-2. **Mine existing sources (read-only first):**
-   - Inspect recent/relevant git history (`git log --stat`, revert commits, PR/commit messages
-     describing failed attempts or regressions).
-   - Scan project notes, docs, ADRs, issue/debug logs, and existing instruction files
-     (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `docs/`) for already-tested hypotheses, dead ends,
-     and fixes.
-   - Inventory scripts and helper tools across `tools/`, `scripts/`, `bin/`, or scattered root
-     directories, noting overlapping/duplicate scripts and missing `<skills_dir>/<name>/SKILL.md`
-     files.
-3. **Present a reviewable plan to the user (do NOT bulk-mutate before approval):**
-   - Draft a reviewable `batch.json` containing only **evaluated** problems/attempts (never
-     untested TODOs):
-     ```json
-     {
-       "problems": [
-         {
-           "name": "Concise problem title",
-           "tags": ["area"],
-           "meta": {},
-           "attempts": [
-             {
-               "what": "What was tried and why",
-               "predicted": "Optional expected outcome",
-               "observed": "Actual observed outcome",
-               "verdict": "falsified",
-               "files": ["src/..."],
-               "evidence": ["..."],
-               "timestamp": "2026-11-28T15:10:00Z"
-             }
-           ]
-         }
-       ]
-     }
-     ```
-     (`reverted` defaults to `true` when `verdict` is `"falsified"` and `false` otherwise; set
-     `"reverted": false` explicitly when a falsified diagnostic change was kept.)
-   - Dry-run validate via `sim` (`action: "import"`, `batch`, `dry_run: true`) or
-     `sim import batch.json --dry-run [--archive-resolved]`.
-   - Show the user: (a) the proposed problems/attempts summary from `--dry-run`, and
-     (b) a **duplicate-tool & consolidation report** listing surviving tools to keep in
-     `tools_dir`, redundant scripts to merge/delete, and missing `SKILL.md` files to create.
-4. **Import atomically after user approval:**
-   Call `sim` (`action: "import"`, `batch`, optional `archive_resolved: true`) or run
-   `sim import batch.json [--archive-resolved]`.
-5. **Document surviving tools & enable the pre-commit gate:**
-   - Consolidate any approved duplicate scripts into `tools_dir`.
-   - Generate `<skills_dir>/<name>/SKILL.md` (with `name` and `description` frontmatter) for
-     every surviving tool that lacks one.
-   - Verify with `sim` (`action: "check_tools"`) / `sim check-tools`, run `install_git_hook` if
-     desired, and remove any temporary `batch.json`.
+If nothing exists to import or document (for example, on an empty or fresh repo), **stop here**.
+
+### 3. Reviewable onboarding plan, import & tool documentation
+
+When existing history or undocumented/duplicate scripts are found, present a reviewable plan to
+the user (**do NOT bulk-mutate before approval**):
+- Draft a reviewable `batch.json` containing only **evaluated** problems/attempts (never untested
+  TODOs):
+  ```json
+  {
+    "problems": [
+      {
+        "name": "Concise problem title",
+        "tags": ["area"],
+        "meta": {},
+        "attempts": [
+          {
+            "what": "What was tried and why",
+            "predicted": "Optional expected outcome",
+            "observed": "Actual observed outcome",
+            "verdict": "falsified",
+            "files": ["src/..."],
+            "evidence": ["..."],
+            "timestamp": "2026-11-28T15:10:00Z"
+          }
+        ]
+      }
+    ]
+  }
+  ```
+  (`reverted` defaults to `true` when `verdict` is `"falsified"` and `false` otherwise; set
+  `"reverted": false` explicitly when a falsified diagnostic change was kept.)
+- Dry-run validate via `sim` (`action: "import"`, `batch`, `dry_run: true`) or
+  `sim import batch.json --dry-run [--archive-resolved]`.
+- Show the user: (a) the proposed problems/attempts summary from `dry_run`, and (b) a
+  **duplicate/undocumented-tool report** listing surviving tools to keep in `tools_dir`,
+  redundant scripts to merge/delete, and missing `<skills_dir>/<name>/SKILL.md` files to create.
+- After user approval:
+  1. Import atomically via `sim` (`action: "import"`, `batch`, optional `archive_resolved: true`)
+     or `sim import batch.json [--archive-resolved]`, then remove any temporary `batch.json`.
+  2. Consolidate approved duplicate scripts into `tools_dir` and create
+     `<skills_dir>/<name>/SKILL.md` (with `name` and `description` frontmatter) for every
+     surviving tool that lacks one.
+  3. Verify with `sim` (`action: "check_tools"`) / `sim check-tools` (and run `install_git_hook`
+     if not already installed).
 
 ## /sim log — record an evaluated attempt
 
@@ -210,5 +218,5 @@ sim check-tools --staged [--strict] [--json]  # check only staged files under to
 sim install-git-hook                          # or MCP action: "install_git_hook"
 ```
 
-Before writing a new helper script, check **Registered Tools** in the SIM briefing; reuse or
+Before writing a new helper script, check your available skills and `tools_dir` first; reuse or
 extend an existing tool instead of rebuilding it.

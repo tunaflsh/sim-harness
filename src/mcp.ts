@@ -440,6 +440,10 @@ export async function executeSimTool(
             }
           }
           const warnings = contextWarnings(cwd, savedCfg);
+          const toolReport = checkTools(cwd, savedCfg);
+          if (!toolReport.ok) {
+            warnings.push(toolReport.failureMessage());
+          }
           return { existing, created, vcsMsgs, results, failed, syncErrMsg, warnings };
         });
 
@@ -464,8 +468,7 @@ export async function executeSimTool(
         const tags = asOptionalStringArray(rawArgs, "tags") ?? [];
         const cfg = loadConfig(root);
         const ledger = loadLedger(root);
-        const tools = checkTools(root, cfg);
-        const text = renderSummary(ledger, cfg, tools, { focus, tags, budget });
+        const text = renderSummary(ledger, cfg, { focus, tags, budget });
         return { text: text.trimEnd() };
       }
 

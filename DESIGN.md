@@ -12,11 +12,11 @@ Long-running engineering projects fail in two recurring ways across sessions and
 - **Evaluated evidence only (slim schema):** Entries are created only when an attempt has actually been tested (`what`, `observed`, `verdict`: `falsified | partial | fixed | regressed`, optional `predicted`), specifically to prevent **repetition** and **regression**. `falsified` attempts default `reverted: true` (with `--no-reverted` / `reverted: false` opt-out); other verdicts default `reverted: false` (with `--reverted` opt-in).
 - **Native single-tool MCP server + CLI surface:** `src/mcp.ts` (`dist/mcp.js`) implements a zero-dependency JSON-RPC 2.0 stdio MCP server exposing one compact tool named `sim` (12 actions + explicit `cwd`, with `init` options grouped under `config` to keep always-loaded schema overhead low). Agents prefer calling `sim` natively when available (falling back to `sim` CLI or `node <plugin-root>/dist/cli.js`); the CLI remains the human + Git `pre-commit` surface. In DSH/Cordis, `src/index.ts` registers `/sim` skills (`ctx.skills`), the `sim` tool (`ctx.tools`, or `ctx.mcp` fallback), and interactive `/sim` slash commands (`ctx.commands`).
 - **Explicit archiving (`archived: boolean`):** Matching arXiv:2611.18856, problems stay visible with their verdict counts (`2 falsified, 1 fixed`) until explicitly archived via `archive` (restored via `unarchive`). Logging against an archived problem fails with a clear hint unless `reopen` / `--reopen` is passed. All non-archived problems rank equally in briefings by `--focus` → `--tag` → most recently updated (`updated_at`).
-- **Cache-friendly pull-first briefing (`summary`) + static pointer in peer instruction files:** `summary` prints the authoritative SIM briefing + registered `tools/` index. The "pull the SIM briefing first" instruction travels on two channels: the `/sim` skill description and `PULL_RULE` in the managed fenced block (`<!-- SIM:START --> ... <!-- SIM:END -->`) synced into peer targets (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and/or `.agents/rules/`). Because editing always-on instruction files mid-session invalidates the LLM input prompt cache, the synced block is always a **100% static** pointer written on `init`/`sync`—ledger writes and tool checks never modify instruction files (§6.1).
+- **Cache-friendly pull-first briefing (`summary`) + static pointer in peer instruction files:** `summary` prints the authoritative ledger-only SIM briefing (evaluated problems; reusable tools in `tools_dir` are already discovered natively via each tool's `<skills_dir>/<name>/SKILL.md`, avoiding duplicate context). The "pull the SIM briefing first" instruction travels on two channels: the `/sim` skill description and `PULL_RULE` in the managed fenced block (`<!-- SIM:START --> ... <!-- SIM:END -->`) synced into peer targets (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and/or `.agents/rules/`). Because editing always-on instruction files mid-session invalidates the LLM input prompt cache, the synced block is always a **100% static** pointer written on `init`/`sync`—ledger writes and tool checks never modify instruction files (§6.1).
 - **Adaptive Push-Index + Pull-Detail (`summary_budget_chars: 16000`):** Paper-sized SIMs (~10–15 problems, ~4k tokens) render in full; larger ledgers never silently drop non-archived problems—they expand top-ranked entries and compress remaining ones to 1-line index entries (`show P#` pulls full detail on demand).
 - **Multi-agent file locking:** All mutating operations across MCP, DSH, and CLI coordinate through `.sim/.lock` (with jittered retry, timeout, and race-safe stale-lock recovery) so parallel swarm/agent workers cannot clobber `next_id`, `ledger.json`, or synced instruction files.
-- **Harness-agnostic staged tool gate:** Enforcement runs via `sim check-tools --staged` and an idempotent Git `pre-commit` hook (`install_git_hook` / `sim install-git-hook`) that embeds the bundled `dist/cli.js` fallback and inspects only staged files under `tools_dir`, so unstaged work-in-progress scripts never block unrelated commits across parallel agents.
-- **Existing-project onboarding:** `import` (`sim import <batch.json> [--dry-run] [--archive-resolved]`) and `/sim onboard` canonicalize existing repos' git history, notes, and scattered helper tools.
+- **Harness-agnostic staged tool gate:** `check_tools` and the staged Git `pre-commit` hook (`install_git_hook` / `sim install-git-hook`) own the `tools/` → `SKILL.md` gate. The hook embeds the bundled `dist/cli.js` fallback and inspects only staged files under `tools_dir`, so unstaged work-in-progress scripts never block unrelated commits across parallel agents; `init` also runs a read-only `checkTools` pass and emits a non-fatal warning if existing scripts lack valid `SKILL.md` docs.
+- **Unified setup & onboarding:** `/sim init` always pairs configuration with a read-only onboarding audit (stopping immediately on empty repos) backed by `import` (`sim import <batch.json> [--dry-run] [--archive-resolved]`) and `check_tools` to canonicalize existing repos' git history, notes, and scattered helper tools.
 
 ---
 
@@ -36,7 +36,7 @@ sim-harness/
 ├── README.md                 # Multi-harness install, MCP & CLI quickstart
 ├── skills/
 │   └── sim/
-│       └── SKILL.md          # Canonical open-standard /sim skill (init, onboard, log, check)
+│       └── SKILL.md          # Canonical open-standard /sim skill (init, log, check)
 ├── src/                      # Zero-runtime-dependency TypeScript (Node.js 20+ built-ins only)
 │   ├── index.ts              # Public library exports + Cordis/DSH apply() (skills, tools, commands, mcp)
 │   ├── config.ts             # .sim/config.json load/validate/write, atomicWrite, .sim/.lock
@@ -87,6 +87,8 @@ Running `/sim init` (or `sim init -i` / flag-based `sim init` / MCP `action: "in
    - `vcs_mode`: `"tracked"` (commit `.sim/`, default) or `"local"` (adds `.sim/` to `.git/info/exclude`, never touching `.gitignore`).
    - `sync_targets`: peer instruction targets (`AGENTS.md:fenced` default; `CLAUDE.md:fenced`, `GEMINI.md:fenced`, `.agents/rules/sim-harness.md:standalone`).
 
+After syncing targets, `init` runs a read-only `checkTools` check and emits a non-fatal warning if `tools_dir` already contains undocumented scripts. In agent sessions, `/sim init` always follows up with a read-only onboarding audit (§8)—a quick no-op on empty repos, or a reviewable import + tool-documentation plan on existing repos.
+
 ---
 
 ## 4. Target Project Files
@@ -100,7 +102,7 @@ Running `/sim init` (or `sim init -i` / flag-based `sim init` / MCP `action: "in
 ├── AGENTS.md                        # Peer instruction file(s): AGENTS.md / CLAUDE.md / GEMINI.md / .agents/rules/
 ├── tools/                           # Reusable CLI-first project tools
 └── .agents/
-    └── skills/<tool>/SKILL.md       # Open-standard SKILL.md for every registered tool
+    └── skills/<tool>/SKILL.md       # Open-standard SKILL.md for every tool in tools/
 ```
 
 ---
@@ -170,7 +172,7 @@ All non-archived problems are ranked equally by:
 Each header bracket shows `[tags | meta | verdict counts]` (plus `archived` if archived), e.g.:
 `- **P1** [db, concurrency | repro=pytest tests/test_pool.py | 2 falsified, 1 fixed]: Connection pool deadlocks under concurrent reconnects`
 
-- **Within `summary_budget_chars` (default `16000`):** Full render of every non-archived problem + registered tools.
+- **Within `summary_budget_chars` (default `16000`):** Full render of every non-archived problem (ledger-only; tools in `tools_dir` are exposed natively via their `SKILL.md` files).
 - **Over `summary_budget_chars`:** Push-Index + Pull-Detail. Top-ranked problems expand (capped to their 5 most recent attempts); every remaining non-archived problem becomes a 1-line index entry (`-> sim show P#`).
 - **Static pointer block (`renderStaticPointer`):** Synced instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/rules/sim-harness.md`) always hold a 100% static block containing only the title and operating rules leading with `PULL_RULE` ("Pull the SIM briefing first"). After `init`, ledger writes and tool checks never touch instruction files, and `sim sync` returns `"unchanged"` unless config/targets changed.
 
@@ -192,7 +194,7 @@ Tool-to-skill enforcement is harness-agnostic and staged-only so parallel work i
 
 ---
 
-## 8. Existing-Project Canonicalization (`import` & `/sim onboard`)
+## 8. Existing-Project Onboarding (`import` & unified `/sim init`)
 
 - `sim import <batch.json | -> [--dry-run] [--archive-resolved] [--json]` (or MCP `action: "import"`):
   - Atomically validates the entire batch on an in-memory clone before writing anything (any invalid problem or unevaluated attempt fails with zero disk changes).
@@ -200,7 +202,7 @@ Tool-to-skill enforcement is harness-agnostic and staged-only so parallel work i
   - `dry_run` / `--dry-run` validates and reports counts without modifying disk.
   - `archive_resolved` / `--archive-resolved` marks imported problems whose latest attempt has `verdict === "fixed"` as `archived: true`.
   - Runs under `.sim/.lock`.
-- `/sim onboard` in `skills/sim/SKILL.md` guides agents through mining git history, notes, and scattered helper scripts, presenting a reviewable batch (`dry_run`) + duplicate-tool report to the user, importing atomically, and generating missing `SKILL.md` files for surviving tools.
+- Unified `/sim init` in `skills/sim/SKILL.md` always runs a read-only onboarding audit right after initializing (stopping immediately on empty repos), mining git history, notes, and scattered helper scripts, presenting a reviewable batch (`dry_run`) + duplicate/undocumented-tool report to the user, importing atomically after approval, generating missing `SKILL.md` files for surviving tools, and verifying with `check_tools`.
 
 ---
 

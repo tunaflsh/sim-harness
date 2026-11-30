@@ -1,5 +1,4 @@
 import { type SimConfig } from "./config.js";
-import type { ToolReport } from "./tool-gate.js";
 export declare const LEDGER_VERSION = 1;
 export declare const VERDICTS: readonly ["falsified", "partial", "fixed", "regressed"];
 export type Verdict = (typeof VERDICTS)[number];
@@ -147,23 +146,11 @@ export declare function headerBracket(problem: Problem): string;
 export declare function renderExpanded(problem: Problem, maxAttempts?: number | null): string[];
 export declare function renderIndex(problem: Problem): string;
 export declare function renderStaticPointer(cfg: SimConfig): string;
-export interface ToolSummaryLike {
-    registered: Array<{
-        path: string;
-        description: string;
-        skill_path: string;
-    }>;
-    failing: Array<{
-        path: string;
-        problem: string;
-        skill_path: string;
-    }>;
-}
 /**
  * Agent-first pulled briefing. All non-archived problems are ranked equally by:
  *   `--focus` -> `--tag` -> most recently updated (`updated_at`) -> highest id.
  * Renders in full if it fits `budget`; otherwise Push-Index + Pull-Detail compression.
  */
-export declare function renderSummary(ledger: Ledger, cfg: SimConfig, tools?: ToolReport | ToolSummaryLike | null, options?: SummaryOptions): string;
+export declare function renderSummary(ledger: Ledger, cfg: SimConfig, options?: SummaryOptions): string;
 export declare function renderShow(ledger: Ledger, problem: Problem): string;
 export declare function renderFind(results: FindMatch[]): string;

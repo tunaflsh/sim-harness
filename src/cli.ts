@@ -511,6 +511,10 @@ async function cmdInit(args: string[], globalProject: string | undefined, io: Cl
     }
     const vcsMsgs = configureVcs(root, savedCfg.vcs_mode);
     const { results, failed } = syncReporting(io, root, savedCfg);
+    const toolReport = checkTools(root, savedCfg);
+    if (!toolReport.ok) {
+      printErr(io, `warning: ${toolReport.failureMessage()}`);
+    }
     return { existing, created, vcsMsgs, results, failed };
   });
 
@@ -815,9 +819,8 @@ async function cmdSummary(args: string[], globalProject: string | undefined, io:
   const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
   const cfg = loadConfig(root);
   const ledger = loadLedger(root);
-  const tools = checkTools(root, cfg);
   io.stdout(
-    renderSummary(ledger, cfg, tools, {
+    renderSummary(ledger, cfg, {
       focus: splitCsv((parsed.flags.focus as string[] | undefined) ?? []),
       tags: splitCsv((parsed.flags.tag as string[] | undefined) ?? []),
       budget,

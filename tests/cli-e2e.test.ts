@@ -86,7 +86,6 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
   const initialBlk = blockOf(p);
   assert.ok(initialBlk.includes("**Pull the SIM briefing first**"));
   assert.equal(initialBlk.includes("### Evaluated Problems"), false);
-  assert.equal(initialBlk.includes("### Registered Tools"), false);
 
   // Backdate mtime so any rewrite would deterministically advance mtimeMs.
   const fixedTime = new Date(Date.now() - 60_000);
@@ -159,12 +158,12 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
   assert.equal(synced.stdout.trim(), "AGENTS.md: unchanged");
   assertAgentsUntouched("sim sync");
 
-  // Meanwhile `sim summary` pulls the full up-to-date briefing & registered tools
+  // Meanwhile `sim summary` pulls the full up-to-date ledger briefing (tools stay in check-tools / skills)
   const summary = assertOk(runCliSync(p, ["summary"])).stdout;
   assert.ok(summary.includes("Cache invalidation bug"));
   assert.ok(summary.includes("Imported regression"));
-  assert.ok(summary.includes("tools/diff-frames.sh"));
-  assert.ok(summary.includes("Diff captured frames"));
+  assert.equal(summary.includes("tools/diff-frames.sh"), false);
+  assert.ok(okTools.stdout.includes("tools/diff-frames.sh"));
 });
 
 test("sync preserves bytes and mtime across CRLF AGENTS.md, :standalone rule, and symlinked peer", (t) => {
@@ -360,18 +359,20 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
   const focused = summaryOf(p, ["--focus", "P1"]);
   assert.ok(focused.split("### Other Tracked Problems")[0].includes("Flipped projection Y"));
 
-  // Tool gate
+  // Tool gate (verified via check-tools, not duplicated in summary)
   makeTool(p, "capture-frame.py", "#!/usr/bin/env python3\nprint('capture')\n");
   const failTools = runCliSync(p, ["check-tools"]);
   assert.equal(failTools.status, 1);
   assert.ok(failTools.stdout.includes("Undocumented tool(s) in tools/: capture-frame."));
-  assert.ok(summaryOf(p).includes("UNDOCUMENTED"));
+  assert.equal(summaryOf(p).includes("UNDOCUMENTED"), false);
+  assert.equal(summaryOf(p).includes("tools/capture-frame.py"), false);
 
   makeSkill(p, "capture-frame", "Capture frame & diff against reference");
   const okTools = assertOk(runCliSync(p, ["check-tools"]));
   assert.ok(okTools.stdout.includes("OK: all 1 tool(s)"));
+  assert.ok(okTools.stdout.includes("tools/capture-frame.py"));
   const summaryWithTool = summaryOf(p);
-  assert.ok(summaryWithTool.includes("tools/capture-frame.py"));
+  assert.equal(summaryWithTool.includes("tools/capture-frame.py"), false);
   assert.equal(summaryWithTool.includes("UNDOCUMENTED"), false);
 
   // Archive -> hidden from briefing, log fails without --reopen, succeeds with --reopen
@@ -592,4 +593,52 @@ test("CLI rejects unknown flags and strips unrecognized extra keys from .sim/con
   assertOk(runCliSync(p, ["init"]));
   const rewritten = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as Record<string, unknown>;
   assert.equal("extra_unknown_key" in rewritten, false);
+});
+
+test("CLI init emits a non-fatal warning for undocumented tools and no warning when clean", (t) => {
+  // 1. Fresh repo that ALREADY has an undocumented script before first `sim init`
+  const dirty = makeTempDir();
+  t.after(() => rmDir(dirty));
+  copyToyProject(dirty);
+  makeTool(dirty, "preexisting.py", "print('ok')\n");
+  const firstDirtyInit = assertOk(runCliSync(dirty, ["init"]));
+  assert.ok(firstDirtyInit.stdout.includes("Initialized sim-harness"));
+  assert.ok(firstDirtyInit.stderr.includes("warning: Undocumented tool(s) in tools/: preexisting."));
+
+  // Malformed SKILL.md frontmatter still emits a non-fatal warning with the validation reason
+  const badSkillPath = path.join(dirty, ".agents", "skills", "preexisting", "SKILL.md");
+  fs.mkdirSync(path.dirname(badSkillPath), { recursive: true });
+  fs.writeFileSync(badSkillPath, "# Missing frontmatter\n", "utf8");
+  const malformedInit = assertOk(runCliSync(dirty, ["init"]));
+  assert.ok(malformedInit.stderr.includes("warning: Undocumented tool(s) in tools/: preexisting (invalid SKILL.md:"));
+
+  // Combined sync failure + undocumented tool: exits 2 and emits BOTH sync error and tool warning
+  const brokenSyncDir = path.join(dirty, "broken-target");
+  fs.mkdirSync(brokenSyncDir, { recursive: true });
+  const combinedFail = runCliSync(dirty, ["init", "--sync-target", "broken-target:fenced"]);
+  assert.equal(combinedFail.status, 2);
+  assert.ok(combinedFail.stderr.includes("sync failed for broken-target:"));
+  assert.ok(combinedFail.stderr.includes("warning: Undocumented tool(s) in tools/: preexisting (invalid SKILL.md:"));
+
+  // 2. Clean repo (no scripts yet): no warning; then add tool -> warn; disable -> silent; document -> silent
+  const p = makeTempDir();
+  t.after(() => rmDir(p));
+  copyToyProject(p);
+
+  const cleanInit = assertOk(runCliSync(p, ["init"]));
+  assert.equal(cleanInit.stderr, "");
+
+  makeTool(p, "legacy-check.py", "print('ok')\n");
+  const warnInit = assertOk(runCliSync(p, ["init"]));
+  assert.ok(warnInit.stdout.includes("Reconfigured sim-harness"));
+  assert.ok(warnInit.stderr.includes("warning: Undocumented tool(s) in tools/: legacy-check."));
+
+  // Disabling tools_dir emits no tool warning
+  const disabledInit = assertOk(runCliSync(p, ["init", "--tools-dir", ""]));
+  assert.equal(disabledInit.stderr, "");
+
+  // Re-enabling tools_dir after documenting the tool emits no tool warning
+  makeSkill(p, "legacy-check", "Run legacy check");
+  const docInit = assertOk(runCliSync(p, ["init", "--tools-dir", "tools"]));
+  assert.equal(docInit.stderr, "");
 });

@@ -408,6 +408,10 @@ async function cmdInit(args, globalProject, io) {
         }
         const vcsMsgs = configureVcs(root, savedCfg.vcs_mode);
         const { results, failed } = syncReporting(io, root, savedCfg);
+        const toolReport = checkTools(root, savedCfg);
+        if (!toolReport.ok) {
+            printErr(io, `warning: ${toolReport.failureMessage()}`);
+        }
         return { existing, created, vcsMsgs, results, failed };
     });
     printLine(io, `${outcome.existing ? "Reconfigured" : "Initialized"} sim-harness in ${root}`);
@@ -676,8 +680,7 @@ async function cmdSummary(args, globalProject, io) {
     const root = projectRoot(parsed.flags.project ?? globalProject, io.cwd);
     const cfg = loadConfig(root);
     const ledger = loadLedger(root);
-    const tools = checkTools(root, cfg);
-    io.stdout(renderSummary(ledger, cfg, tools, {
+    io.stdout(renderSummary(ledger, cfg, {
         focus: splitCsv(parsed.flags.focus ?? []),
         tags: splitCsv(parsed.flags.tag ?? []),
         budget,

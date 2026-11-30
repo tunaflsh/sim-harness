@@ -357,16 +357,23 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   assert.equal(impReal.isError, false, impReal.text);
   assert.ok(impReal.text.includes("Imported: 1 created"));
 
-  // 9. check_tools (failing -> documented -> passing) & sync
+  // 9. check_tools (failing -> documented -> passing; summary stays ledger-only) & sync
   makeTool(project, "inspect.sh", "#!/bin/sh\necho ok\n");
   const badTools = await client.callSim({ action: "check_tools", cwd: project });
   assert.equal(badTools.isError, true);
   assert.ok(badTools.text.includes("Undocumented tool(s) in tools/: inspect."));
+  const sumUndoc = await client.callSim({ action: "summary", cwd: project });
+  assert.equal(sumUndoc.isError, false, sumUndoc.text);
+  assert.equal(sumUndoc.text.includes("UNDOCUMENTED"), false);
+  assert.equal(sumUndoc.text.includes("tools/inspect.sh"), false);
 
   makeSkill(project, "inspect", "Inspect build state");
   const goodTools = await client.callSim({ action: "check_tools", cwd: project });
   assert.equal(goodTools.isError, false, goodTools.text);
   assert.ok(goodTools.text.includes("OK: all 1 tool(s)"));
+  const sumDoc = await client.callSim({ action: "summary", cwd: project });
+  assert.equal(sumDoc.isError, false, sumDoc.text);
+  assert.equal(sumDoc.text.includes("tools/inspect.sh"), false);
 
   const synced = await client.callSim({ action: "sync", cwd: project });
   assert.equal(synced.isError, false, synced.text);
@@ -872,4 +879,62 @@ test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across log/archive/
   assert.equal(Boolean(synced.isError), false, synced.text);
   assert.equal(synced.text.trim(), "AGENTS.md: unchanged");
   assertAgentsUntouched("sync");
+});
+
+test("MCP init emits a non-fatal warning when tools_dir has undocumented scripts and no warning when clean", async (t) => {
+  // 1. Fresh repo that ALREADY has an undocumented script before first MCP `init`
+  const dirty = makeTempDir("sim-mcp-init-dirty-");
+  t.after(() => rmDir(dirty));
+  copyToyProject(dirty, false);
+  makeTool(dirty, "preexisting.sh", "#!/bin/sh\necho hi\n");
+
+  const firstDirtyInit = await executeSimTool({ action: "init", cwd: dirty });
+  assert.equal(Boolean(firstDirtyInit.isError), false, firstDirtyInit.text);
+  assert.ok(firstDirtyInit.text.includes("Initialized sim-harness"));
+  assert.ok(firstDirtyInit.text.includes("warning: Undocumented tool(s) in tools/: preexisting."));
+
+  // Malformed SKILL.md frontmatter still produces a non-fatal warning naming the validation problem
+  const badSkillPath = path.join(dirty, ".agents", "skills", "preexisting", "SKILL.md");
+  fs.mkdirSync(path.dirname(badSkillPath), { recursive: true });
+  fs.writeFileSync(badSkillPath, "---\nname: wrong-name\ndescription: mismatch\n---\n", "utf8");
+  const malformedInit = await executeSimTool({ action: "init", cwd: dirty });
+  assert.equal(Boolean(malformedInit.isError), false, malformedInit.text);
+  assert.ok(malformedInit.text.includes("warning: Undocumented tool(s) in tools/: preexisting (invalid SKILL.md:"));
+
+  // Combined sync failure + undocumented tool: isError is true and BOTH warning and sync error are emitted
+  fs.mkdirSync(path.join(dirty, "broken-target"), { recursive: true });
+  const combinedFail = await executeSimTool({
+    action: "init",
+    cwd: dirty,
+    config: { sync_targets: ["broken-target:fenced"] },
+  });
+  assert.equal(combinedFail.isError, true);
+  assert.ok(combinedFail.text.includes("warning: Undocumented tool(s) in tools/: preexisting (invalid SKILL.md:"));
+  assert.ok(combinedFail.text.includes("error: sync failed for broken-target:"));
+
+  // 2. Clean repo (no tools yet): no warning; then add tool -> warn; disable -> silent; document -> silent
+  const project = makeTempDir("sim-mcp-init-tools-");
+  t.after(() => rmDir(project));
+  copyToyProject(project, false);
+
+  const cleanInit = await executeSimTool({ action: "init", cwd: project });
+  assert.equal(Boolean(cleanInit.isError), false, cleanInit.text);
+  assert.equal(cleanInit.text.includes("warning:"), false);
+
+  makeTool(project, "audit-helper.sh", "#!/bin/sh\necho hi\n");
+  const warnInit = await executeSimTool({ action: "init", cwd: project });
+  assert.equal(Boolean(warnInit.isError), false, warnInit.text);
+  assert.ok(warnInit.text.includes("Reconfigured sim-harness"));
+  assert.ok(warnInit.text.includes("warning: Undocumented tool(s) in tools/: audit-helper."));
+
+  // Disabling tools_dir omits the tool warning
+  const disabledInit = await executeSimTool({ action: "init", cwd: project, config: { tools_dir: "" } });
+  assert.equal(Boolean(disabledInit.isError), false, disabledInit.text);
+  assert.equal(disabledInit.text.includes("Undocumented tool"), false);
+
+  // Documenting the script and re-enabling tools_dir clears the warning
+  makeSkill(project, "audit-helper", "Audit helper");
+  const docInit = await executeSimTool({ action: "init", cwd: project, config: { tools_dir: "tools" } });
+  assert.equal(Boolean(docInit.isError), false, docInit.text);
+  assert.equal(docInit.text.includes("warning:"), false);
 });

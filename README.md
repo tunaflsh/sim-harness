@@ -20,8 +20,8 @@ Long-running, multi-session, and multi-agent coding runs hit two recurring failu
 - **Compact Push-Index + Pull-Detail briefings:** `sim summary` renders every non-archived problem in full while within `summary_budget_chars` (default `16000`, matching a full ~10–15 problem SIM / ~4k tokens); beyond that, top-ranked problems (`--focus` → `--tag` → most recently updated) expand and all remaining ones compress to 1-line index entries (`sim show P#` pulls full history).
 - **Explicit archiving:** Problems stay visible with their verdict counts (`2 falsified, 1 fixed`) until explicitly archived (`sim archive P#` / `sim unarchive P#`). Logging against an archived problem is blocked unless `--reopen` is passed.
 - **Multi-agent safe:** All writes across MCP, DSH, and CLI coordinate through `.sim/.lock` (with retry, timeout, and stale-lock recovery) so parallel agents never clobber problem IDs or `ledger.json`.
-- **Automatic tool documentation (`tools/` → `SKILL.md`):** Keeps a live catalog of reusable project scripts by checking that every script in `tools/` has a matching `.agents/skills/<name>/SKILL.md` (and listing registered tools in the briefing). `sim install-git-hook` enforces this in `.git/hooks/pre-commit`, checking only staged files and embedding the bundled `dist/cli.js` fallback so commits work even without a global CLI install.
-- **Existing-repo onboarding:** `/sim onboard` and `sim import <batch.json> --dry-run` distill existing Git history, notes, and scattered helper scripts into a clean ledger and skill set.
+- **Automatic tool documentation (`tools/` → `SKILL.md`):** Keeps reusable project scripts natively discoverable in your agent's skill list by requiring every script in `tools/` to have a matching `.agents/skills/<name>/SKILL.md` (so `summary` stays ledger-only without duplicating tool context). `check_tools` and `sim install-git-hook` own this gate (checking only staged files in `.git/hooks/pre-commit` with the bundled `dist/cli.js` fallback), and `init` emits a non-fatal warning if existing scripts lack `SKILL.md`.
+- **Unified setup & onboarding:** `/sim init` configures `.sim/` and always runs a read-only onboarding audit—stopping immediately on empty repos, or distilling existing Git history, notes, and scattered helper scripts into a clean ledger (`sim import <batch.json> --dry-run`) and skill set after user approval.
 
 ---
 
@@ -118,7 +118,7 @@ sim log --id P1 --reopen ...               # explicitly reopen if it regresses l
 
 ### Existing project with prior logs or scripts
 
-Run **`/sim onboard`** in your agent session (or build a `batch.json` and preview with `sim import batch.json --dry-run [--archive-resolved]`). The agent mines existing Git history/notes into evaluated attempts, reports duplicate scripts for consolidation, and generates missing `.agents/skills/<name>/SKILL.md` files.
+Run **`/sim init`** in your agent session (or build a `batch.json` and preview with `sim import batch.json --dry-run [--archive-resolved]`). After configuring `.sim/`, `/sim init` runs a read-only onboarding audit—mining existing Git history/notes into evaluated attempts, reporting duplicate or undocumented scripts for consolidation, and generating missing `.agents/skills/<name>/SKILL.md` files after your approval (and stopping immediately on empty repos).
 
 ---
 
@@ -139,12 +139,12 @@ All 12 operations are exposed via the single `sim` MCP tool (`action` + `cwd`) a
 
 | MCP `action` | CLI Command | Purpose |
 |---|---|---|
-| `init` | `init` | Create or update `.sim/config.json` + `.sim/ledger.json`, apply VCS mode (`tracked` or `.git/info/exclude`), and sync managed instruction blocks. Ledger is never overwritten. |
+| `init` | `init` | Create or update `.sim/config.json` + `.sim/ledger.json`, apply VCS mode (`tracked` or `.git/info/exclude`), sync managed instruction blocks, and warn if `tools_dir` has undocumented scripts. Ledger is never overwritten. |
 | `log` | `log` | Record an evaluated attempt (`what`, `observed`, `verdict`, optional `predicted`; `id` or `name`). `falsified` defaults `reverted: true`. Blocks on archived problems unless `reopen` / `--reopen`. |
 | `archive` / `unarchive` | `archive P#` / `unarchive P#` | Hide or restore a problem in default briefings. |
 | `merge` | `merge SRC DST` | Merge duplicate problems chronologically and record alias `SRC -> DST`. |
 | `import` | `import <file\|-> [--dry-run] [--archive-resolved] [--json]` | Atomically validate, deduplicate, and bulk-import problems and attempts. |
-| `summary` | `summary [--focus P#] [--tag t] [--budget N]` | Print the authoritative agent-first briefing (problems + registered `tools/`). |
+| `summary` | `summary [--focus P#] [--tag t] [--budget N]` | Print the authoritative ledger-only agent-first briefing (evaluated problems). |
 | `show` | `show P# [--json]` | Print full attempt history, files, evidence paths, and optional provenance. |
 | `find` | `find [query] [--tag] [--verdict] [--include-archived] [--json]` | Search problems and attempts (CLI exits `1` when nothing matches). |
 | `check_tools` | `check-tools [--staged] [--json] [--strict]` | Verify scripts in `tools_dir` have valid `SKILL.md` frontmatter (`--staged` checks only staged files via `git diff --cached`). |

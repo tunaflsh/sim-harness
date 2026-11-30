@@ -4,7 +4,7 @@
   "description": "Portable SIM ledger (evaluated hypotheses & fixes) and tool-to-skill enforcement across coding-agent harnesses.",
   "version": "1.0.0",
   "suggestedPrompts": [
-    "/sim init — configure SIM ledger & sync (or /sim onboard an existing repo)",
+    "/sim init — initialize and onboard a project (SIM ledger, sync & tool audit)",
     "/sim log — record a tested hypothesis or fix into the SIM ledger",
     "/sim check — verify all project tools have SKILL.md docs"
   ]
