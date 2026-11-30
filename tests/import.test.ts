@@ -5,7 +5,6 @@ import { test } from "node:test";
 
 import { SimError } from "../src/config.js";
 import * as led from "../src/ledger.js";
-import { extractBlock } from "../src/sync.js";
 import { assertOk, copyToyProject, makeTempDir, rmDir, runCliSync, ts } from "./helpers.js";
 
 function sampleBatch() {
@@ -82,12 +81,12 @@ test("importBatch atomically validates entire batch without mutating input ledge
   );
 });
 
-test("sim import --dry-run validates and reports without touching disk, then real import with --archive-resolved syncs", (t) => {
+test("sim import --dry-run validates and reports without touching disk, then real import with --archive-resolved updates ledger", (t) => {
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
   copyToyProject(dir);
 
-  assertOk(runCliSync(dir, ["init", "--meta-fields", "reference", "--push-max-chars", "6000"]));
+  assertOk(runCliSync(dir, ["init", "--meta-fields", "reference"]));
   const batchPath = path.join(dir, "batch.json");
   fs.writeFileSync(batchPath, JSON.stringify(sampleBatch(), null, 2), "utf8");
 
@@ -107,7 +106,7 @@ test("sim import --dry-run validates and reports without touching disk, then rea
   // Real import with --archive-resolved
   const res = assertOk(runCliSync(dir, ["import", batchPath, "--archive-resolved"]));
   assert.match(res.stdout, /Imported: 2 created, 0 updated, 3 attempt\(s\) added \(0 skipped\), 1 archived/);
-  assert.match(res.stdout, /synced AGENTS\.md \(updated\)/);
+  assert.equal(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8"), agentsBefore);
 
   const ledgerAfter = JSON.parse(fs.readFileSync(path.join(dir, ".sim", "ledger.json"), "utf8")) as led.Ledger;
   assert.equal(ledgerAfter.problems.length, 2);
@@ -123,10 +122,10 @@ test("sim import --dry-run validates and reports without touching disk, then rea
   const emptyRes = assertOk(runCliSync(dir, ["import", "-", "--json"], { input: JSON.stringify({ problems: [] }) }));
   assert.equal(JSON.parse(emptyRes.stdout).problems_created, 0);
 
-  // AGENTS.md shows P2 (unarchived) and omits P1 (archived)
-  const blk = extractBlock(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8"))!;
-  assert.ok(blk.includes("Shadow cascade seam at chunk edge"));
-  assert.equal(blk.includes("Reflection pass dark on case_04"), false);
+  // `sim summary` shows P2 (unarchived) and omits P1 (archived)
+  const summary = assertOk(runCliSync(dir, ["summary"])).stdout;
+  assert.ok(summary.includes("Shadow cascade seam at chunk edge"));
+  assert.equal(summary.includes("Reflection pass dark on case_04"), false);
 
   // Re-importing the exact same batch deduplicates everything cleanly (no-op: 0 updated, 0 newly archived)
   const res2 = assertOk(runCliSync(dir, ["import", batchPath, "--archive-resolved", "--json"]));

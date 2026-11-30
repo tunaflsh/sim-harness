@@ -180,7 +180,7 @@ test("check-tools --staged ignores unstaged WIP tools and checks only staged too
   spawnSync("git", ["add", "src/app.py"], { cwd: dir, encoding: "utf8" });
 
   // Unstaged check fails on wip-scratch.py, but --staged passes!
-  assert.equal(runCliSync(dir, ["check-tools", "--no-sync"]).status, 1);
+  assert.equal(runCliSync(dir, ["check-tools"]).status, 1);
   const stagedClean = assertOk(runCliSync(dir, ["check-tools", "--staged", "--strict"]));
   assert.match(stagedClean.stdout, /OK: no staged tools in tools\//);
 

@@ -76,7 +76,6 @@ export interface SummaryOptions {
     focus?: string[];
     tags?: string[];
     budget?: number;
-    maxChars?: number;
 }
 export interface FindOptions {
     tags?: string[];
@@ -148,6 +147,7 @@ export declare function verdictCounts(problem: Problem): string;
 export declare function headerBracket(problem: Problem): string;
 export declare function renderExpanded(problem: Problem, maxAttempts?: number | null): string[];
 export declare function renderIndex(problem: Problem): string;
+export declare function renderStaticPointer(cfg: SimConfig): string;
 export interface ToolSummaryLike {
     registered: Array<{
         path: string;
@@ -161,12 +161,9 @@ export interface ToolSummaryLike {
     }>;
 }
 /**
- * Agent-first briefing. All non-archived problems are ranked equally by:
+ * Agent-first pulled briefing. All non-archived problems are ranked equally by:
  *   `--focus` -> `--tag` -> most recently updated (`updated_at`) -> highest id.
- * Full push if it fits `budget`; otherwise Push-Index + Pull-Detail compression.
- * When `maxChars === 0`, renders a 100% static pointer-only block (no dynamic counts)
- * so synced instruction files stay untouched after `sim init` (preserving LLM prompt cache).
- * When `maxChars > 0`, renders the *pushed* snapshot (with PULL_RULE + hard cap).
+ * Renders in full if it fits `budget`; otherwise Push-Index + Pull-Detail compression.
  */
 export declare function renderSummary(ledger: Ledger, cfg: SimConfig, tools?: ToolReport | ToolSummaryLike | null, options?: SummaryOptions): string;
 export declare function renderShow(ledger: Ledger, problem: Problem): string;

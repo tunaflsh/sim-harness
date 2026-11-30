@@ -105,8 +105,6 @@ const COMMAND_HELP: Record<string, string> = {
   --skills-dir DIR            Skills directory (default: .agents/skills)
   --tool-gate-mode MODE       enforce | warn | off
   --summary-budget-chars N    Soft budget for Push-Index compression (default: 16000)
-  --push-max-chars N          Hard cap for synced blocks (default: 0 = static pointer; e.g. 6000 for pushed snapshot)
-  --auto-sync / --no-auto-sync
   --vcs-mode MODE             tracked | local
   --sync-target PATH[:MODE]   Repeatable; MODE is fenced (default) or standalone
   -i, --interactive           Ask the 4 tailoring questions (requires a TTY)
@@ -131,7 +129,7 @@ const COMMAND_HELP: Record<string, string> = {
 `,
   find: `Usage: sim find [query...] [--tag TAG] [--verdict V] [--include-archived] [--json]
 `,
-  "check-tools": `Usage: sim check-tools [--staged] [--strict] [--json] [--no-sync]
+  "check-tools": `Usage: sim check-tools [--staged] [--strict] [--json]
 `,
   "install-git-hook": `Usage: sim install-git-hook
 `,
@@ -198,45 +196,15 @@ function warnContext(io: CliIO, root: string, cfg: SimConfig, paths?: string[]):
   }
 }
 
-function autoSync(io: CliIO, root: string, cfg: SimConfig, ledger: Ledger, quiet = false, wrote = true): void {
-  if (!cfg.auto_sync_on_write) {
-    return;
-  }
-  let results: Array<[string, string]>;
-  try {
-    results = syncAll(root, cfg, ledger);
-  } catch (err) {
-    if (!(err instanceof SimError)) throw err;
-    const partial = err instanceof SyncError && err.results ? err.results.filter(([, s]) => !s.startsWith("error:")) : [];
-    results = partial;
-    const saved = wrote ? `the change WAS saved to ${SIM_DIR}/${LEDGER_FILE} (do not repeat it), but ` : "";
-    printErr(io, `warning: ${saved}${err.message}. Fix the file(s), then run \`sim sync\`.`);
-  }
-  if (quiet) return;
-  const changed = results.filter(([, status]) => status !== "unchanged");
-  for (const [p, status] of changed) {
-    printLine(io, `synced ${p} (${status})`);
-  }
-  if (changed.length > 0) {
-    warnContext(
-      io,
-      root,
-      cfg,
-      changed.map(([p]) => p),
-    );
-  }
-}
-
 function syncReporting(
   io: CliIO,
   root: string,
   cfg: SimConfig,
-  ledger?: Ledger,
 ): { results: Array<[string, string]>; failed: boolean } {
   let results: Array<[string, string]>;
   let failed = false;
   try {
-    results = syncAll(root, cfg, ledger);
+    results = syncAll(root, cfg);
   } catch (err) {
     if (err instanceof SyncError && err.results) {
       printErr(io, err.message);
@@ -376,13 +344,6 @@ function parseSubArgs(args: string[], spec: ParseSpec): ParsedArgs {
 
 // --------------------------------------------------------------------------- interactive init
 
-function parseBoolAnswer(ans: string, what: string): boolean {
-  const low = ans.trim().toLowerCase();
-  if (["y", "yes", "true", "1"].includes(low)) return true;
-  if (["n", "no", "false", "0"].includes(low)) return false;
-  throw new SimError(`${what} must be y/n, got ${JSON.stringify(ans)}`);
-}
-
 async function interactiveInit(io: CliIO, cfg: SimConfig): Promise<SimConfig> {
   let rl: readline.Interface | null = null;
   const askRaw = async (prompt: string): Promise<string> => {
@@ -424,23 +385,11 @@ async function interactiveInit(io: CliIO, cfg: SimConfig): Promise<SimConfig> {
     cfg.skills_dir = await ask("2b. Skills directory", cfg.skills_dir);
     cfg.tool_gate_mode = (await ask("2c. Tool gate mode (enforce/warn/off)", cfg.tool_gate_mode)) as SimConfig["tool_gate_mode"];
 
-    const budgetStr = await ask("3a. Summary budget (chars)", String(cfg.summary_budget_chars));
+    const budgetStr = await ask("3. Summary budget (chars)", String(cfg.summary_budget_chars));
     if (!/^-?\d+$/.test(budgetStr)) {
       throw new SimError(`summary budget must be an integer, got ${JSON.stringify(budgetStr)}`);
     }
     cfg.summary_budget_chars = Number.parseInt(budgetStr, 10);
-
-    const capStr = await ask(
-      "3b. Hard cap for the block synced into instruction files (chars, 0 = static `sim summary` pointer for prompt caching)",
-      String(cfg.push_max_chars),
-    );
-    if (!/^-?\d+$/.test(capStr)) {
-      throw new SimError(`push cap must be an integer, got ${JSON.stringify(capStr)}`);
-    }
-    cfg.push_max_chars = Number.parseInt(capStr, 10);
-
-    const autoStr = await ask("3c. Auto-sync instruction files on every write (y/n)", cfg.auto_sync_on_write ? "y" : "n");
-    cfg.auto_sync_on_write = parseBoolAnswer(autoStr, "auto-sync");
 
     cfg.vcs_mode = (await ask(
       "4a. VCS mode (tracked = commit .sim/, local = .git/info/exclude)",
@@ -462,14 +411,13 @@ async function interactiveInit(io: CliIO, cfg: SimConfig): Promise<SimConfig> {
 
 async function cmdInit(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
   const parsed = parseSubArgs(args, {
-    booleans: new Set(["auto-sync", "no-auto-sync", "interactive", "force"]),
+    booleans: new Set(["interactive", "force"]),
     strings: new Set([
       "project-name",
       "tools-dir",
       "skills-dir",
       "tool-gate-mode",
       "summary-budget-chars",
-      "push-max-chars",
       "vcs-mode",
     ]),
     repeatableStrings: new Set(["sync-target"]),
@@ -521,17 +469,6 @@ async function cmdInit(args: string[], globalProject: string | undefined, io: Cl
     if (parsed.flags["summary-budget-chars"] !== undefined) {
       cfg.summary_budget_chars = parseIntStrict(parsed.flags["summary-budget-chars"] as string, "--summary-budget-chars");
     }
-    if (parsed.flags["push-max-chars"] !== undefined) {
-      cfg.push_max_chars = parseIntStrict(parsed.flags["push-max-chars"] as string, "--push-max-chars");
-    }
-    if (parsed.flags["auto-sync"] && parsed.flags["no-auto-sync"]) {
-      throw new UsageError("pass either --auto-sync or --no-auto-sync, not both");
-    }
-    if (parsed.flags["auto-sync"]) {
-      cfg.auto_sync_on_write = true;
-    } else if (parsed.flags["no-auto-sync"]) {
-      cfg.auto_sync_on_write = false;
-    }
     if (parsed.flags["vcs-mode"] !== undefined) {
       const mode = parsed.flags["vcs-mode"] as string;
       if (!(VCS_MODES as readonly string[]).includes(mode)) {
@@ -582,7 +519,7 @@ async function cmdInit(args: string[], globalProject: string | undefined, io: Cl
       saveLedger(root, ledger);
     }
     const vcsMsgs = configureVcs(root, savedCfg.vcs_mode);
-    const { results, failed } = syncReporting(io, root, savedCfg, ledger);
+    const { results, failed } = syncReporting(io, root, savedCfg);
     return { existing, created, vcsMsgs, results, failed };
   });
 
@@ -677,7 +614,6 @@ async function cmdLog(args: string[], globalProject: string | undefined, io: Cli
     const reopenedNote = res.reopened ? " (reopened)" : "";
     const verb = res.created ? "Created" : "Updated";
     printLine(io, `${verb} ${res.problem.id}${via}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}`);
-    autoSync(io, root, cfg, ledger);
   });
 
   return 0;
@@ -702,7 +638,6 @@ async function cmdArchiveToggle(
   const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
 
   await withProjectLock(root, () => {
-    const cfg = loadConfig(root);
     const ledger = loadLedger(root);
     const { problem, changed } = archived ? archiveProblem(ledger, pid) : unarchiveProblem(ledger, pid);
     if (changed) {
@@ -711,7 +646,6 @@ async function cmdArchiveToggle(
     } else {
       printLine(io, `${problem.id}: already ${archived ? "archived" : "unarchived"} (unchanged)`);
     }
-    autoSync(io, root, cfg, ledger, false, changed);
   });
   return 0;
 }
@@ -729,13 +663,11 @@ async function cmdMerge(args: string[], globalProject: string | undefined, io: C
   const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
 
   await withProjectLock(root, () => {
-    const cfg = loadConfig(root);
     const ledger = loadLedger(root);
     const src = resolveId(ledger, srcArg);
     const dst = merge(ledger, srcArg, dstArg);
     saveLedger(root, ledger);
     printLine(io, `Merged ${src} into ${dst.id} (${dst.attempts.length} attempts); alias ${src} -> ${dst.id}`);
-    autoSync(io, root, cfg, ledger);
   });
   return 0;
 }
@@ -841,7 +773,6 @@ async function cmdImport(args: string[], globalProject: string | undefined, io: 
           `${res.archived_count} archived`,
       );
     }
-    autoSync(io, root, cfg, res.ledger, asJson, changed);
   });
 
   return 0;
@@ -960,7 +891,7 @@ async function cmdFind(args: string[], globalProject: string | undefined, io: Cl
 
 async function cmdCheckTools(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
   const parsed = parseSubArgs(args, {
-    booleans: new Set(["json", "strict", "no-sync", "staged"]),
+    booleans: new Set(["json", "strict", "staged"]),
   });
   if (parsed.help) {
     io.stdout(COMMAND_HELP["check-tools"]);
@@ -973,33 +904,14 @@ async function cmdCheckTools(args: string[], globalProject: string | undefined, 
   const staged = Boolean(parsed.flags.staged);
   const strict = Boolean(parsed.flags.strict);
   const asJson = Boolean(parsed.flags.json);
-  const noSync = Boolean(parsed.flags["no-sync"]) || staged; // staged pre-commit checks never dirty synced files
 
   const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
-  let cfg: SimConfig;
-  let report: ReturnType<typeof checkTools>;
-  if (!noSync) {
-    const res = await withProjectLock(root, () => {
-      const lockedCfg = loadConfig(root);
-      const lockedReport = checkTools(root, lockedCfg, { staged });
-      if (asJson) {
-        printLine(io, JSON.stringify(lockedReport.toDict(), null, 2));
-      } else {
-        printLine(io, formatToolReport(lockedReport));
-      }
-      autoSync(io, root, lockedCfg, loadLedger(root), asJson, false);
-      return { cfg: lockedCfg, report: lockedReport };
-    });
-    cfg = res.cfg;
-    report = res.report;
+  const cfg = loadConfig(root);
+  const report = checkTools(root, cfg, { staged });
+  if (asJson) {
+    printLine(io, JSON.stringify(report.toDict(), null, 2));
   } else {
-    cfg = loadConfig(root);
-    report = checkTools(root, cfg, { staged });
-    if (asJson) {
-      printLine(io, JSON.stringify(report.toDict(), null, 2));
-    } else {
-      printLine(io, formatToolReport(report));
-    }
+    printLine(io, formatToolReport(report));
   }
 
   if (report.ok) return 0;

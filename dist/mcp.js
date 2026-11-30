@@ -89,12 +89,11 @@ export const SIM_TOOL_INPUT_SCHEMA = {
         // check_tools
         staged: { type: "boolean", description: "Inspect only staged tools_dir files (check_tools)." },
         strict: { type: "boolean", description: "Fail on undocumented tools even in warn/off mode (check_tools)." },
-        no_sync: { type: "boolean", description: "Skip auto-sync (check_tools)." },
         // init
         config: {
             type: "object",
             description: "Optional settings for action='init' (see /sim skill): project_name, meta_fields, tools_dir, " +
-                "skills_dir, tool_gate_mode, summary_budget_chars, push_max_chars, auto_sync, vcs_mode, sync_targets, force.",
+                "skills_dir, tool_gate_mode, summary_budget_chars, vcs_mode, sync_targets, force.",
         },
     },
     required: ["action"],
@@ -207,34 +206,6 @@ function requireProjectRoot(cwd) {
     }
     return root;
 }
-function collectAutoSyncLines(root, cfg, ledger, quiet, wrote) {
-    if (!cfg.auto_sync_on_write)
-        return [];
-    const lines = [];
-    let results = [];
-    try {
-        results = syncAll(root, cfg, ledger);
-    }
-    catch (err) {
-        if (!(err instanceof SimError))
-            throw err;
-        results = err instanceof SyncError && err.results ? err.results.filter(([, s]) => !s.startsWith("error:")) : [];
-        const saved = wrote ? `the change WAS saved to ${SIM_DIR}/${LEDGER_FILE} (do not repeat it), but ` : "";
-        lines.push(`warning: ${saved}${err.message}. Fix the file(s), then run sync.`);
-    }
-    if (quiet)
-        return lines;
-    const changed = results.filter(([, status]) => status !== "unchanged");
-    for (const [p, status] of changed) {
-        lines.push(`synced ${p} (${status})`);
-    }
-    if (changed.length > 0) {
-        for (const w of contextWarnings(root, cfg, changed.map(([p]) => p))) {
-            lines.push(`warning: ${w}`);
-        }
-    }
-    return lines;
-}
 // --------------------------------------------------------------------------- action executor
 export async function executeSimTool(rawArgs, options = {}) {
     const env = options.env ?? process.env;
@@ -266,8 +237,6 @@ export async function executeSimTool(rawArgs, options = {}) {
                     "skills_dir",
                     "tool_gate_mode",
                     "summary_budget_chars",
-                    "push_max_chars",
-                    "auto_sync",
                     "vcs_mode",
                     "sync_targets",
                     "force",
@@ -306,12 +275,6 @@ export async function executeSimTool(rawArgs, options = {}) {
                     const summaryBudget = asOptionalInt(initOpts, "summary_budget_chars");
                     if (summaryBudget !== undefined)
                         cfg.summary_budget_chars = summaryBudget;
-                    const pushCap = asOptionalInt(initOpts, "push_max_chars");
-                    if (pushCap !== undefined)
-                        cfg.push_max_chars = pushCap;
-                    const autoSyncFlag = asOptionalBoolean(initOpts, "auto_sync");
-                    if (autoSyncFlag !== undefined)
-                        cfg.auto_sync_on_write = autoSyncFlag;
                     const vcsMode = asOptionalString(initOpts, "vcs_mode");
                     if (vcsMode !== undefined) {
                         if (!VCS_MODES.includes(vcsMode)) {
@@ -353,7 +316,7 @@ export async function executeSimTool(rawArgs, options = {}) {
                     let failed = false;
                     let syncErrMsg = "";
                     try {
-                        results = syncAll(cwd, savedCfg, ledger);
+                        results = syncAll(cwd, savedCfg);
                     }
                     catch (err) {
                         if (err instanceof SyncError && err.results) {
@@ -440,7 +403,6 @@ export async function executeSimTool(rawArgs, options = {}) {
                     for (const w of res.warnings) {
                         out.push(`warning: ${w}`);
                     }
-                    out.push(...collectAutoSyncLines(root, cfg, ledger, false, true));
                     return out;
                 });
                 return { text: lines.join("\n") };
@@ -484,7 +446,6 @@ export async function executeSimTool(rawArgs, options = {}) {
                 const root = requireProjectRoot(cwd);
                 const pid = asRequiredString(rawArgs, "id");
                 const lines = await withProjectLock(root, () => {
-                    const cfg = loadConfig(root);
                     const ledger = loadLedger(root);
                     const { problem, changed } = archived ? archiveProblem(ledger, pid) : unarchiveProblem(ledger, pid);
                     const out = [];
@@ -495,7 +456,6 @@ export async function executeSimTool(rawArgs, options = {}) {
                     else {
                         out.push(`${problem.id}: already ${archived ? "archived" : "unarchived"} (unchanged)`);
                     }
-                    out.push(...collectAutoSyncLines(root, cfg, ledger, false, changed));
                     return out;
                 });
                 return { text: lines.join("\n") };
@@ -505,15 +465,11 @@ export async function executeSimTool(rawArgs, options = {}) {
                 const srcArg = asRequiredString(rawArgs, "src");
                 const dstArg = asRequiredString(rawArgs, "dst");
                 const lines = await withProjectLock(root, () => {
-                    const cfg = loadConfig(root);
                     const ledger = loadLedger(root);
                     const srcId = resolveId(ledger, srcArg);
                     const dst = merge(ledger, srcArg, dstArg);
                     saveLedger(root, ledger);
-                    return [
-                        `Merged ${srcId} into ${dst.id} (${dst.attempts.length} attempts); alias ${srcId} -> ${dst.id}`,
-                        ...collectAutoSyncLines(root, cfg, ledger, false, true),
-                    ];
+                    return [`Merged ${srcId} into ${dst.id} (${dst.attempts.length} attempts); alias ${srcId} -> ${dst.id}`];
                 });
                 return { text: lines.join("\n") };
             }
@@ -579,7 +535,6 @@ export async function executeSimTool(rawArgs, options = {}) {
                     if (changed) {
                         saveLedger(root, res.ledger);
                     }
-                    const syncLines = collectAutoSyncLines(root, cfg, res.ledger, asJson, changed);
                     const summaryObj = {
                         dry_run: false,
                         problems_created: res.problems_created,
@@ -598,7 +553,6 @@ export async function executeSimTool(rawArgs, options = {}) {
                             `${res.attempts_added} attempt(s) added (${res.attempts_skipped} skipped), ` +
                             `${res.archived_count} archived`,
                         ...res.warnings.map((w) => `warning: ${w}`),
-                        ...syncLines,
                     ];
                     return out.join("\n");
                 });
@@ -609,31 +563,13 @@ export async function executeSimTool(rawArgs, options = {}) {
                 const staged = asOptionalBoolean(rawArgs, "staged") ?? false;
                 const strict = asOptionalBoolean(rawArgs, "strict") ?? false;
                 const asJson = asOptionalBoolean(rawArgs, "json") ?? false;
-                const noSync = (asOptionalBoolean(rawArgs, "no_sync") ?? false) || staged;
-                let cfg;
-                let report;
-                let extraLines = [];
-                if (!noSync) {
-                    const res = await withProjectLock(root, () => {
-                        const lockedCfg = loadConfig(root);
-                        const lockedReport = checkTools(root, lockedCfg, { staged });
-                        const syncLines = collectAutoSyncLines(root, lockedCfg, loadLedger(root), asJson, false);
-                        return { cfg: lockedCfg, report: lockedReport, syncLines };
-                    });
-                    cfg = res.cfg;
-                    report = res.report;
-                    extraLines = res.syncLines;
-                }
-                else {
-                    cfg = loadConfig(root);
-                    report = checkTools(root, cfg, { staged });
-                }
+                const cfg = loadConfig(root);
+                const report = checkTools(root, cfg, { staged });
                 const isError = !report.ok && (strict || cfg.tool_gate_mode === "enforce");
                 if (asJson) {
                     return { text: JSON.stringify(report.toDict(), null, 2), isError };
                 }
-                const out = [formatToolReport(report), ...extraLines];
-                return { text: out.join("\n"), isError };
+                return { text: formatToolReport(report), isError };
             }
             case "install_git_hook": {
                 const root = requireProjectRoot(cwd);

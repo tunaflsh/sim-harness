@@ -23,8 +23,6 @@ export interface SimConfig {
     tool_gate_mode: ToolGateMode;
     tools_ignore: string[];
     summary_budget_chars: number;
-    push_max_chars: number;
-    auto_sync_on_write: boolean;
     vcs_mode: VcsMode;
     sync_targets: SyncTarget[];
 }

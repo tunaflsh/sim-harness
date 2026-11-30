@@ -32,8 +32,6 @@ export interface SimConfig {
   tool_gate_mode: ToolGateMode;
   tools_ignore: string[];
   summary_budget_chars: number;
-  push_max_chars: number;
-  auto_sync_on_write: boolean;
   vcs_mode: VcsMode;
   sync_targets: SyncTarget[];
 }
@@ -49,12 +47,6 @@ export const DEFAULT_CONFIG: SimConfig = {
   tool_gate_mode: "enforce",
   tools_ignore: [],
   summary_budget_chars: 16000,
-  // Hard cap on each synced block. Defaults to 0 (100% static pull-only pointer)
-  // so routine ledger writes never edit instruction files and invalidate the LLM
-  // input prompt cache, nor push files over harness truncation limits (~24 KB /
-  // ~20k aggregate tokens). Set e.g. 6000 to opt into a size-capped pushed snapshot.
-  push_max_chars: 0,
-  auto_sync_on_write: true,
   vcs_mode: "tracked",
   sync_targets: DEFAULT_SYNC_TARGETS,
 };
@@ -526,15 +518,6 @@ export function validateConfig(cfg: unknown): SimConfig {
     throw new SimError("config.summary_budget_chars must be a positive integer");
   }
 
-  const cap = raw.push_max_chars;
-  if (!isStrictInt(cap) || cap < 0) {
-    throw new SimError("config.push_max_chars must be a non-negative integer (0 = pull pointer only)");
-  }
-
-  if (typeof raw.auto_sync_on_write !== "boolean") {
-    throw new SimError("config.auto_sync_on_write must be true or false");
-  }
-
   if (typeof raw.vcs_mode !== "string" || !(VCS_MODES as readonly string[]).includes(raw.vcs_mode)) {
     throw new SimError(`config.vcs_mode must be one of ${VCS_MODES.join(", ")}`);
   }
@@ -589,8 +572,6 @@ export function validateConfig(cfg: unknown): SimConfig {
     tool_gate_mode: raw.tool_gate_mode as ToolGateMode,
     tools_ignore: [...ignore],
     summary_budget_chars: budget,
-    push_max_chars: cap,
-    auto_sync_on_write: raw.auto_sync_on_write,
     vcs_mode: raw.vcs_mode as VcsMode,
     sync_targets: normTargets,
   };

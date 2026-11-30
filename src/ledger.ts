@@ -31,8 +31,7 @@ export const INDEX_HEADING = "### Other Tracked Problems (index — call `sim` s
 export const PULL_RULE =
   "- **Pull the SIM briefing first** — at the start of every task and after context compaction, call the `sim` MCP tool " +
   "(`action: \"summary\"`, passing workspace `cwd`) when available, or run `sim summary` " +
-  "(or `node <plugin-root>/dist/cli.js summary`). This synced block stays static or size-capped to preserve prompt caching " +
-  "and avoid harness truncation.";
+  "(or `node <plugin-root>/dist/cli.js summary`). This synced block stays static so ledger writes never invalidate prompt caching.";
 
 export interface Attempt {
   attempt: number;
@@ -102,7 +101,6 @@ export interface SummaryOptions {
   focus?: string[];
   tags?: string[];
   budget?: number;
-  maxChars?: number;
 }
 
 export interface FindOptions {
@@ -1141,13 +1139,11 @@ export function renderIndex(problem: Problem): string {
   return `- **${problem.id}** [${headerBracket(problem)}]: ${brief(problem.name)} -> \`sim show ${problem.id}\``;
 }
 
-function buildRules(cfg: SimConfig, pushed: boolean, pointerOnly = false): string[] {
+function buildRules(cfg: SimConfig, pointerOnly = false): string[] {
   const rules = ["Rules:"];
-  if (pushed) {
-    rules.push(PULL_RULE);
-  }
   if (pointerOnly) {
     rules.push(
+      PULL_RULE,
       "- Before testing a hypothesis or modifying a tricky area, check evaluated attempts via the `sim` MCP tool " +
         "(`summary` / `show` / `find`) or CLI (`sim summary` / `sim show <P#>` / `sim find <query>`). Do not repeat " +
         "`falsified` attempts without new contradicting evidence.",
@@ -1181,8 +1177,8 @@ function buildRules(cfg: SimConfig, pushed: boolean, pointerOnly = false): strin
   return rules;
 }
 
-function renderStaticPointer(cfg: SimConfig): string {
-  return [BRIEFING_TITLE, "", ...buildRules(cfg, true, true)].join("\n") + "\n";
+export function renderStaticPointer(cfg: SimConfig): string {
+  return [BRIEFING_TITLE, "", ...buildRules(cfg, true)].join("\n") + "\n";
 }
 
 export interface ToolSummaryLike {
@@ -1190,21 +1186,12 @@ export interface ToolSummaryLike {
   failing: Array<{ path: string; problem: string; skill_path: string }>;
 }
 
-function toolCount(tools?: ToolReport | ToolSummaryLike | null): number {
-  if (!tools) return 0;
-  return (tools.registered?.length ?? 0) + (tools.failing?.length ?? 0);
-}
-
-function buildToolLines(
-  cfg: SimConfig,
-  tools?: ToolReport | ToolSummaryLike | null,
-  maxTools: number | null = null,
-): string[] {
+function buildToolLines(cfg: SimConfig, tools?: ToolReport | ToolSummaryLike | null): string[] {
   if (!cfg.tools_dir) return [];
   const td = brief(cfg.tools_dir, 200);
   const skillsDir = brief(cfg.skills_dir || ".agents/skills", 200);
   const header = `### Registered Tools (\`${td}/\` -> \`${skillsDir}/\`)`;
-  let entries: string[] = [
+  const entries: string[] = [
     ...(tools?.registered ?? []).map(
       (t) => `- \`${brief(t.path, 200)}\` — ${brief(t.description, 200)} (\`${brief(t.skill_path, 200)}\`)`,
     ),
@@ -1216,15 +1203,7 @@ function buildToolLines(
   if (entries.length === 0) {
     return [header, "- (none yet)"];
   }
-  if (maxTools !== null && maxTools < entries.length) {
-    const hidden = entries.length - maxTools;
-    entries = [...entries.slice(0, maxTools), `- (+${hidden} more tool(s) not pushed here — run \`sim summary\`)`];
-  }
   return [header, ...entries];
-}
-
-function omissionNote(omitted: Problem[]): string {
-  return `- (+${omitted.length} more problem(s) not pushed here to keep this file small — run \`sim summary\`)`;
 }
 
 function assemble(
@@ -1234,90 +1213,30 @@ function assemble(
   tools: ToolReport | ToolSummaryLike | null | undefined,
   blocks: Map<string, string[]>,
   idxLines: Map<string, string>,
-  opts: { pushed: boolean; omitted?: Problem[]; maxTools?: number | null },
 ): string {
-  const omitted = opts.omitted ?? [];
-  const out: string[] = [BRIEFING_TITLE, "", ...buildRules(cfg, opts.pushed), "", EXPANDED_HEADING];
+  const out: string[] = [BRIEFING_TITLE, "", ...buildRules(cfg, false), "", EXPANDED_HEADING];
   if (expanded.length > 0) {
     for (const p of expanded) {
       out.push(...(blocks.get(p.id) ?? []));
     }
-  } else if (index.length === 0 && omitted.length === 0) {
-    out.push("- (none yet — record tested hypotheses with `sim log`)");
-  } else if (omitted.length > 0) {
-    out.push("- (over push_max_chars — run `sim summary` for the full briefing)");
+  } else if (index.length === 0) {
+    out.push("- (none yet — record tested attempts with `sim log`)");
   } else {
     out.push("- (over summary budget — all problems are indexed below; run `sim show <P#>`)");
   }
 
-  if (index.length > 0 || omitted.length > 0) {
+  if (index.length > 0) {
     out.push("", INDEX_HEADING);
     for (const p of index) {
       out.push(idxLines.get(p.id) ?? "");
     }
-    if (omitted.length > 0) {
-      out.push(omissionNote(omitted));
-    }
   }
 
-  const toolLines = buildToolLines(cfg, tools, opts.maxTools ?? null);
+  const toolLines = buildToolLines(cfg, tools);
   if (toolLines.length > 0) {
     out.push("", ...toolLines);
   }
   return out.join("\n") + "\n";
-}
-
-function maxFitting(n: number, fits: (k: number) => boolean): number {
-  if (n < 0 || !fits(0)) return -1;
-  let lo = 0;
-  let hi = n;
-  while (lo < hi) {
-    const mid = Math.floor((lo + hi + 1) / 2);
-    if (fits(mid)) {
-      lo = mid;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return lo;
-}
-
-function fitHardCap(
-  cfg: SimConfig,
-  ranked: Problem[],
-  expanded: Problem[],
-  tools: ToolReport | ToolSummaryLike | null | undefined,
-  blocks: Map<string, string[]>,
-  idxLines: Map<string, string>,
-  maxChars: number,
-): string {
-  const render = (exp: Problem[], shown: number, maxTools: number | null = null): string => {
-    const expIds = new Set(exp.map((p) => p.id));
-    const rest = ranked.filter((p) => !expIds.has(p.id));
-    return assemble(cfg, exp, rest.slice(0, shown), tools, blocks, idxLines, {
-      pushed: true,
-      omitted: rest.slice(shown),
-      maxTools,
-    });
-  };
-
-  for (const exp of [expanded.slice(0, 1), []]) {
-    const text = render(exp, ranked.length);
-    if (text.length <= maxChars) {
-      return text;
-    }
-  }
-
-  if (ranked.length > 0) {
-    const shown = maxFitting(ranked.length - 1, (k) => render([], k).length <= maxChars);
-    if (shown >= 0) {
-      return render([], shown);
-    }
-  }
-
-  const nTools = toolCount(tools);
-  const maxTools = nTools > 0 ? maxFitting(nTools - 1, (k) => render([], 0, k).length <= maxChars) : -1;
-  return render([], 0, Math.max(maxTools, 0));
 }
 
 function negTs(ts: string): number {
@@ -1327,12 +1246,9 @@ function negTs(ts: string): number {
 }
 
 /**
- * Agent-first briefing. All non-archived problems are ranked equally by:
+ * Agent-first pulled briefing. All non-archived problems are ranked equally by:
  *   `--focus` -> `--tag` -> most recently updated (`updated_at`) -> highest id.
- * Full push if it fits `budget`; otherwise Push-Index + Pull-Detail compression.
- * When `maxChars === 0`, renders a 100% static pointer-only block (no dynamic counts)
- * so synced instruction files stay untouched after `sim init` (preserving LLM prompt cache).
- * When `maxChars > 0`, renders the *pushed* snapshot (with PULL_RULE + hard cap).
+ * Renders in full if it fits `budget`; otherwise Push-Index + Pull-Detail compression.
  */
 export function renderSummary(
   ledger: Ledger,
@@ -1343,21 +1259,9 @@ export function renderSummary(
   if (options.budget !== undefined && (!isStrictInt(options.budget) || options.budget <= 0)) {
     throw new SimError("summary budget must be a positive integer");
   }
-  if (options.maxChars !== undefined && (!isStrictInt(options.maxChars) || options.maxChars < 0)) {
-    throw new SimError("max_chars must be a non-negative integer");
-  }
 
   const focusIds = Array.from(new Set((options.focus ?? []).map((f) => resolveId(ledger, f))));
-
-  if (options.maxChars === 0) {
-    return renderStaticPointer(cfg);
-  }
-
-  const pushed = options.maxChars !== undefined;
-  let budget = options.budget ?? cfg.summary_budget_chars ?? 16000;
-  if (options.maxChars !== undefined) {
-    budget = Math.min(budget, options.maxChars);
-  }
+  const budget = options.budget ?? cfg.summary_budget_chars ?? 16000;
 
   const focusRank = new Map<string, number>();
   focusIds.forEach((id, idx) => focusRank.set(id, idx - focusIds.length));
@@ -1383,7 +1287,7 @@ export function renderSummary(
     idxLines.set(p.id, renderIndex(p));
   }
 
-  const full = assemble(cfg, visible, [], tools, blocks, idxLines, { pushed });
+  const full = assemble(cfg, visible, [], tools, blocks, idxLines);
   if (full.length <= budget) {
     return full;
   }
@@ -1401,7 +1305,7 @@ export function renderSummary(
     trial.add(cand.id);
     const exp = visible.filter((p) => trial.has(p.id));
     const idx = visible.filter((p) => !trial.has(p.id));
-    if (!guaranteed || assemble(cfg, exp, idx, tools, blocks, idxLines, { pushed }).length <= budget) {
+    if (!guaranteed || assemble(cfg, exp, idx, tools, blocks, idxLines).length <= budget) {
       expandedIds.add(cand.id);
     }
     guaranteed = true;
@@ -1409,11 +1313,7 @@ export function renderSummary(
 
   const expanded = visible.filter((p) => expandedIds.has(p.id));
   const index = visible.filter((p) => !expandedIds.has(p.id));
-  const text = assemble(cfg, expanded, index, tools, blocks, idxLines, { pushed });
-  if (options.maxChars === undefined || text.length <= options.maxChars) {
-    return text;
-  }
-  return fitHardCap(cfg, visible, expanded, tools, blocks, idxLines, options.maxChars);
+  return assemble(cfg, expanded, index, tools, blocks, idxLines);
 }
 
 export function renderShow(ledger: Ledger, problem: Problem): string {

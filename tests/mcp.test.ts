@@ -162,8 +162,6 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
     "skills_dir",
     "tool_gate_mode",
     "summary_budget_chars",
-    "push_max_chars",
-    "auto_sync",
     "vcs_mode",
     "sync_targets",
     "force",
@@ -193,7 +191,6 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   assert.ok(initTool.text.includes("Initialized sim-harness"));
   const cfg = JSON.parse(fs.readFileSync(path.join(project, ".sim", "config.json"), "utf8"));
   assert.equal(cfg.summary_budget_chars, 16000);
-  assert.equal(cfg.push_max_chars, 0);
   assert.deepEqual(cfg.meta_fields, ["repro"]);
 
   // 4. log: falsified defaults reverted=true; reverted=false overrides; partial/fixed default reverted=false

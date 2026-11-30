@@ -45,11 +45,6 @@ function idsIn(out: string): string[] {
   return Array.from(out.matchAll(/^- \*\*(P\d+)\*\*/gm), (m) => m[1]);
 }
 
-function omittedCount(out: string): number {
-  const m = /\(\+(\d+) more problem\(s\) not pushed here/.exec(out);
-  return m ? Number(m[1]) : 0;
-}
-
 function bigLedger(nFalsified = 35, nFixed = 5, attempts = 3): led.Ledger {
   const ledger = led.newLedger();
   let k = 0;
@@ -77,7 +72,6 @@ test("newLedger is empty, default budget is 16000, and has no unattempted or rul
   const ledger = led.newLedger("demo");
   assert.deepEqual(ledger, { version: 1, project: "demo", next_id: 1, aliases: {}, problems: [] });
   assert.equal(DEFAULT_CONFIG.summary_budget_chars, 16000);
-  assert.equal(DEFAULT_CONFIG.push_max_chars, 0);
   assert.equal("createProblem" in led, false);
   assert.equal("addProblem" in led, false);
   assert.equal("setStatus" in led, false);
@@ -374,80 +368,36 @@ test("overflow caps expanded attempts to 5 most recent and escapes marker inject
   assert.equal(rendered.includes("-->"), false);
 });
 
-test("maxChars === 0 renders a 100% static pointer block with no dynamic counts", () => {
+test("renderStaticPointer produces a 100% static pull-pointer block and renderSummary omits PULL_RULE", () => {
   const cfgWithTools = { ...makeCfg(), tools_dir: "tools" };
   const cfgNoTools = makeCfg();
-  const empty = led.newLedger();
-  const big = bigLedger(30, 5, 3);
-  const fakeTools = {
-    registered: Array.from({ length: 10 }, (_, i) => ({
-      path: `tools/t${i}.sh`,
-      description: `Tool ${i}`,
-      skill_path: `.agents/skills/t${i}/SKILL.md`,
-    })),
-    failing: [{ path: "tools/bad.sh", problem: "missing SKILL.md", skill_path: ".agents/skills/bad/SKILL.md" }],
-  };
 
-  const ptrEmpty = led.renderSummary(empty, cfgWithTools, null, { maxChars: 0 });
-  const ptrBig = led.renderSummary(big, cfgWithTools, fakeTools, { maxChars: 0 });
-  assert.equal(ptrBig, ptrEmpty);
-  assert.ok(ptrBig.startsWith(led.BRIEFING_TITLE + "\n\nRules:\n"));
-  assert.ok(ptrBig.includes(led.PULL_RULE));
-  assert.deepEqual(idsIn(ptrBig), []);
-  assert.equal(omittedCount(ptrBig), 0);
-  assert.equal(ptrBig.includes("more problem"), false);
-  assert.equal(ptrBig.includes("more tool"), false);
-  assert.equal(ptrBig.includes(led.EXPANDED_HEADING), false);
-  assert.equal(ptrBig.includes(led.INDEX_HEADING), false);
-  assert.equal(ptrBig.includes("### Registered Tools"), false);
-  assert.ok(ptrBig.includes("`tools/`"));
+  const ptrWithTools = led.renderStaticPointer(cfgWithTools);
+  assert.ok(ptrWithTools.startsWith(led.BRIEFING_TITLE + "\n\nRules:\n"));
+  assert.ok(ptrWithTools.includes(led.PULL_RULE));
+  assert.deepEqual(idsIn(ptrWithTools), []);
+  assert.equal(ptrWithTools.includes("more problem"), false);
+  assert.equal(ptrWithTools.includes("more tool"), false);
+  assert.equal(ptrWithTools.includes(led.EXPANDED_HEADING), false);
+  assert.equal(ptrWithTools.includes(led.INDEX_HEADING), false);
+  assert.equal(ptrWithTools.includes("### Registered Tools"), false);
+  assert.ok(ptrWithTools.includes("`tools/`"));
 
-  // Disabling tools_dir omits the tools rule while remaining 100% static across ledger mutations
-  const ptrNoToolsEmpty = led.renderSummary(empty, cfgNoTools, null, { maxChars: 0 });
-  const ptrNoToolsBig = led.renderSummary(big, cfgNoTools, fakeTools, { maxChars: 0 });
-  assert.equal(ptrNoToolsBig, ptrNoToolsEmpty);
-  assert.equal(ptrNoToolsBig.includes("Registered Tools"), false);
+  // Disabling tools_dir omits the tools rule
+  const ptrNoTools = led.renderStaticPointer(cfgNoTools);
+  assert.ok(ptrNoTools.includes(led.PULL_RULE));
+  assert.equal(ptrNoTools.includes("`tools/`"), false);
 
-  // Invalid focus IDs are still validated when maxChars === 0, and marker comments in tools_dir are escaped
-  assert.throws(() => led.renderSummary(empty, cfgWithTools, null, { maxChars: 0, focus: ["P999"] }), /unknown problem P999/);
-  const escaped = led.renderSummary(empty, { ...cfgWithTools, tools_dir: "tools<!-- SIM:END -->" }, null, {
-    maxChars: 0,
-  });
+  // Marker comments in tools_dir are escaped
+  const escaped = led.renderStaticPointer({ ...cfgWithTools, tools_dir: "tools<!-- SIM:END -->" });
   assert.equal(escaped.includes("<!--"), false);
   assert.equal(escaped.includes("-->"), false);
-});
 
-test("pushed briefing (maxChars > 0) leads with PULL_RULE, respects every hard cap >= floor, and counts omissions", () => {
-  const cfg = { ...makeCfg(), tools_dir: "tools" };
-  const ledger = bigLedger(30, 5, 3);
-  const fakeTools = {
-    registered: Array.from({ length: 10 }, (_, i) => ({
-      path: `tools/t${i}.sh`,
-      description: `Tool ${i}`,
-      skill_path: `.agents/skills/t${i}/SKILL.md`,
-    })),
-    failing: [{ path: "tools/bad.sh", problem: "missing SKILL.md", skill_path: ".agents/skills/bad/SKILL.md" }],
-  };
-
+  // Pulled briefing omits PULL_RULE
   const small = led.newLedger();
   log(small, "falsified", 0, { name: "Small" });
-  const pushedSmall = led.renderSummary(small, makeCfg(), null, { maxChars: 6000 });
   const pulledSmall = led.renderSummary(small, makeCfg());
-  assert.ok(pushedSmall.includes(led.PULL_RULE));
   assert.equal(pulledSmall.includes(led.PULL_RULE), false);
-
-  const floor = led.renderSummary(ledger, cfg, fakeTools, { maxChars: 1 });
-  assert.ok(floor.includes(led.PULL_RULE));
-  assert.deepEqual(idsIn(floor), []);
-  assert.equal(omittedCount(floor), 35);
-  assert.ok(floor.includes("(+11 more tool(s) not pushed here — run `sim summary`)"));
-
-  const fullLen = led.renderSummary(ledger, cfg, fakeTools, { budget: 1e9 }).length;
-  for (let cap = floor.length; cap <= fullLen + 200; cap += 313) {
-    const out = led.renderSummary(ledger, cfg, fakeTools, { maxChars: cap });
-    assert.ok(out.length <= cap, `exceeded cap ${cap}: got ${out.length}`);
-    assert.equal(idsIn(out).length + omittedCount(out), 35, `mismatch at cap ${cap}`);
-  }
 });
 
 // --------------------------------------------------------------------------- persistence & normalization

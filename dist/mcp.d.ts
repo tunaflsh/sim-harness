@@ -155,10 +155,6 @@ export declare const SIM_TOOL_INPUT_SCHEMA: {
             readonly type: "boolean";
             readonly description: "Fail on undocumented tools even in warn/off mode (check_tools).";
         };
-        readonly no_sync: {
-            readonly type: "boolean";
-            readonly description: "Skip auto-sync (check_tools).";
-        };
         readonly config: {
             readonly type: "object";
             readonly description: string;
@@ -320,10 +316,6 @@ export declare const SIM_TOOL_DEFINITION: {
             readonly strict: {
                 readonly type: "boolean";
                 readonly description: "Fail on undocumented tools even in warn/off mode (check_tools).";
-            };
-            readonly no_sync: {
-                readonly type: "boolean";
-                readonly description: "Skip auto-sync (check_tools).";
             };
             readonly config: {
                 readonly type: "object";

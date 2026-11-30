@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 
 import {
   atomicWrite,
-  DEFAULT_CONFIG,
   loadConfig,
   realpathSafe,
   safeRelpath,
@@ -15,8 +14,8 @@ import {
   type SimConfig,
   type SyncTarget,
 } from "./config.js";
-import { loadLedger, renderSummary, type Ledger } from "./ledger.js";
-import { checkTools, parseFrontmatter } from "./tool-gate.js";
+import { renderStaticPointer } from "./ledger.js";
+import { parseFrontmatter } from "./tool-gate.js";
 
 export const START = "<!-- SIM:START -->";
 export const END = "<!-- SIM:END -->";
@@ -247,11 +246,8 @@ export function syncTarget(root: string, target: SyncTarget, body: string): "cre
   return current === null ? "created" : "updated";
 }
 
-export function buildBriefing(root: string, cfg: SimConfig, ledger?: Ledger): string {
-  const maxChars = cfg.push_max_chars ?? DEFAULT_CONFIG.push_max_chars;
-  const led = ledger ?? loadLedger(root);
-  const tools = maxChars === 0 ? null : checkTools(root, cfg);
-  return renderSummary(led, cfg, tools, { maxChars });
+export function buildBriefing(_root: string, cfg: SimConfig): string {
+  return renderStaticPointer(cfg);
 }
 
 function fileSize(filePath: string): number | null {
@@ -366,7 +362,7 @@ export function contextWarnings(root: string, cfg: SimConfig, paths?: string[]):
       msgs.push(
         `${t.path} is ${(size / 1000).toFixed(1)} KB (> 24 KB / 24,000 bytes): coding-agent harnesses commonly ` +
           "truncate instruction files beyond 24,000 bytes, so the SIM block may not reach agents. " +
-          "Trim the file, move the SIM block near the top, or lower push_max_chars.",
+          "Trim the file or move the SIM block near the top.",
       );
     }
   }
@@ -380,15 +376,15 @@ export function contextWarnings(root: string, cfg: SimConfig, paths?: string[]):
     msgs.push(
       `Instruction files (AGENTS.md / CLAUDE.md / GEMINI.md + .agents/rules/*.md) total ~${tokens} tokens ` +
         `(> ${CONTEXT_TOKEN_LIMIT}): harnesses commonly truncate or demote oversized always-on instruction files ` +
-        "to path pointers. Trim them or lower push_max_chars; agents can still pull the briefing with `sim summary`.",
+        "to path pointers. Trim them; agents can still pull the briefing via the `sim` MCP tool or `sim summary`.",
     );
   }
   return msgs;
 }
 
-export function syncAll(root: string, cfg?: SimConfig, ledger?: Ledger): Array<[string, string]> {
+export function syncAll(root: string, cfg?: SimConfig): Array<[string, string]> {
   const config = cfg ?? loadConfig(root);
-  const body = buildBriefing(root, config, ledger);
+  const body = buildBriefing(root, config);
   const results: Array<[string, string]> = [];
   const errors: string[] = [];
   for (const t of config.sync_targets) {

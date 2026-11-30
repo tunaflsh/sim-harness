@@ -13,7 +13,7 @@ test("parallel sim log processes do not clobber next_id, ledger.json, or AGENTS.
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
   copyToyProject(dir, false);
-  assertOk(runCliSync(dir, ["init", "--push-max-chars", "6000"]));
+  assertOk(runCliSync(dir, ["init"]));
 
   const N = 12;
   const results = await Promise.all(
@@ -44,10 +44,12 @@ test("parallel sim log processes do not clobber next_id, ledger.json, or AGENTS.
     Array.from({ length: N }, (_, i) => `P${i + 1}`),
   );
 
-  const blk = extractBlock(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8"))!;
+  const summary = assertOk(runCliSync(dir, ["summary"])).stdout;
   for (let i = 1; i <= N; i++) {
-    assert.ok(blk.includes(`**P${i}**`), `AGENTS.md missing P${i}`);
+    assert.ok(summary.includes(`**P${i}**`), `sim summary missing P${i}`);
   }
+  const blk = extractBlock(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8"))!;
+  assert.ok(blk.includes(led.PULL_RULE));
 
   // Lockfile must be cleaned up after completion.
   assert.equal(fs.existsSync(lockPath(dir)), false);
@@ -180,12 +182,12 @@ test("parallel sim init reconfigurations serialize cleanly without clobbering ea
 
   const [r1, r2] = await Promise.all([
     runCliAsync(dir, ["init", "--meta-fields", "reference"]),
-    runCliAsync(dir, ["init", "--push-max-chars", "4200"]),
+    runCliAsync(dir, ["init", "--summary-budget-chars", "4200"]),
   ]);
   assert.equal(r1.status, 0, r1.stderr);
   assert.equal(r2.status, 0, r2.stderr);
 
   const cfg = JSON.parse(fs.readFileSync(path.join(dir, ".sim", "config.json"), "utf8"));
   assert.deepEqual(cfg.meta_fields, ["reference"]);
-  assert.equal(cfg.push_max_chars, 4200);
+  assert.equal(cfg.summary_budget_chars, 4200);
 });

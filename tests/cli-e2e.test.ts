@@ -25,6 +25,10 @@ function blockOf(project: string): string {
   return inner;
 }
 
+function summaryOf(project: string, extraArgs: string[] = []): string {
+  return assertOk(runCliSync(project, ["summary", ...extraArgs])).stdout;
+}
+
 function proseOutsideBlock(project: string): string {
   const text = fs.readFileSync(path.join(project, "AGENTS.md"), "utf8");
   const start = text.indexOf(sync.START);
@@ -66,16 +70,15 @@ function logArgs(
   return args;
 }
 
-test("default push_max_chars: 0 keeps AGENTS.md byte-identical with zero mtime change across all writes and tool changes", (t) => {
+test("AGENTS.md stays byte-identical with zero mtime change across all writes and tool changes", (t) => {
   const p = makeTempDir();
   t.after(() => rmDir(p));
   copyToyProject(p);
 
-  // Default init writes push_max_chars: 0, summary_budget_chars: 16000, and syncs the static pointer block once.
+  // Default init writes summary_budget_chars: 16000 and syncs the static pointer block once.
   const initOut = assertOk(runCliSync(p, ["init"])).stdout;
   assert.ok(initOut.includes("Initialized sim-harness") && initOut.includes("sync: AGENTS.md (updated)"));
   const cfg = JSON.parse(fs.readFileSync(path.join(p, ".sim", "config.json"), "utf8"));
-  assert.equal(cfg.push_max_chars, 0);
   assert.equal(cfg.summary_budget_chars, 16000);
 
   const agentsPath = path.join(p, "AGENTS.md");
@@ -165,7 +168,7 @@ test("default push_max_chars: 0 keeps AGENTS.md byte-identical with zero mtime c
   assert.ok(summary.includes("Diff captured frames"));
 });
 
-test("default push_max_chars: 0 preserves bytes and mtime across CRLF AGENTS.md, :standalone rule, and symlinked peer", (t) => {
+test("sync preserves bytes and mtime across CRLF AGENTS.md, :standalone rule, and symlinked peer", (t) => {
   const p = makeTempDir();
   t.after(() => rmDir(p));
   copyToyProject(p);
@@ -241,57 +244,18 @@ test("default push_max_chars: 0 preserves bytes and mtime across CRLF AGENTS.md,
   assertAllUntouched("sim sync");
 });
 
-test("opt-in --push-max-chars 6000 --no-auto-sync keeps AGENTS.md untouched mid-session and updates on manual sim sync", (t) => {
+test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools -> archive/reopen -> sync", (t) => {
   const p = makeTempDir();
   t.after(() => rmDir(p));
   copyToyProject(p);
 
-  assertOk(runCliSync(p, ["init", "--push-max-chars", "6000", "--no-auto-sync"]));
-  const agentsPath = path.join(p, "AGENTS.md");
-  assert.ok(blockOf(p).includes("(none yet"));
-
-  const fixedTime = new Date(Date.now() - 60_000);
-  fs.utimesSync(agentsPath, fixedTime, fixedTime);
-  const initialBytes = fs.readFileSync(agentsPath);
-  const initialStat = fs.statSync(agentsPath);
-
-  assertOk(runCliSync(p, logArgs({ name: "Deferred sync problem", i: 1 })));
-  makeTool(p, "snap-tool.sh", "#!/bin/sh\necho snap\n");
-  makeSkill(p, "snap-tool", "Snapshot test tool");
-  assertOk(runCliSync(p, ["check-tools"]));
-
-  // Mid-session writes never touch AGENTS.md when --no-auto-sync is enabled
-  assert.deepEqual(fs.readFileSync(agentsPath), initialBytes);
-  assert.equal(fs.statSync(agentsPath).mtimeMs, initialStat.mtimeMs);
-  assert.equal(fs.statSync(agentsPath).ino, initialStat.ino);
-
-  // Between sessions, manual `sim sync` pushes the snapshot
-  const sync1 = assertOk(runCliSync(p, ["sync"]));
-  assert.equal(sync1.stdout.trim(), "AGENTS.md: updated");
-  const blk = blockOf(p);
-  assert.ok(blk.includes("Deferred sync problem"));
-  assert.ok(blk.includes("tools/snap-tool.sh"));
-
-  // Second manual `sim sync` is strictly unchanged with zero mtime change
-  fs.utimesSync(agentsPath, fixedTime, fixedTime);
-  const afterSyncStat = fs.statSync(agentsPath);
-  const sync2 = assertOk(runCliSync(p, ["sync"]));
-  assert.equal(sync2.stdout.trim(), "AGENTS.md: unchanged");
-  assert.equal(fs.statSync(agentsPath).mtimeMs, afterSyncStat.mtimeMs);
-});
-
-test("full CLI E2E workflow (opt-in pushed snapshot): init -> log (--no-reverted) -> overflow -> tools -> archive/reopen -> sync", (t) => {
-  const p = makeTempDir();
-  t.after(() => rmDir(p));
-  copyToyProject(p);
-
-  // init with opt-in pushed snapshot
   const initOut = assertOk(
-    runCliSync(p, ["init", "--meta-fields", "reference", "--summary-budget-chars", "2500", "--push-max-chars", "6000"]),
+    runCliSync(p, ["init", "--meta-fields", "reference", "--summary-budget-chars", "2500"]),
   ).stdout;
   assert.ok(initOut.includes("Initialized sim-harness") && initOut.includes("sync: AGENTS.md (updated)"));
   assert.ok(fs.readFileSync(path.join(p, "AGENTS.md"), "utf8").startsWith(FIXTURE_PROSE));
-  assert.ok(blockOf(p).includes("(none yet"));
+  assert.ok(blockOf(p).includes("**Pull the SIM briefing first**"));
+  assert.ok(summaryOf(p).includes("(none yet"));
 
   // log falsified attempt: reverted defaults to true without passing --reverted
   assertOk(
@@ -343,16 +307,16 @@ test("full CLI E2E workflow (opt-in pushed snapshot): init -> log (--no-reverted
   // `sim rule-out` was removed
   assert.equal(runCliSync(p, ["rule-out", "P1", "Dead end"]).status, 2);
 
-  let b = blockOf(p);
+  let s = summaryOf(p);
   assert.ok(
-    b.includes(
+    s.includes(
       "- **P1** [vulkan, reflections | reference=refs/case_04.png | 2 falsified]: " +
         "Reflection pass output inverted and dark on case_04",
     ),
   );
-  assert.ok(b.includes("A1 ✗ falsified (reverted): Flipped projection Y"));
-  assert.ok(b.includes("A2 ✗ falsified: Added reflection draw counter"));
-  assert.ok(b.includes("`captures/p1_a1_diff.png`"));
+  assert.ok(s.includes("A1 ✗ falsified (reverted): Flipped projection Y"));
+  assert.ok(s.includes("A2 ✗ falsified: Added reflection draw counter"));
+  assert.ok(s.includes("`captures/p1_a1_diff.png`"));
   assert.equal(proseOutsideBlock(p).trimEnd(), FIXTURE_PROSE.trimEnd());
 
   const show = assertOk(runCliSync(p, ["show", "p1"])).stdout;
@@ -375,14 +339,14 @@ test("full CLI E2E workflow (opt-in pushed snapshot): init -> log (--no-reverted
       ),
     );
   }
-  b = blockOf(p);
-  const ids = Array.from(b.matchAll(/^- \*\*(P\d+)\*\*/gm), (m) => m[1]);
+  s = summaryOf(p);
+  const ids = Array.from(s.matchAll(/^- \*\*(P\d+)\*\*/gm), (m) => m[1]);
   assert.deepEqual(
     ids.sort((a, c) => Number(a.slice(1)) - Number(c.slice(1))),
     Array.from({ length: 25 }, (_, i) => `P${i + 1}`),
   );
-  assert.ok(b.includes("### Other Tracked Problems"));
-  const [expanded, index] = b.split("### Other Tracked Problems");
+  assert.ok(s.includes("### Other Tracked Problems"));
+  const [expanded, index] = s.split("### Other Tracked Problems");
   assert.ok(expanded.includes("**P25**"));
   assert.ok(
     index.includes(
@@ -392,7 +356,7 @@ test("full CLI E2E workflow (opt-in pushed snapshot): init -> log (--no-reverted
   );
 
   // Focus expands P1
-  const focused = assertOk(runCliSync(p, ["summary", "--focus", "P1"])).stdout;
+  const focused = summaryOf(p, ["--focus", "P1"]);
   assert.ok(focused.split("### Other Tracked Problems")[0].includes("Flipped projection Y"));
 
   // Tool gate
@@ -400,18 +364,19 @@ test("full CLI E2E workflow (opt-in pushed snapshot): init -> log (--no-reverted
   const failTools = runCliSync(p, ["check-tools"]);
   assert.equal(failTools.status, 1);
   assert.ok(failTools.stdout.includes("Undocumented tool(s) in tools/: capture-frame."));
-  assert.ok(blockOf(p).includes("UNDOCUMENTED"));
+  assert.ok(summaryOf(p).includes("UNDOCUMENTED"));
 
   makeSkill(p, "capture-frame", "Capture frame & diff against reference");
   const okTools = assertOk(runCliSync(p, ["check-tools"]));
   assert.ok(okTools.stdout.includes("OK: all 1 tool(s)"));
-  assert.ok(blockOf(p).includes("tools/capture-frame.py"));
-  assert.equal(blockOf(p).includes("UNDOCUMENTED"), false);
+  const summaryWithTool = summaryOf(p);
+  assert.ok(summaryWithTool.includes("tools/capture-frame.py"));
+  assert.equal(summaryWithTool.includes("UNDOCUMENTED"), false);
 
   // Archive -> hidden from briefing, log fails without --reopen, succeeds with --reopen
   assert.equal(runCliSync(p, ["status", "P1", "archived"]).status, 2); // `sim status` removed!
   assertOk(runCliSync(p, ["archive", "P1"]));
-  assert.equal(blockOf(p).includes("**P1**"), false);
+  assert.equal(summaryOf(p).includes("**P1**"), false);
   assert.equal(runCliSync(p, ["find", "reflection"]).status, 1);
   const found = assertOk(runCliSync(p, ["find", "reflection", "--include-archived"])).stdout;
   assert.ok(found.startsWith("P1 [archived | vulkan, reflections"));
@@ -423,12 +388,12 @@ test("full CLI E2E workflow (opt-in pushed snapshot): init -> log (--no-reverted
 
   const reopened = assertOk(runCliSync(p, logArgs({ pid: "P1", verdict: "regressed", i: 99, more: ["--reopen"] })));
   assert.ok(reopened.stdout.includes("Updated P1 (reopened): attempt 3 regressed"));
-  assert.ok(blockOf(p).includes("**P1**"));
+  assert.ok(summaryOf(p).includes("**P1**"));
 
   // Re-archive and explicitly unarchive
   assertOk(runCliSync(p, ["archive", "P1"]));
   assertOk(runCliSync(p, ["unarchive", "P1"]));
-  assert.ok(blockOf(p).includes("**P1**"));
+  assert.ok(summaryOf(p).includes("**P1**"));
 
   // Prose survived and sync is idempotent
   assert.equal(proseOutsideBlock(p).trimEnd(), FIXTURE_PROSE.trimEnd());
@@ -490,71 +455,58 @@ test("merge, alias resolution, env provenance, repeatable list flags, and subdir
   assert.deepEqual(ledger.problems[0].meta, { k1: "v1", k2: "v2" });
 });
 
-test("push_max_chars caps synced block while sim summary pulls everything, and oversized AGENTS.md warns", (t) => {
+test("sim summary pulls all problems while AGENTS.md stays static, and oversized AGENTS.md warns on sync", (t) => {
   const p = makeTempDir();
   t.after(() => rmDir(p));
   copyToyProject(p);
-  assertOk(runCliSync(p, ["init", "--push-max-chars", "1500"]));
+  assertOk(runCliSync(p, ["init"]));
 
   for (let i = 1; i <= 20; i++) {
     assertOk(
-      runCliSync(p, logArgs({ name: `Capped problem ${i}`, i, what: `Approach ${i} ` + "detail ".repeat(20) })),
+      runCliSync(p, logArgs({ name: `Tracked problem ${i}`, i, what: `Approach ${i} ` + "detail ".repeat(20) })),
     );
   }
-  let b = blockOf(p);
-  assert.ok(b.length < 1500);
-  assert.ok(b.includes("**Pull the SIM briefing first**"));
-  assert.ok(b.includes("not pushed here to keep this file small — run `sim summary`"));
-
-  const summary = assertOk(runCliSync(p, ["summary"])).stdout;
-  const ids = Array.from(summary.matchAll(/^- \*\*(P\d+)\*\*/gm), (m) => m[1]);
-  assert.equal(ids.length, 20);
-  assert.equal(summary.includes("Pull the SIM briefing first"), false);
-
-  // Oversized AGENTS.md warns on sync and snapshot-updating writes, while still succeeding
-  const agents = path.join(p, "AGENTS.md");
-  fs.appendFileSync(agents, "\n## Huge appendix\n\n" + "lorem ipsum ".repeat(2600), "utf8");
-  const syncRes = assertOk(runCliSync(p, ["sync"]));
-  assert.ok(syncRes.stderr.includes("warning: AGENTS.md is ") && syncRes.stderr.includes("> 24 KB"));
-  const logRes = assertOk(runCliSync(p, logArgs({ name: "Still recorded", i: 21 })));
-  assert.ok(logRes.stdout.includes("Created P21") && logRes.stderr.includes("warning: AGENTS.md is "));
-
-  // push_max_chars = 0 -> 100% static pull pointer only (no dynamic counts)
-  assertOk(runCliSync(p, ["init", "--push-max-chars", "0"]));
-  b = blockOf(p);
+  const b = blockOf(p);
   assert.ok(
     b.includes("**Pull the SIM briefing first**") &&
       !/- \*\*P\d+\*\*/.test(b) &&
       !b.includes("more problem") &&
       !b.includes("more tool"),
   );
-  assert.equal(runCliSync(p, ["init", "--push-max-chars", "-5"]).status, 2);
 
-  // Under push_max_chars: 0, sync still warns on oversized AGENTS.md, while log leaves AGENTS.md untouched
-  const syncResStatic = assertOk(runCliSync(p, ["sync"]));
-  assert.ok(syncResStatic.stdout.includes("AGENTS.md: unchanged"));
-  assert.ok(syncResStatic.stderr.includes("warning: AGENTS.md is ") && syncResStatic.stderr.includes("> 24 KB"));
+  const summary = summaryOf(p);
+  const ids = Array.from(summary.matchAll(/^- \*\*(P\d+)\*\*/gm), (m) => m[1]);
+  assert.equal(ids.length, 20);
+  assert.equal(summary.includes("Pull the SIM briefing first"), false);
+
+  // Oversized AGENTS.md warns on sync, while log leaves AGENTS.md untouched
+  const agents = path.join(p, "AGENTS.md");
+  fs.appendFileSync(agents, "\n## Huge appendix\n\n" + "lorem ipsum ".repeat(2600), "utf8");
+  const syncRes = assertOk(runCliSync(p, ["sync"]));
+  assert.ok(syncRes.stdout.includes("AGENTS.md: unchanged"));
+  assert.ok(syncRes.stderr.includes("warning: AGENTS.md is ") && syncRes.stderr.includes("> 24 KB"));
+  const logRes = assertOk(runCliSync(p, logArgs({ name: "Still recorded", i: 21 })));
+  assert.ok(logRes.stdout.includes("Created P21"));
+  assert.equal(logRes.stderr, "");
 });
 
-test("broken sync target does not fail a saved write, and reinit preserves ledger", (t) => {
+test("broken sync target fails sim sync without affecting sim log, and reinit preserves ledger", (t) => {
   const p = makeTempDir();
   t.after(() => rmDir(p));
   copyToyProject(p);
-  assertOk(
-    runCliSync(p, ["init", "--push-max-chars", "6000", "--sync-target", "CLAUDE.md", "--sync-target", "AGENTS.md"]),
-  );
+  assertOk(runCliSync(p, ["init", "--sync-target", "CLAUDE.md", "--sync-target", "AGENTS.md"]));
   fs.writeFileSync(path.join(p, "CLAUDE.md"), "<!-- SIM:START -->\nhalf\n", "utf8");
 
-  const r = assertOk(runCliSync(p, logArgs({ name: "Saved despite sync", i: 1 })));
-  assert.ok(r.stdout.includes("Created P1") && r.stderr.includes("WAS saved") && r.stderr.includes("CLAUDE.md"));
-  assert.ok(blockOf(p).includes("Saved despite sync"));
+  const r = assertOk(runCliSync(p, logArgs({ name: "Saved despite broken target", i: 1 })));
+  assert.ok(r.stdout.includes("Created P1"));
+  assert.equal(r.stderr, "");
   assert.equal(runCliSync(p, ["sync"]).status, 2);
 
   // Reinit with --force keeps ledger
   fs.unlinkSync(path.join(p, "CLAUDE.md"));
   const reinit = assertOk(runCliSync(p, ["init", "--force"]));
   assert.ok(reinit.stdout.includes("kept existing"));
-  assert.ok(fs.readFileSync(path.join(p, ".sim", "ledger.json"), "utf8").includes("Saved despite sync"));
+  assert.ok(fs.readFileSync(path.join(p, ".sim", "ledger.json"), "utf8").includes("Saved despite broken target"));
 });
 
 test("interactive init requires TTY and supports defaults + custom answers", async (t) => {
@@ -585,11 +537,10 @@ test("interactive init requires TTY and supports defaults + custom answers", asy
   };
 
   // All defaults
-  const d = await runInteractive(["", "", "", "", "", "", "", "", ""]);
+  const d = await runInteractive(["", "", "", "", "", "", ""]);
   assert.equal(d.rc, 0, d.err);
   assert.ok(d.out.includes("Initialized sim-harness"));
   const defaultCfg = JSON.parse(fs.readFileSync(path.join(p, ".sim", "config.json"), "utf8"));
-  assert.equal(defaultCfg.push_max_chars, 0);
   assert.equal(defaultCfg.summary_budget_chars, 16000);
 
   // Custom answers
@@ -599,8 +550,6 @@ test("interactive init requires TTY and supports defaults + custom answers", asy
     "custom/skills",
     "warn",
     "4200",
-    "6000",
-    "no",
     "local",
     "AGENTS.md:fenced,CLAUDE.md:fenced",
   ]);
@@ -611,8 +560,6 @@ test("interactive init requires TTY and supports defaults + custom answers", asy
   assert.equal(cfg.skills_dir, "custom/skills");
   assert.equal(cfg.tool_gate_mode, "warn");
   assert.equal(cfg.summary_budget_chars, 4200);
-  assert.equal(cfg.push_max_chars, 6000);
-  assert.equal(cfg.auto_sync_on_write, false);
   assert.equal(cfg.vcs_mode, "local");
   assert.deepEqual(cfg.sync_targets, [
     { path: "AGENTS.md", mode: "fenced" },

@@ -6,11 +6,10 @@ description: Self-Improvement Memory (SIM) ledger of evaluated attempts plus too
 # /sim — evaluated SIM ledger & tool-skill gate
 
 `sim-harness` keeps a per-project ledger of **evaluated** attempts (`.sim/ledger.json`) and
-syncs a 100% static pull pointer by default (`push_max_chars: 0`, so ledger writes never edit
-instruction files or invalidate the LLM prompt cache) — or an opt-in size-capped snapshot —
-into the managed `<!-- SIM:START --> ... <!-- SIM:END -->` block of your configured instruction
-files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and/or `.agents/rules/`). Only log attempts that
-were actually tested.
+writes a 100% static pull-pointer block into the managed `<!-- SIM:START --> ... <!-- SIM:END -->`
+section of your configured instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and/or
+`.agents/rules/`), so ledger writes never edit instruction files or invalidate the LLM prompt
+cache. Only log attempts that were actually tested.
 
 ## Start of every task: pull the SIM briefing
 
@@ -20,10 +19,9 @@ the current briefing:
   (optionally `"focus": ["P1"]` or `"tags": ["area"]`).
 - **CLI fallback:** Run `sim summary` (or `node <plugin-root>/dist/cli.js summary`).
 
-Under the default `push_max_chars: 0`, the synced instruction-file block is a static pointer only
-(keeping the LLM input prompt cache warm); even with opt-in snapshots (`--push-max-chars 6000`),
-coding-agent harnesses commonly truncate per-file instructions beyond 24 KB (24,000 bytes) or
-demote always-on files beyond ~20k aggregate tokens to file pointers.
+The synced instruction-file block is intentionally a tiny static pointer (never a pushed ledger
+snapshot) so the LLM input prompt cache stays warm and always-on instruction files stay well
+under harness size limits (~24 KB per file / ~20k aggregate tokens).
 
 ## Native `sim` MCP tool vs. CLI
 
@@ -52,11 +50,8 @@ Ask the user these 4 brief questions (offer the defaults), then call `sim` with 
 2. **Tools & skills convention**: `tools_dir` (default `"tools"`, `""` disables), `skills_dir`
    (default `".agents/skills"`), `tool_gate_mode` (`"enforce"` | `"warn"` | `"off"`), and whether
    to install the staged Git `pre-commit` hook (`action: "install_git_hook"` / `sim install-git-hook`).
-3. **Summary & auto-sync**: `summary_budget_chars` (default `16000`, ~4k tokens before
-   Push-Index + Pull-Detail compression kicks in), `push_max_chars` (default `0` = 100% static
-   pull pointer so writes never edit instruction files or bust the LLM prompt cache; opt into
-   pushed snapshots with e.g. `push_max_chars: 6000`), `auto_sync` (default `true`; a no-op once
-   initialized under default `push_max_chars: 0`).
+3. **Summary budget**: `summary_budget_chars` (default `16000`, ~4k tokens before Push-Index +
+   Pull-Detail compression kicks in on `summary`).
 4. **VCS & sync targets**: `vcs_mode` (`"tracked"` commits `.sim/`, default; `"local"` uses
    `.git/info/exclude`, never `.gitignore`); `sync_targets` such as `["AGENTS.md:fenced"]`
    (default), `"CLAUDE.md:fenced"`, `"GEMINI.md:fenced"`, or
@@ -64,8 +59,7 @@ Ask the user these 4 brief questions (offer the defaults), then call `sim` with 
    always-on files read by the same harness so you stay well within ~20k aggregate tokens.
 
 MCP example (`config` keys: `project_name`, `meta_fields`, `tools_dir`, `skills_dir`,
-`tool_gate_mode`, `summary_budget_chars`, `push_max_chars`, `auto_sync`, `vcs_mode`,
-`sync_targets`, `force`):
+`tool_gate_mode`, `summary_budget_chars`, `vcs_mode`, `sync_targets`, `force`):
 
 ```json
 {
@@ -77,8 +71,6 @@ MCP example (`config` keys: `project_name`, `meta_fields`, `tools_dir`, `skills_
     "skills_dir": ".agents/skills",
     "tool_gate_mode": "enforce",
     "summary_budget_chars": 16000,
-    "push_max_chars": 0,
-    "auto_sync": true,
     "vcs_mode": "tracked",
     "sync_targets": ["AGENTS.md:fenced"]
   }
@@ -89,15 +81,15 @@ CLI equivalent:
 
 ```bash
 sim init --meta-fields repro --tools-dir tools --skills-dir .agents/skills \
-  --tool-gate-mode enforce --summary-budget-chars 16000 --push-max-chars 0 --auto-sync \
+  --tool-gate-mode enforce --summary-budget-chars 16000 \
   --vcs-mode tracked --sync-target AGENTS.md:fenced
 sim install-git-hook   # optional: idempotently adds staged tool-skill check to .git/hooks/pre-commit
 ```
 
 Re-running `init` reconfigures (only passed options change); the ledger is never overwritten.
-`init`, `sync`, and writes warn when a sync target exceeds 24 KB (24,000 bytes) or aggregate
-always-on instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/rules/*.md`)
-exceed ~20k tokens.
+`init` and `sync` warn when a sync target exceeds 24 KB (24,000 bytes) or aggregate always-on
+instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/rules/*.md`) exceed ~20k
+tokens.
 
 ## /sim onboard — canonicalize an existing project
 
@@ -204,8 +196,8 @@ sim log --name "Connection pool deadlocks under concurrent reconnects" \
 - Deduplicate problems: `merge` / `sim merge <src> <dst>`.
 - Reading: `summary` (`focus`, `tags`), `show`, `find` (`query`, `tags`, `verdicts`,
   `include_archived`).
-- `sync` / `sim sync` re-renders managed blocks (static no-op after `init` under default
-  `push_max_chars: 0`; refreshes snapshots when `push_max_chars > 0`).
+- `sync` / `sim sync` re-renders the static managed pointer blocks into configured `sync_targets`
+  (useful after editing `.sim/config.json` or adding a new peer target) and reports size warnings.
 
 ## /sim check — tools must have skills
 
