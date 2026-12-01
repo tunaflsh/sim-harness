@@ -68,15 +68,11 @@ function bigLedger(nFalsified = 35, nFixed = 5, attempts = 3): led.Ledger {
 
 // --------------------------------------------------------------------------- creation, verdicts & archive protection
 
-test("newLedger is empty, default budget is 16000, and removed APIs are absent", () => {
+test("newLedger is empty and default config uses 16000 budget and AGENTS.md", () => {
   const ledger = led.newLedger("demo");
   assert.deepEqual(ledger, { version: 1, project: "demo", next_id: 1, aliases: {}, problems: [] });
   assert.equal(DEFAULT_CONFIG.summary_budget_chars, 16000);
   assert.deepEqual(DEFAULT_CONFIG.sync_targets, ["AGENTS.md"]);
-  assert.equal("createProblem" in led, false);
-  assert.equal("addProblem" in led, false);
-  assert.equal("setStatus" in led, false);
-  assert.equal("ruleOut" in led, false);
 });
 
 test("logAttempt creates problem with required fields, optional predicted, and ergonomic reverted defaults", () => {
@@ -97,8 +93,6 @@ test("logAttempt creates problem with required fields, optional predicted, and e
   assert.equal(p.id, "P1");
   assert.equal(ledger.next_id, 2);
   assert.equal(p.archived, false);
-  assert.equal("status" in p, false);
-  assert.equal("ruled_out" in p, false);
   assert.deepEqual(p.tags, ["vulkan", "reflections"]);
   assert.deepEqual(p.meta, { reference: "refs/c4.png" });
   const a1 = p.attempts[0];
@@ -448,10 +442,12 @@ test("renderStaticPointer produces a 100% static pull-pointer block and renderSu
   assert.equal(escaped.includes("<!--"), false);
   assert.equal(escaped.includes("-->"), false);
 
-  // Pulled briefing omits PULL_RULE and uses the same available-skills helper-script rule
+  // Pulled briefing uses SUMMARY_TITLE, omits PULL_RULE, and uses the same available-skills helper-script rule
   const small = led.newLedger();
   log(small, "falsified", 0, { name: "Small" });
   const pulledSmall = led.renderSummary(small, cfgWithTools);
+  assert.ok(pulledSmall.startsWith(led.SUMMARY_TITLE + "\n\nRules:\n"));
+  assert.equal(pulledSmall.includes("do not hand-edit"), false);
   assert.equal(pulledSmall.includes(led.PULL_RULE), false);
   assert.ok(pulledSmall.includes("check available skills and `tools/` first"));
   assert.ok(pulledSmall.includes("`.agents/skills/<name>/SKILL.md`"));

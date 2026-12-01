@@ -7,6 +7,7 @@ export declare const SOFT_LIMIT_CHARS = 280;
 export declare const BRIEFING_FIELD_LIMIT = 240;
 export declare const VERDICT_MARK: Record<Verdict, string>;
 export declare const BRIEFING_TITLE = "## SIM Memory & Project Tools (managed by sim-harness \u2014 do not hand-edit)";
+export declare const SUMMARY_TITLE = "## SIM Memory Briefing";
 export declare const EXPANDED_HEADING = "### Evaluated Problems (DO NOT REPEAT falsified attempts; guard fixed ones from regression)";
 export declare const INDEX_HEADING = "### Evaluated Problems (index)";
 export declare const PULL_RULE: string;

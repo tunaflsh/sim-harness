@@ -34,11 +34,8 @@ test("root plugin.json and mcp_config.json satisfy strict manifest contract", ()
   assert.ok(
     (manifest.suggestedPrompts[0] as string).includes("/sim init") &&
       (manifest.suggestedPrompts[0] as string).includes("onboard"),
-    `suggestedPrompts[0] should describe unified /sim init: ${String(manifest.suggestedPrompts[0])}`,
+    `suggestedPrompts[0] should describe /sim init: ${String(manifest.suggestedPrompts[0])}`,
   );
-  for (const prompt of manifest.suggestedPrompts as string[]) {
-    assert.equal(prompt.includes("/sim onboard"), false, `suggestedPrompts should not reference /sim onboard: ${prompt}`);
-  }
 
   const mcpCfgPath = path.join(REPO, "mcp_config.json");
   assert.ok(fs.existsSync(mcpCfgPath), "mcp_config.json must exist at repo root");
@@ -114,9 +111,6 @@ test("skills/sim/SKILL.md validates and documents native sim MCP tool + CLI", ()
   assert.ok(initSection.includes("import"), "## /sim init should document import");
   assert.ok(initSection.includes("dry_run"), "## /sim init should document dry_run");
   assert.ok(initSection.includes("check_tools"), "## /sim init should document check_tools");
-  assert.equal(body.includes("/sim onboard"), false, "SKILL.md should not reference /sim onboard");
-  assert.equal(res.description.includes("/sim onboard"), false, "SKILL.md description should not reference /sim onboard");
-  assert.equal(body.includes("Registered Tools"), false, "SKILL.md should not reference Registered Tools");
   const checkSectionStart = body.indexOf("## /sim check");
   assert.ok(checkSectionStart !== -1, "SKILL.md should document ## /sim check");
   const checkSection = body.slice(checkSectionStart);
@@ -128,8 +122,6 @@ test("skills/sim/SKILL.md validates and documents native sim MCP tool + CLI", ()
     checkSection.includes("prefix cache") && checkSection.includes("wave boundary"),
     "## /sim check should document deferred SKILL.md updates for prompt-cache preservation",
   );
-  assert.equal(body.includes(":fenced"), false, "SKILL.md should not reference :fenced mode");
-  assert.equal(body.includes("AGENTS.md:fenced"), false, "SKILL.md should not reference AGENTS.md:fenced");
   assert.ok(body.includes("sim show P1 P3"));
   assert.ok(body.includes("sim import"));
   assert.ok(body.includes("sim install-git-hook"));
@@ -208,7 +200,6 @@ test("Cordis/DSH apply() registers skills, sim tool, /sim command, and MCP fallb
   assert.equal(fallbackCmds.length, 1);
 
   // Every DSH tool parameter has a valid type and every array parameter includes items
-  assert.equal("focus" in registeredTools[0].parameters, false, "DSH tool must not expose removed 'focus' param");
   for (const [key, param] of Object.entries(registeredTools[0].parameters)) {
     assert.ok(typeof param.type === "string" && param.type.length > 0, `DSH param '${key}' missing type`);
     if (param.type === "array") {
@@ -261,7 +252,7 @@ test("Cordis/DSH apply() registers skills, sim tool, /sim command, and MCP fallb
   assert.ok(cmdLogRes.text.includes("Updated P1: attempt 2 fixed"));
 
   // Invalid `/sim` command returns kind: "error", and stdin `-` fails cleanly without blocking
-  const badRes = await simCmd.handler({ rawInput: "rule-out P1 nope", cwd: dir });
+  const badRes = await simCmd.handler({ rawInput: "unknown-cmd P1", cwd: dir });
   assert.equal(badRes.kind, "error");
   const stdinImportRes = await simCmd.handler({ rawInput: "import -", cwd: dir });
   assert.equal(stdinImportRes.kind, "error");

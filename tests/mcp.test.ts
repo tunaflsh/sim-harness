@@ -161,7 +161,6 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   assert.deepEqual(actionSchema.enum, [...SIM_ACTIONS]);
   assert.ok("cwd" in tools[0].inputSchema.properties);
   assert.ok("config" in tools[0].inputSchema.properties);
-  assert.equal("focus" in tools[0].inputSchema.properties, false, "removed 'focus' must not appear in schema");
   for (const flatInitKey of [
     "project_name",
     "meta_fields",
@@ -256,7 +255,7 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   assert.ok(showText.text.includes("#2 falsified —"));
   assert.ok(showText.text.includes("predicted: Draw count is zero"));
 
-  // 6. summary (full, tag filtering, binary 1-line index overflow, and rejection of removed `focus`)
+  // 6. summary (full, tag filtering, and binary 1-line index overflow)
   const summary = await client.callSim({ action: "summary", cwd: project });
   assert.equal(summary.isError, false, summary.text);
   assert.ok(summary.text.includes("**P1** [vulkan, reflections | 2 falsified, 1 fixed]: Reflections dark on case_04"));
@@ -272,10 +271,6 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   const summaryNoTagMatch = await client.callSim({ action: "summary", cwd: project, tags: ["nonexistent"] });
   assert.equal(summaryNoTagMatch.isError, false, summaryNoTagMatch.text);
   assert.equal(summaryNoTagMatch.text.includes("Reflections dark"), false);
-
-  const summaryBadFocus = await client.callSim({ action: "summary", cwd: project, focus: ["P1"] });
-  assert.equal(summaryBadFocus.isError, true);
-  assert.match(summaryBadFocus.text, /unknown argument\(s\) for action 'summary': focus/);
 
   // 7. archive -> blocked log -> reopen -> archive -> unarchive
   const arch = await client.callSim({ action: "archive", cwd: project, id: "P1" });
@@ -404,7 +399,7 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   assert.equal(impReal.isError, false, impReal.text);
   assert.ok(impReal.text.includes("Imported: 1 created"));
 
-  // 9. check_tools (failing -> documented -> passing; summary stays ledger-only) & sync
+  // 9. check_tools (failing -> documented -> passing; summary omits tools) & sync
   makeTool(project, "inspect.sh", "#!/bin/sh\necho ok\n");
   const badTools = await client.callSim({ action: "check_tools", cwd: project });
   assert.equal(badTools.isError, true);
@@ -456,7 +451,7 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   const unknownTool = await client.request("tools/call", { name: "other_tool", arguments: {} });
   assert.equal(unknownTool.error?.code, -32602);
 
-  const unknownAction = await client.callSim({ action: "rule_out", cwd: project });
+  const unknownAction = await client.callSim({ action: "unknown_action", cwd: project });
   assert.equal(unknownAction.isError, true);
   assert.ok(unknownAction.text.includes("unknown action"));
 

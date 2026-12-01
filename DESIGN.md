@@ -16,7 +16,7 @@ Long-running engineering projects fail in two recurring ways across sessions and
 - **Predictable all-full or 1-line index (`summary_budget_chars: 16000`):** Paper-sized SIMs (~10–15 problems, ~4k tokens) render in full; when the full briefing exceeds `summary_budget_chars`, `summary` renders every visible problem as a 1-line index entry (`-> sim show P#`) so agents can pull one or more full histories in a single `show` call or filter by `tags` / `find`.
 - **Multi-agent file locking:** All mutating operations across MCP, DSH, and CLI coordinate through `.sim/.lock` (with jittered retry, timeout, and race-safe stale-lock recovery) so parallel swarm/agent workers cannot clobber `next_id`, `ledger.json`, or synced instruction files.
 - **Harness-agnostic staged tool gate:** `check_tools` and the staged Git `pre-commit` hook (`install_git_hook` / `sim install-git-hook`) own the `tools/` → `SKILL.md` gate. The hook embeds the bundled `dist/cli.js` fallback and inspects only staged files under `tools_dir`, so unstaged work-in-progress scripts never block unrelated commits across parallel agents; `init` also runs a read-only `checkTools` pass and emits a non-fatal warning if existing scripts lack valid `SKILL.md` docs.
-- **Setup & onboarding:** `/sim init` configures `.sim/` and runs a read-only onboarding audit (stopping immediately on empty repos) backed by `import` (`sim import <batch.json> [--dry-run] [--archive-resolved]`) and `check_tools` to canonicalize existing repos' git history, notes, and scattered helper tools.
+- **Setup & onboarding:** `/sim init` configures `.sim/` and runs a read-only onboarding audit backed by `import` (`sim import <batch.json> [--dry-run] [--archive-resolved]`) and `check_tools` to canonicalize existing repos' git history, notes, and scattered helper tools.
 
 ---
 
@@ -87,7 +87,7 @@ Running `/sim init` (or `sim init -i` / flag-based `sim init` / MCP `action: "in
    - `vcs_mode`: `"tracked"` (commit `.sim/`, default) or `"local"` (adds `.sim/` to `.git/info/exclude`, never touching `.gitignore`).
    - `sync_targets`: relative instruction file paths (`["AGENTS.md"]` default; also e.g. `"CLAUDE.md"`, `"GEMINI.md"`), each updated via fenced `<!-- SIM:START --> ... <!-- SIM:END -->` blocks.
 
-After syncing targets, `init` runs a read-only `checkTools` check and emits a non-fatal warning if `tools_dir` already contains undocumented scripts. In agent sessions, `/sim init` follows up with a read-only onboarding audit (§8)—stopping immediately on empty repos, or presenting a reviewable import + tool-documentation plan on existing repos.
+After syncing targets, `init` runs a read-only `checkTools` check and emits a non-fatal warning if `tools_dir` already contains undocumented scripts. In agent sessions, `/sim init` follows up with a read-only onboarding audit (§8) and presents a reviewable import + tool-documentation plan when existing history or undocumented scripts are found.
 
 ---
 
@@ -156,7 +156,7 @@ Strictly stores **evaluated attempts** grouped by problem (`P#`), matching Appen
 3. **Concise by construction:** `what` (what was tried and why) and `observed` are required 1–2 sentence summaries; `predicted` is optional (all soft-warn > 280 chars). Raw logs, diffs, and traces live as path pointers in `evidence[]`.
 4. **Ergonomic `reverted` defaults:** `verdict === "falsified"` defaults `reverted: true` (opt out via `reverted: false` / `--no-reverted`); `partial`, `fixed`, and `regressed` default `reverted: false` (opt in via `reverted: true` / `--reverted`).
 5. **Deterministic dedup & `aliases`:** Logging or importing a normalized duplicate name reuses the existing `P#`. `merge P4 P1` merges attempts chronologically and maps `"P4": "P1"` in `aliases`.
-6. **Optional audit provenance:** `harness` and `model` are optional free-form strings (never required, omitted from compact briefings, shown in `show`).
+6. **Optional audit provenance:** `harness` and `model` are optional free-form strings (omitted from compact briefings, shown in `show`).
 7. **Advisory multi-agent locking (`.sim/.lock`):** All mutating operations across MCP, DSH, and CLI (`init`, `log`, `archive`, `unarchive`, `merge`, `import`, `sync`, and `install_git_hook`) acquire `.sim/.lock` with atomic `O_CREAT | O_EXCL`, jittered retry, timeout, and race-safe stale-lock recovery (dead local PID or expired mtime/age).
 
 ---

@@ -205,21 +205,24 @@ function fileSize(filePath: string): number | null {
  * context every turn (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, plus any configured
  * `cfg.sync_targets`).
  */
-function alwaysOnFiles(root: string, cfg: SimConfig): string[] {
-  const candidates = [
-    path.join(root, "AGENTS.md"),
-    path.join(root, "CLAUDE.md"),
-    path.join(root, "GEMINI.md"),
-    ...cfg.sync_targets.map((targetPath) => path.join(root, path.normalize(targetPath))),
+function alwaysOnFiles(root: string, cfg: SimConfig): Array<{ label: string; real: string }> {
+  const candidates: Array<{ label: string; full: string }> = [
+    { label: "AGENTS.md", full: path.join(root, "AGENTS.md") },
+    { label: "CLAUDE.md", full: path.join(root, "CLAUDE.md") },
+    { label: "GEMINI.md", full: path.join(root, "GEMINI.md") },
+    ...cfg.sync_targets.map((targetPath) => ({
+      label: targetPath,
+      full: path.join(root, path.normalize(targetPath)),
+    })),
   ];
   const seen = new Set<string>();
-  const unique: string[] = [];
-  for (const p of candidates) {
-    if (fileSize(p) === null) continue;
-    const real = realpathSafe(p);
+  const unique: Array<{ label: string; real: string }> = [];
+  for (const { label, full } of candidates) {
+    if (fileSize(full) === null) continue;
+    const real = realpathSafe(full);
     if (!seen.has(real)) {
       seen.add(real);
-      unique.push(real);
+      unique.push({ label, real });
     }
   }
   return unique;
@@ -243,14 +246,16 @@ export function contextWarnings(root: string, cfg: SimConfig): string[] {
     }
   }
 
+  const files = alwaysOnFiles(root, cfg);
   let totalBytes = 0;
-  for (const p of alwaysOnFiles(root, cfg)) {
-    totalBytes += fileSize(p) ?? 0;
+  for (const f of files) {
+    totalBytes += fileSize(f.real) ?? 0;
   }
   const tokens = Math.floor(totalBytes / CHARS_PER_TOKEN);
   if (tokens > CONTEXT_TOKEN_LIMIT) {
+    const names = files.map((f) => f.label).join(", ");
     msgs.push(
-      `Instruction files (AGENTS.md / CLAUDE.md / GEMINI.md) total ~${tokens} tokens ` +
+      `Instruction files (${names}) total ~${tokens} tokens ` +
         `(> ${CONTEXT_TOKEN_LIMIT}): harnesses commonly truncate or demote oversized always-on instruction files ` +
         "to path pointers. Trim them; agents can still pull the briefing via the `sim` MCP tool or `sim summary`.",
     );

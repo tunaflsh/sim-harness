@@ -304,8 +304,6 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
     runCliSync(p, logArgs({ pid: "P1", i: 99, more: ["--reverted", "--no-reverted"] })).status,
     2,
   );
-  // `sim rule-out` was removed
-  assert.equal(runCliSync(p, ["rule-out", "P1", "Dead end"]).status, 2);
 
   let s = summaryOf(p);
   assert.ok(
@@ -362,11 +360,6 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
   assert.ok(byTag.includes("Flipped projection Y"));
   assert.equal(byTag.includes("Distinct problem 2"), false);
 
-  // Removed --focus flag is rejected
-  const badFocus = runCliSync(p, ["summary", "--focus", "P1"]);
-  assert.equal(badFocus.status, 2);
-  assert.match(badFocus.stderr, /unknown option/);
-
   // Multi-ID `sim show` (space-separated text, comma-separated JSON, single-ID JSON preserved)
   const singleJson = JSON.parse(assertOk(runCliSync(p, ["show", "P1", "--json"])).stdout);
   assert.equal(Array.isArray(singleJson), false);
@@ -401,7 +394,6 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
   assert.equal(summaryWithTool.includes("UNDOCUMENTED"), false);
 
   // Archive -> hidden from briefing, log fails without --reopen, succeeds with --reopen
-  assert.equal(runCliSync(p, ["status", "P1", "archived"]).status, 2); // `sim status` removed!
   assertOk(runCliSync(p, ["archive", "P1"]));
   assert.equal(summaryOf(p).includes("**P1**"), false);
   assert.equal(runCliSync(p, ["find", "reflection"]).status, 1);

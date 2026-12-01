@@ -21,6 +21,7 @@ export const VERDICT_MARK: Record<Verdict, string> = {
 const ID_RE = /^\s*[Pp]?\s*(\d+)\s*$/;
 
 export const BRIEFING_TITLE = "## SIM Memory & Project Tools (managed by sim-harness — do not hand-edit)";
+export const SUMMARY_TITLE = "## SIM Memory Briefing";
 export const EXPANDED_HEADING =
   "### Evaluated Problems (DO NOT REPEAT falsified attempts; guard fixed ones from regression)";
 export const INDEX_HEADING = "### Evaluated Problems (index)";
@@ -1199,7 +1200,7 @@ export function renderSummary(
     return idNum(b.id) - idNum(a.id);
   });
 
-  const header = [BRIEFING_TITLE, "", ...buildRules(cfg, false), ""];
+  const header = [SUMMARY_TITLE, "", ...buildRules(cfg, false), ""];
 
   const fullLines = [...header, EXPANDED_HEADING];
   if (visible.length > 0) {

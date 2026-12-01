@@ -186,7 +186,7 @@ test("contextWarnings checks UTF-8 bytes, peer instruction files + configured ta
   fs.writeFileSync(path.join(dir, "CLAUDE.md"), "c".repeat(half), "utf8");
   msgs = sync.contextWarnings(dir, noTargetsCfg);
   assert.equal(msgs.length, 1);
-  assert.ok(msgs[0].includes("Instruction files (AGENTS.md / CLAUDE.md / GEMINI.md) total ~"));
+  assert.ok(msgs[0].includes("Instruction files (AGENTS.md, CLAUDE.md) total ~"));
   assert.equal(msgs[0].includes("rules"), false);
   assert.equal(msgs[0].includes("Antigravity"), false);
 
@@ -198,7 +198,9 @@ test("contextWarnings checks UTF-8 bytes, peer instruction files + configured ta
   fs.writeFileSync(customFile, "b".repeat(half), "utf8");
   const customCfg = { ...cfg, sync_targets: ["docs/INSTRUCTIONS.md"] };
   msgs = sync.contextWarnings(dir, customCfg);
-  assert.ok(msgs.some((m) => m.includes("total ~") && m.includes("20000")));
+  assert.ok(
+    msgs.some((m) => m.includes("Instruction files (AGENTS.md, docs/INSTRUCTIONS.md) total ~") && m.includes("20000")),
+  );
 
   // Arbitrary markdown files outside peer instruction files and sync_targets are not scanned
   fs.unlinkSync(agents);
