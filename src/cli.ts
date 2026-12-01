@@ -21,22 +21,20 @@ import {
   withProjectLock,
   writeConfig,
   type SimConfig,
-  type SyncTarget,
 } from "./config.js";
 import {
   archiveProblem,
-  canonicalId,
   find,
-  getProblem,
   importBatch,
   loadLedger,
   logAttempt,
   merge,
   newLedger,
   renderFind,
-  renderShow,
+  renderShowMany,
   renderSummary,
   resolveId,
+  resolveShowIds,
   saveLedger,
   unarchiveProblem,
   VERDICTS,
@@ -84,8 +82,8 @@ Commands:
   unarchive          Restore an archived P# back to the briefing
   merge              Merge duplicate problem SRC into DST
   import             Atomically validate, deduplicate, and bulk-import a JSON batch
-  summary            Print the full agent-first briefing (pull path)
-  show               Show full history of one problem
+  summary            Print the SIM briefing of evaluated problems
+  show               Show full history of one or more problems
   find               Search problems and attempts
   check-tools        Verify scripts in tools_dir have matching SKILL.md docs
   install-git-hook   Idempotently install staged tool-gate pre-commit hook
@@ -104,9 +102,9 @@ const COMMAND_HELP: Record<string, string> = {
   --tools-dir DIR             Tools directory ('' disables the tool gate)
   --skills-dir DIR            Skills directory (default: .agents/skills)
   --tool-gate-mode MODE       enforce | warn | off
-  --summary-budget-chars N    Soft budget for Push-Index compression (default: 16000)
+  --summary-budget-chars N    Char budget before switching to 1-line index (default: 16000)
   --vcs-mode MODE             tracked | local
-  --sync-target PATH[:MODE]   Repeatable; MODE is fenced (default) or standalone
+  --sync-target PATH          Repeatable; relative instruction file path (default: AGENTS.md)
   -i, --interactive           Ask the 4 tailoring questions (requires a TTY)
   --force                     Reset config to defaults (+flags); ledger is kept
 `,
@@ -123,9 +121,9 @@ const COMMAND_HELP: Record<string, string> = {
 `,
   import: `Usage: sim import <batch.json | -> [--dry-run] [--archive-resolved] [--json]
 `,
-  summary: `Usage: sim summary [--focus P#] [--tag TAG] [--budget N]
+  summary: `Usage: sim summary [--tag TAG] [--budget N]
 `,
-  show: `Usage: sim show <P#> [--json]
+  show: `Usage: sim show <P#> [P# ...] [--json]
 `,
   find: `Usage: sim find [query...] [--tag TAG] [--verdict V] [--include-archived] [--json]
 `,
@@ -161,18 +159,6 @@ function parseIntStrict(raw: string, flag: string): number {
     throw new UsageError(`${flag} must be an integer, got ${JSON.stringify(raw)}`);
   }
   return Number.parseInt(raw.trim(), 10);
-}
-
-function parseTarget(spec: string): SyncTarget {
-  const trimmed = spec.trim();
-  const idx = trimmed.lastIndexOf(":");
-  if (idx !== -1) {
-    const mode = trimmed.slice(idx + 1);
-    if (!mode.includes("/") && !mode.includes("\\")) {
-      return { path: trimmed.slice(0, idx).trim(), mode: mode.trim() as SyncTarget["mode"] };
-    }
-  }
-  return { path: trimmed, mode: "fenced" };
 }
 
 function projectRoot(projectArg: string | undefined, cwd: string): string {
@@ -392,10 +378,9 @@ async function interactiveInit(io: CliIO, cfg: SimConfig): Promise<SimConfig> {
       cfg.vcs_mode,
     )) as SimConfig["vcs_mode"];
 
-    const defaultTargets = cfg.sync_targets.map((t) => `${t.path}:${t.mode}`).join(",") || "none";
-    const targetsStr = await ask("4b. Sync targets (comma-separated path[:fenced|standalone], or 'none')", defaultTargets);
-    cfg.sync_targets =
-      targetsStr.toLowerCase() === "none" ? [] : splitCsv([targetsStr]).map((t) => parseTarget(t));
+    const defaultTargets = cfg.sync_targets.join(",") || "none";
+    const targetsStr = await ask("4b. Sync targets (comma-separated relative file paths, or 'none')", defaultTargets);
+    cfg.sync_targets = targetsStr.toLowerCase() === "none" ? [] : splitCsv([targetsStr]);
 
     return cfg;
   } finally {
@@ -441,7 +426,7 @@ async function cmdInit(args: string[], globalProject: string | undefined, io: Cl
       ...base,
       meta_fields: [...base.meta_fields],
       tools_ignore: [...base.tools_ignore],
-      sync_targets: base.sync_targets.map((t) => ({ ...t })),
+      sync_targets: [...base.sync_targets],
     };
     if (parsed.flags["project-name"] !== undefined) {
       cfg.project = parsed.flags["project-name"] as string;
@@ -473,7 +458,7 @@ async function cmdInit(args: string[], globalProject: string | undefined, io: Cl
       cfg.vcs_mode = mode as SimConfig["vcs_mode"];
     }
     if (parsed.flags["sync-target"] !== undefined) {
-      cfg.sync_targets = (parsed.flags["sync-target"] as string[]).map(parseTarget);
+      cfg.sync_targets = [...(parsed.flags["sync-target"] as string[])];
     }
     return cfg;
   };
@@ -798,7 +783,7 @@ async function cmdSync(args: string[], globalProject: string | undefined, io: Cl
 async function cmdSummary(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
   const parsed = parseSubArgs(args, {
     strings: new Set(["budget"]),
-    repeatableStrings: new Set(["focus", "tag"]),
+    repeatableStrings: new Set(["tag"]),
   });
   if (parsed.help) {
     io.stdout(COMMAND_HELP.summary);
@@ -821,7 +806,6 @@ async function cmdSummary(args: string[], globalProject: string | undefined, io:
   const ledger = loadLedger(root);
   io.stdout(
     renderSummary(ledger, cfg, {
-      focus: splitCsv((parsed.flags.focus as string[] | undefined) ?? []),
       tags: splitCsv((parsed.flags.tag as string[] | undefined) ?? []),
       budget,
     }),
@@ -837,22 +821,22 @@ async function cmdShow(args: string[], globalProject: string | undefined, io: Cl
     io.stdout(COMMAND_HELP.show);
     return 0;
   }
-  if (parsed.positionals.length !== 1) {
-    throw new UsageError("usage: sim show <P#> [--json]");
+  if (parsed.positionals.length === 0) {
+    throw new UsageError("usage: sim show <P#> [P# ...] [--json]");
   }
-  const [pid] = parsed.positionals;
+  const rawTokens = splitCsv(parsed.positionals);
+  if (rawTokens.length === 0) {
+    throw new UsageError("usage: sim show <P#> [P# ...] [--json]");
+  }
   const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
   const ledger = loadLedger(root);
-  const p = getProblem(ledger, pid);
+  const { tokens, entries } = resolveShowIds(ledger, rawTokens);
   if (parsed.flags.json) {
-    printLine(io, JSON.stringify(p, null, 2));
+    const out = tokens.length === 1 ? entries[0].problem : entries.map((e) => e.problem);
+    printLine(io, JSON.stringify(out, null, 2));
     return 0;
   }
-  const asked = canonicalId(pid);
-  if (asked !== p.id) {
-    printLine(io, `(${asked} is an alias of ${p.id})`);
-  }
-  io.stdout(renderShow(ledger, p));
+  io.stdout(renderShowMany(ledger, entries));
   return 0;
 }
 

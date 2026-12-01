@@ -20,22 +20,20 @@ import {
   withProjectLock,
   writeConfig,
   type SimConfig,
-  type SyncTarget,
 } from "./config.js";
 import {
   archiveProblem,
-  canonicalId,
   find,
-  getProblem,
   importBatch,
   loadLedger,
   logAttempt,
   merge,
   newLedger,
   renderFind,
-  renderShow,
+  renderShowMany,
   renderSummary,
   resolveId,
+  resolveShowIds,
   saveLedger,
   unarchiveProblem,
   VERDICTS,
@@ -80,7 +78,11 @@ export const SIM_TOOL_INPUT_SCHEMA = {
       description: "Workspace/project directory (defaults to process.cwd()).",
     },
     // Shared identifiers & log fields
-    id: { type: "string", description: "Problem ID (P#, follows aliases) for log/show/archive/unarchive." },
+    id: {
+      type: "string",
+      description:
+        'Problem ID (P#, follows aliases) for log/show/archive/unarchive; show also accepts comma-separated IDs (e.g. "P1,P3").',
+    },
     name: { type: "string", description: "Problem title for log (reuses normalized match or creates P#)." },
     what: { type: "string", description: "What was tried and why (required for log)." },
     observed: { type: "string", description: "Observed outcome (required for log)." },
@@ -97,7 +99,7 @@ export const SIM_TOOL_INPUT_SCHEMA = {
     reopen: { type: "boolean", description: "Unarchive an archived problem when logging against it." },
     files: { type: "array", items: { type: "string" }, description: "Modified/inspected files (log)." },
     evidence: { type: "array", items: { type: "string" }, description: "Paths to logs/diffs/captures (log)." },
-    tags: { type: "array", items: { type: "string" }, description: "Tags (log, summary, find)." },
+    tags: { type: "array", items: { type: "string" }, description: "Tags to attach (log) or filter by (summary, find)." },
     meta: {
       type: "object",
       additionalProperties: { type: "string" },
@@ -106,8 +108,7 @@ export const SIM_TOOL_INPUT_SCHEMA = {
     harness: { type: "string", description: "Optional harness audit tag (log)." },
     model: { type: "string", description: "Optional model audit tag (log)." },
     // summary / show / find
-    focus: { type: "array", items: { type: "string" }, description: "Problem IDs to expand first (summary)." },
-    budget: { type: "integer", description: "Soft char budget override (summary)." },
+    budget: { type: "integer", description: "Char budget override before summary switches to 1-line index (summary)." },
     query: { type: "string", description: "Search query terms (find)." },
     verdicts: { type: "array", items: { type: "string", enum: [...VERDICTS] }, description: "Filter verdicts (find)." },
     include_archived: { type: "boolean", description: "Include archived problems (find)." },
@@ -229,27 +230,6 @@ function asOptionalMeta(obj: Record<string, unknown>, key: string): Record<strin
   return out;
 }
 
-function parseTargetSpec(spec: unknown): SyncTarget {
-  if (typeof spec === "string") {
-    const trimmed = spec.trim();
-    const idx = trimmed.lastIndexOf(":");
-    if (idx !== -1) {
-      const mode = trimmed.slice(idx + 1);
-      if (!mode.includes("/") && !mode.includes("\\")) {
-        return { path: trimmed.slice(0, idx).trim(), mode: mode.trim() as SyncTarget["mode"] };
-      }
-    }
-    return { path: trimmed, mode: "fenced" };
-  }
-  if (isPlainObject(spec) && typeof spec.path === "string") {
-    return {
-      path: spec.path,
-      mode: (spec.mode === undefined ? "fenced" : spec.mode) as SyncTarget["mode"],
-    };
-  }
-  throw new SimError("each sync_targets entry must be a 'path[:mode]' string or { path, mode } object");
-}
-
 function resolveStartCwd(args: Record<string, unknown>, defaultCwd?: string): string {
   const raw = asOptionalString(args, "cwd");
   return path.resolve(raw && raw.trim() ? raw : defaultCwd ?? process.cwd());
@@ -281,7 +261,7 @@ const SCHEMA_KEYS: ReadonlySet<string> = new Set(Object.keys(SIM_TOOL_INPUT_SCHE
 
 const ALLOWED_ACTION_KEYS: Record<SimAction, ReadonlySet<string>> = {
   init: new Set(["action", "cwd", "config"]),
-  summary: new Set(["action", "cwd", "focus", "tags", "budget"]),
+  summary: new Set(["action", "cwd", "tags", "budget"]),
   log: new Set([
     "action",
     "cwd",
@@ -373,7 +353,7 @@ export async function executeSimTool(
             ...base,
             meta_fields: [...base.meta_fields],
             tools_ignore: [...base.tools_ignore],
-            sync_targets: base.sync_targets.map((t) => ({ ...t })),
+            sync_targets: [...base.sync_targets],
           };
           const projectName = asOptionalString(initOpts, "project_name");
           if (projectName !== undefined) cfg.project = projectName;
@@ -400,10 +380,10 @@ export async function executeSimTool(
             cfg.vcs_mode = vcsMode as SimConfig["vcs_mode"];
           }
           if (initOpts.sync_targets !== undefined && initOpts.sync_targets !== null) {
-            if (!Array.isArray(initOpts.sync_targets)) {
-              throw new SimError("'sync_targets' must be a list");
+            if (!Array.isArray(initOpts.sync_targets) || !initOpts.sync_targets.every((s) => typeof s === "string")) {
+              throw new SimError("'sync_targets' must be a list of relative file path strings");
             }
-            cfg.sync_targets = initOpts.sync_targets.map(parseTargetSpec);
+            cfg.sync_targets = [...initOpts.sync_targets];
           }
           return cfg;
         };
@@ -464,11 +444,10 @@ export async function executeSimTool(
       case "summary": {
         const root = requireProjectRoot(cwd);
         const budget = asOptionalInt(rawArgs, "budget");
-        const focus = asOptionalStringArray(rawArgs, "focus") ?? [];
         const tags = asOptionalStringArray(rawArgs, "tags") ?? [];
         const cfg = loadConfig(root);
         const ledger = loadLedger(root);
-        const text = renderSummary(ledger, cfg, { focus, tags, budget });
+        const text = renderSummary(ledger, cfg, { tags, budget });
         return { text: text.trimEnd() };
       }
 
@@ -534,13 +513,15 @@ export async function executeSimTool(
         const pid = asRequiredString(rawArgs, "id");
         const asJson = asOptionalBoolean(rawArgs, "json") ?? false;
         const ledger = loadLedger(root);
-        const problem = getProblem(ledger, pid);
-        if (asJson) {
-          return { text: JSON.stringify(problem, null, 2) };
+        const { tokens, entries } = resolveShowIds(ledger, [pid]);
+        if (tokens.length === 0) {
+          throw new SimError("'id' must contain at least one problem ID");
         }
-        const asked = canonicalId(pid);
-        const prefix = asked !== problem.id ? `(${asked} is an alias of ${problem.id})\n` : "";
-        return { text: (prefix + renderShow(ledger, problem)).trimEnd() };
+        if (asJson) {
+          const out = tokens.length === 1 ? entries[0].problem : entries.map((e) => e.problem);
+          return { text: JSON.stringify(out, null, 2) };
+        }
+        return { text: renderShowMany(ledger, entries).trimEnd() };
       }
 
       case "find": {

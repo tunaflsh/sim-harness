@@ -4,8 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 
-import { defaultConfig, loadConfig, SimError, validateConfig, writeConfig } from "../src/config.js";
-import { renderStaticPointer } from "../src/ledger.js";
+import { DEFAULT_SYNC_TARGETS, defaultConfig, loadConfig, SimError, validateConfig, writeConfig } from "../src/config.js";
 import * as sync from "../src/sync.js";
 import {
   assertOk,
@@ -69,9 +68,10 @@ test("applyFenced appends, replaces in-place, preserves CRLF, ignores code fence
 
 // --------------------------------------------------------------------------- targets on disk
 
-test("sync creates, updates, preserves prose byte-for-byte, writes through symlinks, and protects standalone files", (t) => {
+test("sync creates, updates, preserves prose byte-for-byte, writes through symlinks, and uses plain string sync_targets", (t) => {
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
+  assert.deepEqual(DEFAULT_SYNC_TARGETS, ["AGENTS.md"]);
   writeConfig(dir, defaultConfig("demo"));
 
   assert.deepEqual(sync.syncAll(dir), [["AGENTS.md", "created"]]);
@@ -84,55 +84,28 @@ test("sync creates, updates, preserves prose byte-for-byte, writes through symli
   assert.deepEqual(sync.syncAll(dir), [["AGENTS.md", "unchanged"]]);
   assert.deepEqual(fs.readFileSync(agents), bytes);
 
-  // Standalone target & refusal to clobber unmanaged file
+  // Multiple plain-string targets + canonical normalization & deduplication regardless of order
   const cfg = loadConfig(dir);
-  cfg.sync_targets = [
-    { path: "AGENTS.md", mode: "fenced" },
-    { path: ".agents/rules/sim-harness.md", mode: "standalone" },
-    { path: "CLAUDE.md", mode: "fenced" },
-  ];
-  writeConfig(dir, cfg);
-  const res = Object.fromEntries(sync.syncAll(dir, cfg));
+  cfg.sync_targets = ["./AGENTS.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md"];
+  const saved = writeConfig(dir, cfg);
+  assert.deepEqual(saved.sync_targets, ["AGENTS.md", "CLAUDE.md", "GEMINI.md"]);
+  assert.deepEqual(validateConfig({ sync_targets: ["docs//AGENTS.md", "docs/./AGENTS.md"] }).sync_targets, [
+    "docs/AGENTS.md",
+  ]);
+  const res = Object.fromEntries(sync.syncAll(dir, saved));
   assert.deepEqual(res, {
     "AGENTS.md": "unchanged",
-    ".agents/rules/sim-harness.md": "created",
     "CLAUDE.md": "created",
+    "GEMINI.md": "created",
   });
-  const rulePath = path.join(dir, ".agents/rules/sim-harness.md");
-  const ruleText = fs.readFileSync(rulePath, "utf8");
-  assert.ok(sync.STANDALONE_NOTE.includes(".sim/config.json"));
-  assert.equal(sync.STANDALONE_NOTE.includes(".sim/ledger.json"), false);
-  assert.ok(ruleText.startsWith("---\ntrigger: always_on\n---\n" + sync.STANDALONE_NOTE + "\n<!-- SIM:START -->\n"));
-
-  // Standalone CRLF preservation: existing CRLF standalone file stays unchanged without rewriting bytes or mtime
-  const crlfRule = ruleText.replace(/\n/g, "\r\n");
-  fs.writeFileSync(rulePath, crlfRule, "utf8");
-  const oldTime = new Date(Date.now() - 60_000);
-  fs.utimesSync(rulePath, oldTime, oldTime);
-  const crlfBefore = fs.statSync(rulePath);
-  const crlfRes = sync.syncTarget(
-    dir,
-    { path: ".agents/rules/sim-harness.md", mode: "standalone" },
-    renderStaticPointer(cfg),
-  );
-  assert.equal(crlfRes, "unchanged");
-  assert.equal(fs.readFileSync(rulePath, "utf8"), crlfRule);
-  assert.equal(fs.statSync(rulePath).mtimeMs, crlfBefore.mtimeMs);
-
-  fs.writeFileSync(path.join(dir, "RULES.md"), "my own rules\n", "utf8");
-  assert.throws(() => sync.syncTarget(dir, { path: "RULES.md", mode: "standalone" }, body()), /not managed/);
-  assert.equal(fs.readFileSync(path.join(dir, "RULES.md"), "utf8"), "my own rules\n");
 
   // Symlink write-through: actually updates target through symlink while preserving the symlink itself
   fs.unlinkSync(path.join(dir, "CLAUDE.md"));
   fs.symlinkSync("AGENTS.md", path.join(dir, "CLAUDE.md"));
   fs.writeFileSync(agents, PROSE_BEFORE + sync.renderBlock("stale-via-symlink") + "\n" + PROSE_AFTER, "utf8");
   const symlinkRes = sync.syncAll(dir, {
-    ...cfg,
-    sync_targets: [
-      { path: "CLAUDE.md", mode: "fenced" },
-      { path: "AGENTS.md", mode: "fenced" },
-    ],
+    ...saved,
+    sync_targets: ["CLAUDE.md", "AGENTS.md"],
   });
   assert.deepEqual(symlinkRes, [
     ["CLAUDE.md", "updated"],
@@ -142,15 +115,12 @@ test("sync creates, updates, preserves prose byte-for-byte, writes through symli
   assert.equal(sync.extractBlock(fs.readFileSync(agents, "utf8"))?.includes("stale-via-symlink"), false);
 });
 
-test("broken target does not block other targets and path escapes are rejected", (t) => {
+test("broken target does not block other targets and invalid sync_targets are rejected", (t) => {
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
   const cfg = writeConfig(dir, {
     ...defaultConfig("demo"),
-    sync_targets: [
-      { path: "CLAUDE.md", mode: "fenced" },
-      { path: "AGENTS.md", mode: "fenced" },
-    ],
+    sync_targets: ["CLAUDE.md", "AGENTS.md"],
   });
   fs.writeFileSync(path.join(dir, "CLAUDE.md"), "<!-- SIM:START -->\nhalf\n", "utf8");
   assert.throws(
@@ -163,15 +133,29 @@ test("broken target does not block other targets and path escapes are rejected",
   );
   assert.ok(sync.extractBlock(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8")) !== null);
 
-  assert.throws(() => sync.syncTarget(dir, { path: "../escape.md", mode: "fenced" }, body()), SimError);
-  for (const bad of ["/etc/passwd", ".", "./", "docs/"]) {
-    assert.throws(() => validateConfig({ sync_targets: [{ path: bad }] }), SimError);
+  for (const bad of [
+    "/etc/passwd",
+    "../escape.md",
+    ".",
+    "./",
+    "docs/",
+    "docs/.",
+    "a/b/.",
+    "C:/AGENTS.md",
+    "C:\\AGENTS.md",
+    "",
+    "   ",
+  ]) {
+    assert.throws(() => validateConfig({ sync_targets: [bad] }), SimError, `validateConfig must reject ${bad}`);
+    assert.throws(() => sync.syncTarget(dir, bad, body()), SimError, `syncTarget must reject ${bad}`);
   }
+  assert.equal(fs.existsSync(path.join(dir, "docs")), false, "rejected directory targets must not create files");
+  assert.throws(() => validateConfig({ sync_targets: [{ path: "AGENTS.md", mode: "fenced" }] }), SimError);
 });
 
-// --------------------------------------------------------------------------- neutral truncation warnings
+// --------------------------------------------------------------------------- instruction-file size warnings
 
-test("neutral contextWarnings checks UTF-8 bytes, peer instruction files, symlink dedup, and rule triggers", (t) => {
+test("contextWarnings checks UTF-8 bytes, peer instruction files + configured targets, symlink dedup, and ignores rules dirs", (t) => {
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
   const cfg = writeConfig(dir, defaultConfig("demo"));
@@ -186,7 +170,7 @@ test("neutral contextWarnings checks UTF-8 bytes, peer instruction files, symlin
   let msgs = sync.contextWarnings(dir, cfg);
   assert.equal(msgs.length, 1);
   assert.ok(msgs[0].includes("AGENTS.md is 27.0 KB (> 24 KB / 24,000 bytes)"));
-  assert.equal(msgs[0].includes("Antigravity"), false); // harness-neutral wording!
+  assert.equal(msgs[0].includes("Antigravity"), false);
   fs.unlinkSync(agents);
 
   // Symlinks between peer files (AGENTS.md / CLAUDE.md / GEMINI.md) are not double-counted
@@ -202,25 +186,28 @@ test("neutral contextWarnings checks UTF-8 bytes, peer instruction files, symlin
   fs.writeFileSync(path.join(dir, "CLAUDE.md"), "c".repeat(half), "utf8");
   msgs = sync.contextWarnings(dir, noTargetsCfg);
   assert.equal(msgs.length, 1);
-  assert.ok(msgs[0].includes("AGENTS.md / CLAUDE.md / GEMINI.md + .agents/rules/*.md"));
+  assert.ok(msgs[0].includes("Instruction files (AGENTS.md / CLAUDE.md / GEMINI.md) total ~"));
+  assert.equal(msgs[0].includes("rules"), false);
   assert.equal(msgs[0].includes("Antigravity"), false);
 
-  // Manual and glob-triggered rules are ignored; nested always_on rules are counted
-  fs.unlinkSync(agents);
+  // Configured custom sync_targets are also counted toward aggregate tokens (deduplicated via realpath)
   fs.unlinkSync(path.join(dir, "CLAUDE.md"));
   fs.unlinkSync(path.join(dir, "GEMINI.md"));
-  const rules = path.join(dir, ".agents", "rules");
-  fs.mkdirSync(rules, { recursive: true });
-  const huge = "x".repeat(sync.CONTEXT_TOKEN_LIMIT * sync.CHARS_PER_TOKEN + 1000);
-  fs.writeFileSync(path.join(rules, "manual.md"), `---\ntrigger: manual\n---\n${huge}`);
-  fs.writeFileSync(path.join(rules, "scoped.md"), `---\ntrigger: glob\nglobs: '*.py'\n---\n${huge}`);
-  assert.deepEqual(sync.contextWarnings(dir, noTargetsCfg), []);
+  const customFile = path.join(dir, "docs", "INSTRUCTIONS.md");
+  fs.mkdirSync(path.dirname(customFile), { recursive: true });
+  fs.writeFileSync(customFile, "b".repeat(half), "utf8");
+  const customCfg = { ...cfg, sync_targets: ["docs/INSTRUCTIONS.md"] };
+  msgs = sync.contextWarnings(dir, customCfg);
+  assert.ok(msgs.some((m) => m.includes("total ~") && m.includes("20000")));
 
-  fs.mkdirSync(path.join(rules, "team"), { recursive: true });
-  fs.writeFileSync(path.join(rules, "team", "always.md"), `---\ntrigger: always_on\n---\n${huge}`);
-  msgs = sync.contextWarnings(dir, noTargetsCfg);
-  assert.equal(msgs.length, 1);
-  assert.ok(msgs[0].includes("20000") || msgs[0].includes("20,000"));
+  // Arbitrary markdown files outside peer instruction files and sync_targets are not scanned
+  fs.unlinkSync(agents);
+  fs.unlinkSync(customFile);
+  const strayRules = path.join(dir, ".agents", "rules");
+  fs.mkdirSync(strayRules, { recursive: true });
+  const huge = "x".repeat(sync.CONTEXT_TOKEN_LIMIT * sync.CHARS_PER_TOKEN + 1000);
+  fs.writeFileSync(path.join(strayRules, "always.md"), `---\ntrigger: always_on\n---\n${huge}`);
+  assert.deepEqual(sync.contextWarnings(dir, noTargetsCfg), []);
 });
 
 // --------------------------------------------------------------------------- VCS mode

@@ -124,6 +124,13 @@ test("skills/sim/SKILL.md validates and documents native sim MCP tool + CLI", ()
     checkSection.includes("available skills") && checkSection.includes("tools_dir"),
     "## /sim check should refer to available skills and tools_dir",
   );
+  assert.ok(
+    checkSection.includes("prefix cache") && checkSection.includes("wave boundary"),
+    "## /sim check should document deferred SKILL.md updates for prompt-cache preservation",
+  );
+  assert.equal(body.includes(":fenced"), false, "SKILL.md should not reference :fenced mode");
+  assert.equal(body.includes("AGENTS.md:fenced"), false, "SKILL.md should not reference AGENTS.md:fenced");
+  assert.ok(body.includes("sim show P1 P3"));
   assert.ok(body.includes("sim import"));
   assert.ok(body.includes("sim install-git-hook"));
   assert.ok(body.includes("sim check-tools --staged"));
@@ -201,6 +208,7 @@ test("Cordis/DSH apply() registers skills, sim tool, /sim command, and MCP fallb
   assert.equal(fallbackCmds.length, 1);
 
   // Every DSH tool parameter has a valid type and every array parameter includes items
+  assert.equal("focus" in registeredTools[0].parameters, false, "DSH tool must not expose removed 'focus' param");
   for (const [key, param] of Object.entries(registeredTools[0].parameters)) {
     assert.ok(typeof param.type === "string" && param.type.length > 0, `DSH param '${key}' missing type`);
     if (param.type === "array") {

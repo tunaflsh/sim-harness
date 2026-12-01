@@ -2,7 +2,7 @@
 
 > **Inspired by:** Self-Improvement Memory (SIM) from Yu et al., *Self-Improvement Memory Enables Continual Recursive Self-Improvement* ([arXiv:2611.18856](https://arxiv.org/pdf/2611.18856), Nov 2026).
 
-Self-Improvement Memory for coding agents — works standalone (CLI + zero-dependency stdio MCP server) and as an Antigravity / DSH plugin.
+Self-Improvement Memory for coding agents — works directly (CLI + zero-dependency stdio MCP server) and as an Antigravity / DSH plugin.
 
 Long-running, multi-session, and multi-agent coding runs hit two recurring failure modes:
 1. **Repeating falsified hypotheses & regressing past fixes** — chronological Git history grows unnavigable, and fresh agents rarely check it before retrying dead ends.
@@ -16,12 +16,12 @@ Long-running, multi-session, and multi-agent coding runs hit two recurring failu
 
 - **Problem-grouped experiment memory:** Records tested attempts in `.sim/ledger.json` (grouped by problem ID with `what` was tried, `observed` outcome, `verdict`, optional `predicted`, and path pointers to logs/captures). `falsified` attempts default `reverted: true` (opt out with `--no-reverted` / `reverted: false`).
 - **Native single-tool MCP server (`sim`):** Zero-dependency JSON-RPC 2.0 stdio MCP server (`src/mcp.ts` → `dist/mcp.js`) exposing one compact `sim` tool (`init`, `summary`, `log`, `show`, `find`, `archive`, `unarchive`, `merge`, `import`, `check_tools`, `install_git_hook`, `sync`) with `init` options grouped under `config` to keep system-prompt schema overhead low and explicit workspace `cwd` support. Agents prefer calling `sim` natively when available; the CLI remains the human + Git `pre-commit` surface.
-- **Prompt-cache-friendly static pointer:** Editing always-on instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/rules/`) mid-session invalidates the LLM input prompt cache. `sim init` writes a **100% static** pointer block telling agents to pull the briefing—so ledger writes and tool checks never touch instruction files or bust your cache.
-- **Compact Push-Index + Pull-Detail briefings:** `sim summary` renders every non-archived problem in full while within `summary_budget_chars` (default `16000`, matching a full ~10–15 problem SIM / ~4k tokens); beyond that, top-ranked problems (`--focus` → `--tag` → most recently updated) expand and all remaining ones compress to 1-line index entries (`sim show P#` pulls full history).
+- **Prompt-cache-friendly static pointer:** Editing always-on instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) mid-session invalidates the LLM input prompt cache. `sim init` writes a **100% static** pointer block telling agents to pull the briefing—so ledger writes and tool checks never touch instruction files or bust your cache.
+- **Predictable full or 1-line index briefings:** `sim summary` renders every non-archived problem in full while within `summary_budget_chars` (default `16000`, ~4k tokens); when the full briefing exceeds the budget, it renders every visible problem as a 1-line index entry (`sim show P1 P3` or MCP `id: "P1,P3"` pulls full histories in one call, and `--tag` / `tags` filters to matching problems).
 - **Explicit archiving:** Problems stay visible with their verdict counts (`2 falsified, 1 fixed`) until explicitly archived (`sim archive P#` / `sim unarchive P#`). Logging against an archived problem is blocked unless `--reopen` is passed.
 - **Multi-agent safe:** All writes across MCP, DSH, and CLI coordinate through `.sim/.lock` (with retry, timeout, and stale-lock recovery) so parallel agents never clobber problem IDs or `ledger.json`.
-- **Automatic tool documentation (`tools/` → `SKILL.md`):** Keeps reusable project scripts natively discoverable in your agent's skill list by requiring every script in `tools/` to have a matching `.agents/skills/<name>/SKILL.md` (so `summary` stays ledger-only without duplicating tool context). `check_tools` and `sim install-git-hook` own this gate (checking only staged files in `.git/hooks/pre-commit` with the bundled `dist/cli.js` fallback), and `init` emits a non-fatal warning if existing scripts lack `SKILL.md`.
-- **Unified setup & onboarding:** `/sim init` configures `.sim/` and always runs a read-only onboarding audit—stopping immediately on empty repos, or distilling existing Git history, notes, and scattered helper scripts into a clean ledger (`sim import <batch.json> --dry-run`) and skill set after user approval.
+- **Automatic tool documentation (`tools/` → `SKILL.md`):** Keeps reusable project scripts natively discoverable in your agent's skill list by requiring every script in `tools/` to have a matching `.agents/skills/<name>/SKILL.md`. `check_tools` and `sim install-git-hook` own this gate (checking only staged files in `.git/hooks/pre-commit` with the bundled `dist/cli.js` fallback), and `init` emits a non-fatal warning if existing scripts lack `SKILL.md`.
+- **Setup & onboarding:** `/sim init` configures `.sim/` and runs a read-only onboarding audit—stopping immediately on empty repos, or distilling existing Git history, notes, and scattered helper scripts into a clean ledger (`sim import <batch.json> --dry-run`) and skill set after user approval.
 
 ---
 
@@ -82,13 +82,15 @@ pnpm install && pnpm run build && pnpm link --global
 
 ## Quickstart
 
-### New project
+### Initialize a project
 
 ```bash
 cd my-project
 sim init                                   # or call MCP sim { action: "init", cwd: "." }
 sim install-git-hook                       # enforce SKILL.md on staged tools/ commits
 ```
+
+In an agent session, run **`/sim init`** for both new and existing repositories: it configures `.sim/`, runs a read-only onboarding audit (stopping immediately on empty repos), and—when prior Git history, notes, or undocumented/duplicate scripts exist—proposes a dry-run validated `sim import` batch and missing `.agents/skills/<name>/SKILL.md` files for your approval.
 
 ### Recording & reading attempts
 
@@ -107,18 +109,14 @@ sim log --id P1 \
 
 # Pull briefings & inspect history
 sim summary                                # agents prefer MCP sim { action: "summary", cwd }
-sim summary --focus P1                     # expand a specific problem
-sim show P1                                # full history + evidence paths
+sim summary --tag db                       # filter briefing to matching tag(s)
+sim show P1 P2                             # full history for one or more problems (or P1,P2)
 sim find "rwlock" --include-archived       # search across all problems (including archived)
 
 # Retire settled problems from the default briefing
 sim archive P1
 sim log --id P1 --reopen ...               # explicitly reopen if it regresses later
 ```
-
-### Existing project with prior logs or scripts
-
-Run **`/sim init`** in your agent session (or build a `batch.json` and preview with `sim import batch.json --dry-run [--archive-resolved]`). After configuring `.sim/`, `/sim init` runs a read-only onboarding audit—mining existing Git history/notes into evaluated attempts, reporting duplicate or undocumented scripts for consolidation, and generating missing `.agents/skills/<name>/SKILL.md` files after your approval (and stopping immediately on empty repos).
 
 ---
 
@@ -144,8 +142,8 @@ All 12 operations are exposed via the single `sim` MCP tool (`action` + `cwd`) a
 | `archive` / `unarchive` | `archive P#` / `unarchive P#` | Hide or restore a problem in default briefings. |
 | `merge` | `merge SRC DST` | Merge duplicate problems chronologically and record alias `SRC -> DST`. |
 | `import` | `import <file\|-> [--dry-run] [--archive-resolved] [--json]` | Atomically validate, deduplicate, and bulk-import problems and attempts. |
-| `summary` | `summary [--focus P#] [--tag t] [--budget N]` | Print the authoritative ledger-only agent-first briefing (evaluated problems). |
-| `show` | `show P# [--json]` | Print full attempt history, files, evidence paths, and optional provenance. |
+| `summary` | `summary [--tag t] [--budget N]` | Print the SIM briefing of evaluated problems (all-full if within budget, otherwise a 1-line index of all visible problems). |
+| `show` | `show P# [P# ...] [--json]` | Print full attempt history, files, evidence paths, and optional provenance for one or more problems (MCP `id` also accepts `"P1,P3"`). |
 | `find` | `find [query] [--tag] [--verdict] [--include-archived] [--json]` | Search problems and attempts (CLI exits `1` when nothing matches). |
 | `check_tools` | `check-tools [--staged] [--json] [--strict]` | Verify scripts in `tools_dir` have valid `SKILL.md` frontmatter (`--staged` checks only staged files via `git diff --cached`). |
 | `install_git_hook` | `install-git-hook` | Idempotently insert staged tool check (with bundled `dist/cli.js` fallback) into `.git/hooks/pre-commit`, preserving existing shell hooks. |

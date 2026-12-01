@@ -5,11 +5,10 @@ export type Verdict = (typeof VERDICTS)[number];
 export declare const REQUIRED_TEXT_FIELDS: readonly ["what", "observed"];
 export declare const SOFT_LIMIT_CHARS = 280;
 export declare const BRIEFING_FIELD_LIMIT = 240;
-export declare const OVERFLOW_MAX_ATTEMPTS = 5;
 export declare const VERDICT_MARK: Record<Verdict, string>;
 export declare const BRIEFING_TITLE = "## SIM Memory & Project Tools (managed by sim-harness \u2014 do not hand-edit)";
 export declare const EXPANDED_HEADING = "### Evaluated Problems (DO NOT REPEAT falsified attempts; guard fixed ones from regression)";
-export declare const INDEX_HEADING = "### Other Tracked Problems (index \u2014 call `sim` show or run `sim show <P#>` before editing)";
+export declare const INDEX_HEADING = "### Evaluated Problems (index)";
 export declare const PULL_RULE: string;
 export interface Attempt {
     attempt: number;
@@ -71,7 +70,6 @@ export interface LogResult {
     warnings: string[];
 }
 export interface SummaryOptions {
-    focus?: string[];
     tags?: string[];
     budget?: number;
 }
@@ -143,14 +141,25 @@ export declare function importBatch(ledger: Ledger, rawBatch: unknown, options?:
 export declare function find(ledger: Ledger, query?: string, options?: FindOptions): FindMatch[];
 export declare function verdictCounts(problem: Problem): string;
 export declare function headerBracket(problem: Problem): string;
-export declare function renderExpanded(problem: Problem, maxAttempts?: number | null): string[];
+export declare function renderExpanded(problem: Problem): string[];
 export declare function renderIndex(problem: Problem): string;
 export declare function renderStaticPointer(cfg: SimConfig): string;
 /**
- * Agent-first pulled briefing. All non-archived problems are ranked equally by:
- *   `--focus` -> `--tag` -> most recently updated (`updated_at`) -> highest id.
- * Renders in full if it fits `budget`; otherwise Push-Index + Pull-Detail compression.
+ * Agent-first pulled briefing of non-archived evaluated problems.
+ * Optional `tags` filters to problems matching any requested tag (case-insensitive).
+ * Sorted deterministically by `updated_at` descending, then `idNum` descending.
+ * Renders all visible problems in full if within `budget`; otherwise renders all
+ * visible problems as 1-line index entries with a brief note.
  */
 export declare function renderSummary(ledger: Ledger, cfg: SimConfig, options?: SummaryOptions): string;
+export interface ShowEntry {
+    asked: string;
+    problem: Problem;
+}
+export declare function resolveShowIds(ledger: Ledger, rawIds: string[]): {
+    tokens: string[];
+    entries: ShowEntry[];
+};
+export declare function renderShowMany(ledger: Ledger, entries: ShowEntry[]): string;
 export declare function renderShow(ledger: Ledger, problem: Problem): string;
 export declare function renderFind(results: FindMatch[]): string;

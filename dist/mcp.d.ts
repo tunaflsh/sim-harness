@@ -17,7 +17,7 @@ export declare const SIM_TOOL_INPUT_SCHEMA: {
         };
         readonly id: {
             readonly type: "string";
-            readonly description: "Problem ID (P#, follows aliases) for log/show/archive/unarchive.";
+            readonly description: "Problem ID (P#, follows aliases) for log/show/archive/unarchive; show also accepts comma-separated IDs (e.g. \"P1,P3\").";
         };
         readonly name: {
             readonly type: "string";
@@ -67,7 +67,7 @@ export declare const SIM_TOOL_INPUT_SCHEMA: {
             readonly items: {
                 readonly type: "string";
             };
-            readonly description: "Tags (log, summary, find).";
+            readonly description: "Tags to attach (log) or filter by (summary, find).";
         };
         readonly meta: {
             readonly type: "object";
@@ -84,16 +84,9 @@ export declare const SIM_TOOL_INPUT_SCHEMA: {
             readonly type: "string";
             readonly description: "Optional model audit tag (log).";
         };
-        readonly focus: {
-            readonly type: "array";
-            readonly items: {
-                readonly type: "string";
-            };
-            readonly description: "Problem IDs to expand first (summary).";
-        };
         readonly budget: {
             readonly type: "integer";
-            readonly description: "Soft char budget override (summary).";
+            readonly description: "Char budget override before summary switches to 1-line index (summary).";
         };
         readonly query: {
             readonly type: "string";
@@ -179,7 +172,7 @@ export declare const SIM_TOOL_DEFINITION: {
             };
             readonly id: {
                 readonly type: "string";
-                readonly description: "Problem ID (P#, follows aliases) for log/show/archive/unarchive.";
+                readonly description: "Problem ID (P#, follows aliases) for log/show/archive/unarchive; show also accepts comma-separated IDs (e.g. \"P1,P3\").";
             };
             readonly name: {
                 readonly type: "string";
@@ -229,7 +222,7 @@ export declare const SIM_TOOL_DEFINITION: {
                 readonly items: {
                     readonly type: "string";
                 };
-                readonly description: "Tags (log, summary, find).";
+                readonly description: "Tags to attach (log) or filter by (summary, find).";
             };
             readonly meta: {
                 readonly type: "object";
@@ -246,16 +239,9 @@ export declare const SIM_TOOL_DEFINITION: {
                 readonly type: "string";
                 readonly description: "Optional model audit tag (log).";
             };
-            readonly focus: {
-                readonly type: "array";
-                readonly items: {
-                    readonly type: "string";
-                };
-                readonly description: "Problem IDs to expand first (summary).";
-            };
             readonly budget: {
                 readonly type: "integer";
-                readonly description: "Soft char budget override (summary).";
+                readonly description: "Char budget override before summary switches to 1-line index (summary).";
             };
             readonly query: {
                 readonly type: "string";

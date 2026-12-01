@@ -10,7 +10,6 @@ export type Verdict = (typeof VERDICTS)[number];
 export const REQUIRED_TEXT_FIELDS = ["what", "observed"] as const;
 export const SOFT_LIMIT_CHARS = 280;
 export const BRIEFING_FIELD_LIMIT = 240; // per-field truncation inside the briefing
-export const OVERFLOW_MAX_ATTEMPTS = 5; // attempts shown per expanded problem once over budget
 
 export const VERDICT_MARK: Record<Verdict, string> = {
   falsified: "✗",
@@ -24,7 +23,7 @@ const ID_RE = /^\s*[Pp]?\s*(\d+)\s*$/;
 export const BRIEFING_TITLE = "## SIM Memory & Project Tools (managed by sim-harness — do not hand-edit)";
 export const EXPANDED_HEADING =
   "### Evaluated Problems (DO NOT REPEAT falsified attempts; guard fixed ones from regression)";
-export const INDEX_HEADING = "### Other Tracked Problems (index — call `sim` show or run `sim show <P#>` before editing)";
+export const INDEX_HEADING = "### Evaluated Problems (index)";
 
 export const PULL_RULE =
   "- **Pull the SIM briefing first** — at the start of every task and after context compaction, call the `sim` MCP tool " +
@@ -96,7 +95,6 @@ export interface LogResult {
 }
 
 export interface SummaryOptions {
-  focus?: string[];
   tags?: string[];
   budget?: number;
 }
@@ -1107,20 +1105,10 @@ function evidenceSuffix(a: Attempt): string {
   return " [" + ev.map((e) => `\`${brief(e, 120)}\``).join(", ") + "]";
 }
 
-export function renderExpanded(problem: Problem, maxAttempts: number | null = null): string[] {
+export function renderExpanded(problem: Problem): string[] {
   const lines = [`- **${problem.id}** [${headerBracket(problem)}]: ${brief(problem.name)}`];
 
-  let shown: Attempt[] = problem.attempts;
-  let earlier = 0;
-  if (maxAttempts !== null && shown.length > maxAttempts) {
-    earlier = shown.length - maxAttempts;
-    shown = shown.slice(earlier);
-  }
-  if (earlier > 0) {
-    lines.push(`  - (+${earlier} earlier attempt(s) — \`sim show ${problem.id}\`)`);
-  }
-
-  for (const a of shown) {
+  for (const a of problem.attempts) {
     const verdict = a.verdict ?? "?";
     const mark = isVerdict(verdict) ? VERDICT_MARK[verdict] : "?";
     const flags = a.reverted ? " (reverted)" : "";
@@ -1171,32 +1159,6 @@ export function renderStaticPointer(cfg: SimConfig): string {
   return [BRIEFING_TITLE, "", ...buildRules(cfg, true)].join("\n") + "\n";
 }
 
-function assemble(
-  cfg: SimConfig,
-  expanded: Problem[],
-  index: Problem[],
-  blocks: Map<string, string[]>,
-  idxLines: Map<string, string>,
-): string {
-  const out: string[] = [BRIEFING_TITLE, "", ...buildRules(cfg, false), "", EXPANDED_HEADING];
-  if (expanded.length > 0) {
-    for (const p of expanded) {
-      out.push(...(blocks.get(p.id) ?? []));
-    }
-  } else {
-    out.push("- (none yet — record tested attempts with `sim log`)");
-  }
-
-  if (index.length > 0) {
-    out.push("", INDEX_HEADING);
-    for (const p of index) {
-      out.push(idxLines.get(p.id) ?? "");
-    }
-  }
-
-  return out.join("\n") + "\n";
-}
-
 function negTs(ts: string): number {
   if (!ts) return 0;
   const ms = Date.parse(ts);
@@ -1204,9 +1166,11 @@ function negTs(ts: string): number {
 }
 
 /**
- * Agent-first pulled briefing. All non-archived problems are ranked equally by:
- *   `--focus` -> `--tag` -> most recently updated (`updated_at`) -> highest id.
- * Renders in full if it fits `budget`; otherwise Push-Index + Pull-Detail compression.
+ * Agent-first pulled briefing of non-archived evaluated problems.
+ * Optional `tags` filters to problems matching any requested tag (case-insensitive).
+ * Sorted deterministically by `updated_at` descending, then `idNum` descending.
+ * Renders all visible problems in full if within `budget`; otherwise renders all
+ * visible problems as 1-line index entries with a brief note.
  */
 export function renderSummary(
   ledger: Ledger,
@@ -1217,60 +1181,91 @@ export function renderSummary(
     throw new SimError("summary budget must be a positive integer");
   }
 
-  const focusIds = Array.from(new Set((options.focus ?? []).map((f) => resolveId(ledger, f))));
   const budget = options.budget ?? cfg.summary_budget_chars ?? 16000;
+  const requestedTags = cleanList(options.tags);
+  const wantTags = new Set(requestedTags.map((t) => t.toLowerCase()));
 
-  const focusRank = new Map<string, number>();
-  focusIds.forEach((id, idx) => focusRank.set(id, idx - focusIds.length));
-
-  const wantTags = new Set(cleanList(options.tags).map((t) => t.toLowerCase()));
-  const tagHit = (p: Problem): boolean => wantTags.size > 0 && p.tags.some((t) => wantTags.has(t.toLowerCase()));
-
-  const visible = ledger.problems.filter((p) => !p.archived || focusRank.has(p.id));
+  const visible = ledger.problems.filter((p) => {
+    if (p.archived) return false;
+    if (wantTags.size > 0 && !p.tags.some((t) => wantTags.has(t.toLowerCase()))) {
+      return false;
+    }
+    return true;
+  });
   visible.sort((a, b) => {
-    const ga = focusRank.has(a.id) ? focusRank.get(a.id)! : tagHit(a) ? 0 : 1;
-    const gb = focusRank.has(b.id) ? focusRank.get(b.id)! : tagHit(b) ? 0 : 1;
-    if (ga !== gb) return ga - gb;
     const ta = negTs(a.updated_at);
     const tb = negTs(b.updated_at);
     if (ta !== tb) return ta - tb;
     return idNum(b.id) - idNum(a.id);
   });
 
-  const blocks = new Map<string, string[]>();
-  const idxLines = new Map<string, string>();
-  for (const p of visible) {
-    blocks.set(p.id, renderExpanded(p));
-    idxLines.set(p.id, renderIndex(p));
-  }
+  const header = [BRIEFING_TITLE, "", ...buildRules(cfg, false), ""];
 
-  const full = assemble(cfg, visible, [], blocks, idxLines);
-  if (full.length <= budget) {
+  const fullLines = [...header, EXPANDED_HEADING];
+  if (visible.length > 0) {
+    for (const p of visible) {
+      fullLines.push(...renderExpanded(p));
+    }
+  } else if (requestedTags.length > 0) {
+    const tagList = requestedTags.map((t) => brief(t, 40)).join(", ");
+    fullLines.push(`- (no non-archived problems match tags: ${tagList})`);
+  } else {
+    fullLines.push("- (none yet — record tested attempts with `sim log`)");
+  }
+  const full = fullLines.join("\n") + "\n";
+
+  if (visible.length === 0 || full.length <= budget) {
     return full;
   }
 
-  // Overflow: Push-Index + Pull-Detail. All non-archived problems compete equally
-  // by priority (`--focus` -> `--tag` -> `updated_at`), with at least one expanded.
-  for (const p of visible) {
-    blocks.set(p.id, renderExpanded(p, OVERFLOW_MAX_ATTEMPTS));
-  }
-  const expandedIds = new Set<string>(focusIds);
-  let guaranteed = expandedIds.size > 0;
-  for (const cand of visible) {
-    if (expandedIds.has(cand.id)) continue;
-    const trial = new Set(expandedIds);
-    trial.add(cand.id);
-    const exp = visible.filter((p) => trial.has(p.id));
-    const idx = visible.filter((p) => !trial.has(p.id));
-    if (!guaranteed || assemble(cfg, exp, idx, blocks, idxLines).length <= budget) {
-      expandedIds.add(cand.id);
-    }
-    guaranteed = true;
-  }
+  const indexLines = [
+    ...header,
+    INDEX_HEADING,
+    `Note: full output (${full.length} chars) exceeded budget (${budget} chars); showing all ${visible.length} problem(s) as 1-line index entries. Inspect one or more with \`sim show P1 P2\` (or MCP \`show\` with \`id: "P1,P2"\`), or filter with \`tags\` / \`find\`.`,
+    ...visible.map((p) => renderIndex(p)),
+  ];
+  return indexLines.join("\n") + "\n";
+}
 
-  const expanded = visible.filter((p) => expandedIds.has(p.id));
-  const index = visible.filter((p) => !expandedIds.has(p.id));
-  return assemble(cfg, expanded, index, blocks, idxLines);
+export interface ShowEntry {
+  asked: string;
+  problem: Problem;
+}
+
+export function resolveShowIds(
+  ledger: Ledger,
+  rawIds: string[],
+): { tokens: string[]; entries: ShowEntry[] } {
+  const tokens: string[] = [];
+  for (const raw of rawIds) {
+    for (const part of raw.split(",")) {
+      const trimmed = part.trim();
+      if (trimmed) {
+        tokens.push(trimmed);
+      }
+    }
+  }
+  const entries: ShowEntry[] = [];
+  const seen = new Set<string>();
+  for (const tok of tokens) {
+    const asked = canonicalId(tok);
+    const problem = getProblem(ledger, asked);
+    if (seen.has(problem.id)) {
+      continue;
+    }
+    seen.add(problem.id);
+    entries.push({ asked, problem });
+  }
+  return { tokens, entries };
+}
+
+export function renderShowMany(ledger: Ledger, entries: ShowEntry[]): string {
+  return entries
+    .map(({ asked, problem }) => {
+      const prefix = asked !== problem.id ? `(${asked} is an alias of ${problem.id})\n` : "";
+      return prefix + renderShow(ledger, problem);
+    })
+    .join("\n");
 }
 
 export function renderShow(ledger: Ledger, problem: Problem): string {

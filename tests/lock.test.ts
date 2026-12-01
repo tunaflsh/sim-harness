@@ -190,6 +190,7 @@ test("parallel sim init reconfigurations serialize cleanly without clobbering co
   const cfg = JSON.parse(fs.readFileSync(path.join(dir, ".sim", "config.json"), "utf8"));
   assert.deepEqual(cfg.meta_fields, ["reference"]);
   assert.equal(cfg.summary_budget_chars, 4200);
+  assert.deepEqual(cfg.sync_targets, ["AGENTS.md"]);
 
   const agentsText = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
   assert.equal(agentsText.split(START).length - 1, 1, "AGENTS.md must contain exactly one SIM:START fence");

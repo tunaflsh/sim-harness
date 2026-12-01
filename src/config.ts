@@ -12,16 +12,9 @@ export const CONFIG_VERSION = 1;
 
 export const TOOL_GATE_MODES = ["enforce", "warn", "off"] as const;
 export const VCS_MODES = ["tracked", "local"] as const;
-export const SYNC_MODES = ["fenced", "standalone"] as const;
 
 export type ToolGateMode = (typeof TOOL_GATE_MODES)[number];
 export type VcsMode = (typeof VCS_MODES)[number];
-export type SyncMode = (typeof SYNC_MODES)[number];
-
-export interface SyncTarget {
-  path: string;
-  mode: SyncMode;
-}
 
 export interface SimConfig {
   version: number;
@@ -33,10 +26,10 @@ export interface SimConfig {
   tools_ignore: string[];
   summary_budget_chars: number;
   vcs_mode: VcsMode;
-  sync_targets: SyncTarget[];
+  sync_targets: string[];
 }
 
-export const DEFAULT_SYNC_TARGETS: SyncTarget[] = [{ path: "AGENTS.md", mode: "fenced" }];
+export const DEFAULT_SYNC_TARGETS: string[] = ["AGENTS.md"];
 
 export const DEFAULT_CONFIG: SimConfig = {
   version: CONFIG_VERSION,
@@ -129,15 +122,16 @@ export function safeRelpath(root: string, rel: string, what = "path"): string {
   if (typeof rel !== "string" || !rel.trim()) {
     throw new SimError(`${what} must be a non-empty relative path`);
   }
-  if (path.isAbsolute(rel) || rel.startsWith("/") || rel.startsWith("\\")) {
+  const trimmed = rel.trim();
+  if (path.isAbsolute(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("\\") || /^[A-Za-z]:/.test(trimmed)) {
     throw new SimError(`${what} must be relative to the project root, got ${JSON.stringify(rel)}`);
   }
   const rootAbs = realpathSafe(root);
-  const full = realpathSafe(path.join(rootAbs, rel));
+  const full = realpathSafe(path.join(rootAbs, trimmed));
   if (full !== rootAbs && !full.startsWith(rootAbs + path.sep)) {
     throw new SimError(`${what} escapes the project root: ${JSON.stringify(rel)}`);
   }
-  return path.join(root, path.normalize(rel));
+  return path.join(root, path.normalize(trimmed));
 }
 
 // --------------------------------------------------------------------------- io
@@ -444,7 +438,7 @@ export function defaultConfig(project = ""): SimConfig {
     project,
     meta_fields: [...DEFAULT_CONFIG.meta_fields],
     tools_ignore: [...DEFAULT_CONFIG.tools_ignore],
-    sync_targets: DEFAULT_CONFIG.sync_targets.map((t) => ({ ...t })),
+    sync_targets: [...DEFAULT_CONFIG.sync_targets],
   };
 }
 
@@ -456,7 +450,7 @@ function normDir(value: unknown, key: string): string {
   if (v === "") {
     return "";
   }
-  if (path.isAbsolute(v) || v.startsWith("/") || v.split("/").includes("..")) {
+  if (path.isAbsolute(v) || v.startsWith("/") || /^[A-Za-z]:/.test(v) || v.split("/").includes("..")) {
     throw new SimError(`config.${key} must be a path relative to the project root`);
   }
   v = path.posix.normalize(v).replace(/\/+$/, "");
@@ -525,29 +519,20 @@ export function validateConfig(cfg: unknown): SimConfig {
   if (!Array.isArray(targets)) {
     throw new SimError("config.sync_targets must be a list");
   }
-  const normTargets: SyncTarget[] = [];
+  const normTargets: string[] = [];
   const seen = new Set<string>();
-  for (let t of targets as unknown[]) {
-    if (typeof t === "string") {
-      t = { path: t, mode: "fenced" };
+  for (const t of targets as unknown[]) {
+    if (typeof t !== "string" || !t.trim()) {
+      throw new SimError("each config.sync_targets entry must be a non-empty relative file path");
     }
-    if (typeof t !== "object" || t === null || Array.isArray(t)) {
-      throw new SimError("each config.sync_targets entry needs a non-empty 'path'");
-    }
-    const obj = t as Record<string, unknown>;
-    if (typeof obj.path !== "string" || !obj.path.trim()) {
-      throw new SimError("each config.sync_targets entry needs a non-empty 'path'");
-    }
-    const mode = obj.mode === undefined ? "fenced" : obj.mode;
-    if (typeof mode !== "string" || !(SYNC_MODES as readonly string[]).includes(mode)) {
-      throw new SimError(`sync target ${JSON.stringify(obj.path)}: mode must be one of ${SYNC_MODES.join(", ")}`);
-    }
-    const relPath = obj.path.trim().replace(/\\/g, "/");
+    const relPath = t.trim().replace(/\\/g, "/");
     if (
       path.isAbsolute(relPath) ||
       relPath.startsWith("/") ||
+      /^[A-Za-z]:/.test(relPath) ||
       relPath.split("/").includes("..") ||
-      relPath.endsWith("/")
+      relPath.endsWith("/") ||
+      relPath.endsWith("/.")
     ) {
       throw new SimError(`sync target ${JSON.stringify(relPath)} must be a relative file path inside the project`);
     }
@@ -559,7 +544,7 @@ export function validateConfig(cfg: unknown): SimConfig {
       continue;
     }
     seen.add(key);
-    normTargets.push({ path: relPath, mode: mode as SyncMode });
+    normTargets.push(key);
   }
 
   return {

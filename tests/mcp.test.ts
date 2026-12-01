@@ -161,6 +161,7 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   assert.deepEqual(actionSchema.enum, [...SIM_ACTIONS]);
   assert.ok("cwd" in tools[0].inputSchema.properties);
   assert.ok("config" in tools[0].inputSchema.properties);
+  assert.equal("focus" in tools[0].inputSchema.properties, false, "removed 'focus' must not appear in schema");
   for (const flatInitKey of [
     "project_name",
     "meta_fields",
@@ -255,12 +256,26 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   assert.ok(showText.text.includes("#2 falsified —"));
   assert.ok(showText.text.includes("predicted: Draw count is zero"));
 
-  // 6. summary
+  // 6. summary (full, tag filtering, binary 1-line index overflow, and rejection of removed `focus`)
   const summary = await client.callSim({ action: "summary", cwd: project });
   assert.equal(summary.isError, false, summary.text);
   assert.ok(summary.text.includes("**P1** [vulkan, reflections | 2 falsified, 1 fixed]: Reflections dark on case_04"));
   assert.ok(summary.text.includes("A1 ✗ falsified (reverted): Flipped projection Y"));
   assert.ok(summary.text.includes("A2 ✗ falsified: Added diagnostic counter"));
+
+  const summaryTinyBudget = await client.callSim({ action: "summary", cwd: project, budget: 10 });
+  assert.equal(summaryTinyBudget.isError, false, summaryTinyBudget.text);
+  assert.ok(summaryTinyBudget.text.includes("### Evaluated Problems (index)"));
+  assert.equal(summaryTinyBudget.text.includes("  - A1 "), false);
+  assert.ok(summaryTinyBudget.text.includes("-> `sim show P1`"));
+
+  const summaryNoTagMatch = await client.callSim({ action: "summary", cwd: project, tags: ["nonexistent"] });
+  assert.equal(summaryNoTagMatch.isError, false, summaryNoTagMatch.text);
+  assert.equal(summaryNoTagMatch.text.includes("Reflections dark"), false);
+
+  const summaryBadFocus = await client.callSim({ action: "summary", cwd: project, focus: ["P1"] });
+  assert.equal(summaryBadFocus.isError, true);
+  assert.match(summaryBadFocus.text, /unknown argument\(s\) for action 'summary': focus/);
 
   // 7. archive -> blocked log -> reopen -> archive -> unarchive
   const arch = await client.callSim({ action: "archive", cwd: project, id: "P1" });
@@ -309,7 +324,7 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   assert.equal(unarch.isError, false, unarch.text);
   assert.ok(unarch.text.includes("P1: unarchived"));
 
-  // 8. merge & import
+  // 8. merge, multi-ID show (text + JSON + alias dedup), & import
   await client.callSim({
     action: "log",
     cwd: project,
@@ -318,9 +333,41 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
     observed: "No effect",
     verdict: "falsified",
   });
+
+  // Multi-ID show before merge (2 distinct problems)
+  const multiShowText = await client.callSim({ action: "show", cwd: project, id: "P2,P1" });
+  assert.equal(multiShowText.isError, false, multiShowText.text);
+  assert.ok(multiShowText.text.startsWith("P2 Duplicate reflection issue\n"));
+  assert.ok(multiShowText.text.includes("\n\nP1 Reflections dark on case_04\n"));
+
+  const multiShowJson = await client.callSim({ action: "show", cwd: project, id: "P1, P2", json: true });
+  assert.equal(multiShowJson.isError, false, multiShowJson.text);
+  const multiArr = JSON.parse(multiShowJson.text);
+  assert.equal(Array.isArray(multiArr), true);
+  assert.deepEqual(
+    multiArr.map((x: { id: string }) => x.id),
+    ["P1", "P2"],
+  );
+
+  const emptyShow = await client.callSim({ action: "show", cwd: project, id: " , " });
+  assert.equal(emptyShow.isError, true);
+
   const merged = await client.callSim({ action: "merge", cwd: project, src: "P2", dst: "P1" });
   assert.equal(merged.isError, false, merged.text);
   assert.ok(merged.text.includes("Merged P2 into P1"));
+
+  // Multi-ID show after merge deduplicates alias P2 -> P1
+  const dedupShowText = await client.callSim({ action: "show", cwd: project, id: "P2,P1" });
+  assert.equal(dedupShowText.isError, false, dedupShowText.text);
+  assert.ok(dedupShowText.text.startsWith("(P2 is an alias of P1)\nP1 Reflections dark on case_04\n"));
+  assert.equal(dedupShowText.text.split("P1 Reflections dark on case_04").length - 1, 1);
+
+  const dedupShowJson = await client.callSim({ action: "show", cwd: project, id: "P1,P2", json: true });
+  assert.equal(dedupShowJson.isError, false, dedupShowJson.text);
+  assert.deepEqual(
+    JSON.parse(dedupShowJson.text).map((x: { id: string }) => x.id),
+    ["P1"],
+  );
 
   const impDry = await client.callSim({
     action: "import",
@@ -667,7 +714,7 @@ test("MCP init config covers all 9 keys and rejects invalid/misplaced/unknown ac
     tool_gate_mode: "warn",
     summary_budget_chars: 4000,
     vcs_mode: "local",
-    sync_targets: ["AGENTS.md:fenced"],
+    sync_targets: ["AGENTS.md"],
     force: true,
   };
   for (const [k, v] of Object.entries(flatInitCases)) {
@@ -697,6 +744,15 @@ test("MCP init config covers all 9 keys and rejects invalid/misplaced/unknown ac
   assert.match(mixedTop.text, /pass init option\(s\) under 'config': project_name/);
   assert.match(mixedTop.text, /unknown argument\(s\) for action 'init': bogus/);
 
+  // Non-string object entries in sync_targets are rejected
+  const objTargets = await executeSimTool({
+    action: "init",
+    cwd: project,
+    config: { sync_targets: [{ path: "AGENTS.md", mode: "fenced" }] },
+  });
+  assert.equal(objTargets.isError, true);
+  assert.match(objTargets.text, /relative file path strings/);
+
   // All 9 config keys applied accurately via config object
   const initAll = await executeSimTool({
     action: "init",
@@ -709,7 +765,7 @@ test("MCP init config covers all 9 keys and rejects invalid/misplaced/unknown ac
       tool_gate_mode: "warn",
       summary_budget_chars: 8192,
       vcs_mode: "local",
-      sync_targets: ["AGENTS.md:fenced", ".agents/rules/sim-harness.md:standalone"],
+      sync_targets: ["AGENTS.md", "CLAUDE.md"],
       force: false,
     },
   });
@@ -722,10 +778,7 @@ test("MCP init config covers all 9 keys and rejects invalid/misplaced/unknown ac
   assert.equal(cfg1.tool_gate_mode, "warn");
   assert.equal(cfg1.summary_budget_chars, 8192);
   assert.equal(cfg1.vcs_mode, "local");
-  assert.deepEqual(cfg1.sync_targets, [
-    { path: "AGENTS.md", mode: "fenced" },
-    { path: ".agents/rules/sim-harness.md", mode: "standalone" },
-  ]);
+  assert.deepEqual(cfg1.sync_targets, ["AGENTS.md", "CLAUDE.md"]);
 
   // Log an entry, then re-init with force: true resets config to defaults while keeping ledger
   await executeSimTool({
@@ -906,7 +959,7 @@ test("MCP init emits a non-fatal warning when tools_dir has undocumented scripts
   const combinedFail = await executeSimTool({
     action: "init",
     cwd: dirty,
-    config: { sync_targets: ["broken-target:fenced"] },
+    config: { sync_targets: ["broken-target"] },
   });
   assert.equal(combinedFail.isError, true);
   assert.ok(combinedFail.text.includes("warning: Undocumented tool(s) in tools/: preexisting (invalid SKILL.md:"));

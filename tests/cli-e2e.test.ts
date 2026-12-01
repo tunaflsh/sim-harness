@@ -166,7 +166,7 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
   assert.ok(okTools.stdout.includes("tools/diff-frames.sh"));
 });
 
-test("sync preserves bytes and mtime across CRLF AGENTS.md, :standalone rule, and symlinked peer", (t) => {
+test("sync preserves bytes and mtime across CRLF AGENTS.md, peer GEMINI.md, and symlinked CLAUDE.md", (t) => {
   const p = makeTempDir();
   t.after(() => rmDir(p));
   copyToyProject(p);
@@ -176,42 +176,42 @@ test("sync preserves bytes and mtime across CRLF AGENTS.md, :standalone rule, an
   fs.writeFileSync(agentsPath, FIXTURE_PROSE.replace(/\r?\n/g, "\r\n"), "utf8");
   const claudePath = path.join(p, "CLAUDE.md");
   fs.symlinkSync("AGENTS.md", claudePath);
-  const rulePath = path.join(p, ".agents", "rules", "sim-harness.md");
+  const geminiPath = path.join(p, "GEMINI.md");
 
   assertOk(
     runCliSync(p, [
       "init",
       "--sync-target",
-      "AGENTS.md:fenced",
+      "AGENTS.md",
       "--sync-target",
-      "CLAUDE.md:fenced",
+      "CLAUDE.md",
       "--sync-target",
-      ".agents/rules/sim-harness.md:standalone",
+      "GEMINI.md",
     ]),
   );
 
-  // Verify CRLF preserved in AGENTS.md and simulate CRLF checkout of standalone rule too
+  // Verify CRLF preserved in AGENTS.md and simulate CRLF checkout of GEMINI.md too
   const agentsText = fs.readFileSync(agentsPath, "utf8");
   assert.ok(agentsText.includes("\r\n") && !agentsText.replace(/\r\n/g, "").includes("\n"));
-  fs.writeFileSync(rulePath, fs.readFileSync(rulePath, "utf8").replace(/\r?\n/g, "\r\n"), "utf8");
+  fs.writeFileSync(geminiPath, fs.readFileSync(geminiPath, "utf8").replace(/\r?\n/g, "\r\n"), "utf8");
 
   const fixedTime = new Date(Date.now() - 60_000);
   fs.utimesSync(agentsPath, fixedTime, fixedTime);
-  fs.utimesSync(rulePath, fixedTime, fixedTime);
+  fs.utimesSync(geminiPath, fixedTime, fixedTime);
   const agentsBefore = { bytes: fs.readFileSync(agentsPath), st: fs.statSync(agentsPath) };
-  const ruleBefore = { bytes: fs.readFileSync(rulePath), st: fs.statSync(rulePath) };
+  const geminiBefore = { bytes: fs.readFileSync(geminiPath), st: fs.statSync(geminiPath) };
 
   const assertAllUntouched = (step: string) => {
     assert.deepEqual(fs.readFileSync(agentsPath), agentsBefore.bytes, `AGENTS.md bytes changed after ${step}`);
     assert.equal(fs.statSync(agentsPath).mtimeMs, agentsBefore.st.mtimeMs, `AGENTS.md mtime changed after ${step}`);
     assert.equal(fs.statSync(agentsPath).ino, agentsBefore.st.ino, `AGENTS.md inode changed after ${step}`);
     assert.equal(fs.lstatSync(claudePath).isSymbolicLink(), true, `CLAUDE.md symlink broken after ${step}`);
-    assert.deepEqual(fs.readFileSync(rulePath), ruleBefore.bytes, `standalone rule bytes changed after ${step}`);
-    assert.equal(fs.statSync(rulePath).mtimeMs, ruleBefore.st.mtimeMs, `standalone rule mtime changed after ${step}`);
-    assert.equal(fs.statSync(rulePath).ino, ruleBefore.st.ino, `standalone rule inode changed after ${step}`);
+    assert.deepEqual(fs.readFileSync(geminiPath), geminiBefore.bytes, `GEMINI.md bytes changed after ${step}`);
+    assert.equal(fs.statSync(geminiPath).mtimeMs, geminiBefore.st.mtimeMs, `GEMINI.md mtime changed after ${step}`);
+    assert.equal(fs.statSync(geminiPath).ino, geminiBefore.st.ino, `GEMINI.md inode changed after ${step}`);
   };
 
-  assertOk(runCliSync(p, logArgs({ name: "CRLF standalone invariance bug", i: 1 })));
+  assertOk(runCliSync(p, logArgs({ name: "CRLF peer invariance bug", i: 1 })));
   assertAllUntouched("sim log");
 
   const batchPath = path.join(p, "batch.json");
@@ -220,7 +220,7 @@ test("sync preserves bytes and mtime across CRLF AGENTS.md, :standalone rule, an
     JSON.stringify({
       problems: [
         {
-          name: "Imported standalone check",
+          name: "Imported peer check",
           attempts: [{ what: "w", observed: "o", verdict: "fixed" }],
         },
       ],
@@ -238,7 +238,7 @@ test("sync preserves bytes and mtime across CRLF AGENTS.md, :standalone rule, an
   const synced = assertOk(runCliSync(p, ["sync"])).stdout;
   assert.ok(synced.includes("AGENTS.md: unchanged"));
   assert.ok(synced.includes("CLAUDE.md: unchanged"));
-  assert.ok(synced.includes(".agents/rules/sim-harness.md: unchanged"));
+  assert.ok(synced.includes("GEMINI.md: unchanged"));
   assertAllUntouched("sim sync");
 });
 
@@ -326,7 +326,7 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
   assert.ok(show.includes("harness=dsh model=deepseek-v4.1-flash-1017"));
   assert.ok(show.includes("evidence: captures/p1_a1_diff.png"));
 
-  // Overflow compression keeps a 1-line index for every non-archived problem
+  // Over-budget summary switches ALL non-archived problems to 1-line index entries
   for (let i = 2; i <= 25; i++) {
     assertOk(
       runCliSync(
@@ -345,19 +345,44 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
     ids.sort((a, c) => Number(a.slice(1)) - Number(c.slice(1))),
     Array.from({ length: 25 }, (_, i) => `P${i + 1}`),
   );
-  assert.ok(s.includes("### Other Tracked Problems"));
-  const [expanded, index] = s.split("### Other Tracked Problems");
-  assert.ok(expanded.includes("**P25**"));
+  assert.ok(s.includes("### Evaluated Problems (index)"));
+  assert.equal(s.includes("### Evaluated Problems (DO NOT REPEAT"), false);
+  assert.equal(s.includes("  - A1 "), false);
+  assert.ok(s.includes("exceeded budget (2500 chars)"));
   assert.ok(
-    index.includes(
+    s.includes(
       "- **P1** [vulkan, reflections | reference=refs/case_04.png | 2 falsified]: " +
         "Reflection pass output inverted and dark on case_04 -> `sim show P1`",
     ),
   );
 
-  // Focus expands P1
-  const focused = summaryOf(p, ["--focus", "P1"]);
-  assert.ok(focused.split("### Other Tracked Problems")[0].includes("Flipped projection Y"));
+  // Filtering an over-budget ledger with --tag returns full mode when the subset fits budget
+  const byTag = summaryOf(p, ["--tag", "vulkan"]);
+  assert.ok(byTag.includes("### Evaluated Problems (DO NOT REPEAT"));
+  assert.ok(byTag.includes("Flipped projection Y"));
+  assert.equal(byTag.includes("Distinct problem 2"), false);
+
+  // Removed --focus flag is rejected
+  const badFocus = runCliSync(p, ["summary", "--focus", "P1"]);
+  assert.equal(badFocus.status, 2);
+  assert.match(badFocus.stderr, /unknown option/);
+
+  // Multi-ID `sim show` (space-separated text, comma-separated JSON, single-ID JSON preserved)
+  const singleJson = JSON.parse(assertOk(runCliSync(p, ["show", "P1", "--json"])).stdout);
+  assert.equal(Array.isArray(singleJson), false);
+  assert.equal(singleJson.id, "P1");
+
+  const multiText = assertOk(runCliSync(p, ["show", "P2", "P1"])).stdout;
+  assert.ok(multiText.startsWith("P2 Distinct problem 2\n"));
+  assert.ok(multiText.includes("\n\nP1 Reflection pass output inverted and dark on case_04\n"));
+
+  const multiJson = JSON.parse(assertOk(runCliSync(p, ["show", "P1,P2", "--json"])).stdout);
+  assert.equal(Array.isArray(multiJson), true);
+  assert.deepEqual(
+    multiJson.map((x: { id: string }) => x.id),
+    ["P1", "P2"],
+  );
+  assert.equal(runCliSync(p, ["show", ","]).status, 2);
 
   // Tool gate (verified via check-tools, not duplicated in summary)
   makeTool(p, "capture-frame.py", "#!/usr/bin/env python3\nprint('capture')\n");
@@ -446,6 +471,24 @@ test("merge, alias resolution, env provenance, repeatable list flags, and subdir
   const viaAlias = assertOk(runCliSync(p, logArgs({ pid: "P2", verdict: "fixed", i: 3 })));
   assert.ok(viaAlias.stdout.includes("Updated P1 (via alias P2): attempt 3 fixed"));
   assert.ok(assertOk(runCliSync(p, ["show", "P2"])).stdout.startsWith("(P2 is an alias of P1)"));
+
+  // Multi-ID show deduplicates aliases while preserving order
+  assertOk(runCliSync(p, logArgs({ name: "Separate renderer crash", i: 4 })));
+  const dedupText = assertOk(runCliSync(p, ["show", "P2", "P1", "P3"])).stdout;
+  assert.ok(dedupText.startsWith("(P2 is an alias of P1)\nP1 Loader crash\n"));
+  assert.equal(dedupText.split("P1 Loader crash").length - 1, 1);
+  assert.ok(dedupText.includes("\n\nP3 Separate renderer crash\n"));
+
+  const dedupAliasOnlyJson = JSON.parse(assertOk(runCliSync(p, ["show", "P1,P2", "--json"])).stdout);
+  assert.deepEqual(
+    dedupAliasOnlyJson.map((x: { id: string }) => x.id),
+    ["P1"],
+  );
+  const dedupMultiJson = JSON.parse(assertOk(runCliSync(p, ["show", "P1,P2", "P3", "--json"])).stdout);
+  assert.deepEqual(
+    dedupMultiJson.map((x: { id: string }) => x.id),
+    ["P1", "P3"],
+  );
 
   const ledger = JSON.parse(fs.readFileSync(path.join(p, ".sim", "ledger.json"), "utf8"));
   const a1 = ledger.problems[0].attempts[0];
@@ -539,6 +582,7 @@ test("interactive init requires TTY and supports defaults + custom answers", asy
   assert.ok(d.out.includes("Initialized sim-harness"));
   const defaultCfg = JSON.parse(fs.readFileSync(path.join(p, ".sim", "config.json"), "utf8"));
   assert.equal(defaultCfg.summary_budget_chars, 16000);
+  assert.deepEqual(defaultCfg.sync_targets, ["AGENTS.md"]);
 
   // Custom answers
   const c = await runInteractive([
@@ -548,7 +592,7 @@ test("interactive init requires TTY and supports defaults + custom answers", asy
     "warn",
     "4200",
     "local",
-    "AGENTS.md:fenced,CLAUDE.md:fenced",
+    "AGENTS.md,CLAUDE.md",
   ]);
   assert.equal(c.rc, 0, c.err);
   const cfg = JSON.parse(fs.readFileSync(path.join(p, ".sim", "config.json"), "utf8"));
@@ -558,10 +602,7 @@ test("interactive init requires TTY and supports defaults + custom answers", asy
   assert.equal(cfg.tool_gate_mode, "warn");
   assert.equal(cfg.summary_budget_chars, 4200);
   assert.equal(cfg.vcs_mode, "local");
-  assert.deepEqual(cfg.sync_targets, [
-    { path: "AGENTS.md", mode: "fenced" },
-    { path: "CLAUDE.md", mode: "fenced" },
-  ]);
+  assert.deepEqual(cfg.sync_targets, ["AGENTS.md", "CLAUDE.md"]);
 });
 
 test("CLI rejects unknown flags and strips unrecognized extra keys from .sim/config.json", (t) => {
@@ -615,7 +656,7 @@ test("CLI init emits a non-fatal warning for undocumented tools and no warning w
   // Combined sync failure + undocumented tool: exits 2 and emits BOTH sync error and tool warning
   const brokenSyncDir = path.join(dirty, "broken-target");
   fs.mkdirSync(brokenSyncDir, { recursive: true });
-  const combinedFail = runCliSync(dirty, ["init", "--sync-target", "broken-target:fenced"]);
+  const combinedFail = runCliSync(dirty, ["init", "--sync-target", "broken-target"]);
   assert.equal(combinedFail.status, 2);
   assert.ok(combinedFail.stderr.includes("sync failed for broken-target:"));
   assert.ok(combinedFail.stderr.includes("warning: Undocumented tool(s) in tools/: preexisting (invalid SKILL.md:"));

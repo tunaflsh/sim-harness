@@ -10,8 +10,7 @@ export const LOCK_FILE = ".lock";
 export const CONFIG_VERSION = 1;
 export const TOOL_GATE_MODES = ["enforce", "warn", "off"];
 export const VCS_MODES = ["tracked", "local"];
-export const SYNC_MODES = ["fenced", "standalone"];
-export const DEFAULT_SYNC_TARGETS = [{ path: "AGENTS.md", mode: "fenced" }];
+export const DEFAULT_SYNC_TARGETS = ["AGENTS.md"];
 export const DEFAULT_CONFIG = {
     version: CONFIG_VERSION,
     project: "",
@@ -95,15 +94,16 @@ export function safeRelpath(root, rel, what = "path") {
     if (typeof rel !== "string" || !rel.trim()) {
         throw new SimError(`${what} must be a non-empty relative path`);
     }
-    if (path.isAbsolute(rel) || rel.startsWith("/") || rel.startsWith("\\")) {
+    const trimmed = rel.trim();
+    if (path.isAbsolute(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("\\") || /^[A-Za-z]:/.test(trimmed)) {
         throw new SimError(`${what} must be relative to the project root, got ${JSON.stringify(rel)}`);
     }
     const rootAbs = realpathSafe(root);
-    const full = realpathSafe(path.join(rootAbs, rel));
+    const full = realpathSafe(path.join(rootAbs, trimmed));
     if (full !== rootAbs && !full.startsWith(rootAbs + path.sep)) {
         throw new SimError(`${what} escapes the project root: ${JSON.stringify(rel)}`);
     }
-    return path.join(root, path.normalize(rel));
+    return path.join(root, path.normalize(trimmed));
 }
 // --------------------------------------------------------------------------- io
 function resolveWriteTarget(filePath) {
@@ -383,7 +383,7 @@ export function defaultConfig(project = "") {
         project,
         meta_fields: [...DEFAULT_CONFIG.meta_fields],
         tools_ignore: [...DEFAULT_CONFIG.tools_ignore],
-        sync_targets: DEFAULT_CONFIG.sync_targets.map((t) => ({ ...t })),
+        sync_targets: [...DEFAULT_CONFIG.sync_targets],
     };
 }
 function normDir(value, key) {
@@ -394,7 +394,7 @@ function normDir(value, key) {
     if (v === "") {
         return "";
     }
-    if (path.isAbsolute(v) || v.startsWith("/") || v.split("/").includes("..")) {
+    if (path.isAbsolute(v) || v.startsWith("/") || /^[A-Za-z]:/.test(v) || v.split("/").includes("..")) {
         throw new SimError(`config.${key} must be a path relative to the project root`);
     }
     v = path.posix.normalize(v).replace(/\/+$/, "");
@@ -454,26 +454,17 @@ export function validateConfig(cfg) {
     }
     const normTargets = [];
     const seen = new Set();
-    for (let t of targets) {
-        if (typeof t === "string") {
-            t = { path: t, mode: "fenced" };
+    for (const t of targets) {
+        if (typeof t !== "string" || !t.trim()) {
+            throw new SimError("each config.sync_targets entry must be a non-empty relative file path");
         }
-        if (typeof t !== "object" || t === null || Array.isArray(t)) {
-            throw new SimError("each config.sync_targets entry needs a non-empty 'path'");
-        }
-        const obj = t;
-        if (typeof obj.path !== "string" || !obj.path.trim()) {
-            throw new SimError("each config.sync_targets entry needs a non-empty 'path'");
-        }
-        const mode = obj.mode === undefined ? "fenced" : obj.mode;
-        if (typeof mode !== "string" || !SYNC_MODES.includes(mode)) {
-            throw new SimError(`sync target ${JSON.stringify(obj.path)}: mode must be one of ${SYNC_MODES.join(", ")}`);
-        }
-        const relPath = obj.path.trim().replace(/\\/g, "/");
+        const relPath = t.trim().replace(/\\/g, "/");
         if (path.isAbsolute(relPath) ||
             relPath.startsWith("/") ||
+            /^[A-Za-z]:/.test(relPath) ||
             relPath.split("/").includes("..") ||
-            relPath.endsWith("/")) {
+            relPath.endsWith("/") ||
+            relPath.endsWith("/.")) {
             throw new SimError(`sync target ${JSON.stringify(relPath)} must be a relative file path inside the project`);
         }
         const key = path.posix.normalize(relPath);
@@ -484,7 +475,7 @@ export function validateConfig(cfg) {
             continue;
         }
         seen.add(key);
-        normTargets.push({ path: relPath, mode: mode });
+        normTargets.push(key);
     }
     return {
         version,

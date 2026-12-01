@@ -7,21 +7,26 @@ description: Self-Improvement Memory (SIM) ledger of evaluated attempts plus too
 
 `sim-harness` keeps a per-project ledger of **evaluated** attempts (`.sim/ledger.json`) and
 writes a 100% static pull-pointer block into the managed `<!-- SIM:START --> ... <!-- SIM:END -->`
-section of your configured instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and/or
-`.agents/rules/`), so ledger writes never edit instruction files or invalidate the LLM prompt
-cache. Only log attempts that were actually tested.
+section of your configured instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`), so ledger
+writes never edit instruction files or invalidate the LLM prompt cache. Only log attempts that
+were actually tested.
 
 ## Start of every task: pull the SIM briefing
 
 Before you start work in a project that has `.sim/` (and again after context compaction), pull
 the current briefing:
 - **Preferred (MCP tool):** Call `sim` with `{"action": "summary", "cwd": "<workspace-root>"}`
-  (optionally `"focus": ["P1"]` or `"tags": ["area"]`).
+  (optionally `"tags": ["area"]` to filter to matching problems, or `"budget": 16000`).
 - **CLI fallback:** Run `sim summary` (or `node <plugin-root>/dist/cli.js summary`).
 
-The synced instruction-file block is intentionally a tiny static pointer (never a pushed ledger
-snapshot) so the LLM input prompt cache stays warm and always-on instruction files stay well
-under harness size limits (~24 KB per file / ~20k aggregate tokens).
+When all visible problems fit within `summary_budget_chars` (default `16000`), `summary` renders
+them in full. When the briefing exceeds the budget, `summary` switches to a 1-line index of all
+visible problems so you can pull full details for one or more relevant IDs in a single call
+(`action: "show"` with `"id": "P1,P3"` or `sim show P1 P3`) or narrow with `tags` / `find`.
+
+The synced instruction-file block stays a tiny static pointer so the LLM input prompt cache stays
+warm and always-on instruction files stay well under harness size limits (~24 KB per file / ~20k
+aggregate tokens).
 
 ## Native `sim` MCP tool vs. CLI
 
@@ -56,13 +61,13 @@ Ask the user these 4 brief questions (offer the defaults), then call `sim` with 
 2. **Tools & skills convention**: `tools_dir` (default `"tools"`, `""` disables), `skills_dir`
    (default `".agents/skills"`), `tool_gate_mode` (`"enforce"` | `"warn"` | `"off"`), and whether
    to install the staged Git `pre-commit` hook (`action: "install_git_hook"` / `sim install-git-hook`).
-3. **Summary budget**: `summary_budget_chars` (default `16000`, ~4k tokens before Push-Index +
-   Pull-Detail compression kicks in on `summary`).
+3. **Summary budget**: `summary_budget_chars` (default `16000`, ~4k tokens; if `summary` exceeds
+   this budget it switches from full entries to a 1-line index of all visible problems).
 4. **VCS & sync targets**: `vcs_mode` (`"tracked"` commits `.sim/`, default; `"local"` uses
-   `.git/info/exclude`, never `.gitignore`); `sync_targets` such as `["AGENTS.md:fenced"]`
-   (default), `"CLAUDE.md:fenced"`, `"GEMINI.md:fenced"`, or
-   `".agents/rules/sim-harness.md:standalone"`. Avoid duplicating the same block across multiple
-   always-on files read by the same harness so you stay well within ~20k aggregate tokens.
+   `.git/info/exclude`, never `.gitignore`); `sync_targets` is a list of relative instruction file
+   paths such as `["AGENTS.md"]` (default), `"CLAUDE.md"`, or `"GEMINI.md"`. Avoid duplicating
+   the same block across multiple always-on files read by the same harness so you stay well within
+   ~20k aggregate tokens.
 
 MCP example (`config` keys: `project_name`, `meta_fields`, `tools_dir`, `skills_dir`,
 `tool_gate_mode`, `summary_budget_chars`, `vcs_mode`, `sync_targets`, `force`):
@@ -78,7 +83,7 @@ MCP example (`config` keys: `project_name`, `meta_fields`, `tools_dir`, `skills_
     "tool_gate_mode": "enforce",
     "summary_budget_chars": 16000,
     "vcs_mode": "tracked",
-    "sync_targets": ["AGENTS.md:fenced"]
+    "sync_targets": ["AGENTS.md"]
   }
 }
 ```
@@ -88,19 +93,19 @@ CLI equivalent:
 ```bash
 sim init --meta-fields repro --tools-dir tools --skills-dir .agents/skills \
   --tool-gate-mode enforce --summary-budget-chars 16000 \
-  --vcs-mode tracked --sync-target AGENTS.md:fenced
+  --vcs-mode tracked --sync-target AGENTS.md
 sim install-git-hook   # optional: idempotently adds staged tool-skill check to .git/hooks/pre-commit
 ```
 
 Re-running `init` reconfigures (only passed options change); the ledger is never overwritten.
 `init` and `sync` warn when a sync target exceeds 24 KB (24,000 bytes) or aggregate always-on
-instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.agents/rules/*.md`) exceed ~20k
-tokens, and `init` also emits a non-fatal warning if `tools_dir` already contains undocumented
+instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, plus configured `sync_targets`) exceed
+~20k tokens, and `init` also emits a non-fatal warning if `tools_dir` already contains undocumented
 scripts.
 
 ### 2. Run a read-only onboarding audit
 
-Always inspect the repository (read-only) for prior experiment history and helper scripts:
+Inspect the repository (read-only) for prior experiment history and helper scripts:
 - Check recent/relevant git history (`git log --stat`, revert commits, PR/commit messages
   describing failed attempts or regressions).
 - Scan project notes, docs, ADRs, issue/debug logs, and existing instruction files
@@ -196,14 +201,15 @@ sim log --name "Connection pool deadlocks under concurrent reconnects" \
   and `regressed` default `reverted: false` (pass `reverted: true` / `--reverted` to opt in).
 - Use `id` / `--id P#` for an existing problem (aliases are followed); `name` / `--name` reuses
   an existing problem whose normalized name matches.
-- `harness` and `model` are strictly optional audit tags (omitted from compact briefings, shown
-  in `show`; default from `$SIM_HARNESS` / `$SIM_MODEL`).
+- `harness` and `model` are optional audit tags (omitted from compact briefings, shown in `show`;
+  default from `$SIM_HARNESS` / `$SIM_MODEL`).
 - Archiving: `archive` / `sim archive P#` hides a problem from default briefings; `unarchive` /
   `sim unarchive P#` restores it. Logging against an archived problem fails with a hint unless
   `reopen: true` / `--reopen` is passed.
 - Deduplicate problems: `merge` / `sim merge <src> <dst>`.
-- Reading: `summary` (`focus`, `tags`, `budget`), `show` (`json`), `find` (`query`, `tags`,
-  `verdicts`, `include_archived`, `json`).
+- Reading: `summary` (`tags`, `budget`), `show` (one or more IDs, e.g. `sim show P1 P3` or MCP
+  `id: "P1,P3"`, optional `json`), `find` (`query`, `tags`, `verdicts`, `include_archived`,
+  `json`).
 - `sync` / `sim sync` re-renders the static managed pointer blocks into configured `sync_targets`
   (useful after editing `.sim/config.json` or adding a new peer target) and reports size warnings.
 
@@ -220,3 +226,17 @@ sim install-git-hook                          # or MCP action: "install_git_hook
 
 Before writing a new helper script, check your available skills and `tools_dir` first; reuse or
 extend an existing tool instead of rebuilding it.
+
+### Defer `SKILL.md` writes to preserve prompt caching
+
+Avoid creating or editing `<skills_dir>/<name>/SKILL.md` mid-iteration while developing scripts
+in `tools_dir`. On harnesses that hot-reload skills, changing skill frontmatter (`name` or
+`description`) can invalidate the LLM prefix cache:
+- **Single-agent or isolated-worktree worker:** Iterate on `tools/<name>` first, then write or
+  update `<skills_dir>/<name>/SKILL.md` once right before committing or finishing (the staged
+  `pre-commit` hook ensures nothing is forgotten).
+- **Shared-workspace multi-agent runs:** Workers leave `<skills_dir>/<name>/SKILL.md` untouched
+  during active waves. The orchestrator runs `check_tools` and writes or updates `SKILL.md` at
+  the wave boundary right before spawning the next wave of agents, so active workers keep warm
+  caches, only the orchestrator absorbs one prefix miss, and next-wave agents boot with the skill
+  already in their initial prefix.

@@ -6,14 +6,8 @@ export declare const LOCK_FILE = ".lock";
 export declare const CONFIG_VERSION = 1;
 export declare const TOOL_GATE_MODES: readonly ["enforce", "warn", "off"];
 export declare const VCS_MODES: readonly ["tracked", "local"];
-export declare const SYNC_MODES: readonly ["fenced", "standalone"];
 export type ToolGateMode = (typeof TOOL_GATE_MODES)[number];
 export type VcsMode = (typeof VCS_MODES)[number];
-export type SyncMode = (typeof SYNC_MODES)[number];
-export interface SyncTarget {
-    path: string;
-    mode: SyncMode;
-}
 export interface SimConfig {
     version: number;
     project: string;
@@ -24,9 +18,9 @@ export interface SimConfig {
     tools_ignore: string[];
     summary_budget_chars: number;
     vcs_mode: VcsMode;
-    sync_targets: SyncTarget[];
+    sync_targets: string[];
 }
-export declare const DEFAULT_SYNC_TARGETS: SyncTarget[];
+export declare const DEFAULT_SYNC_TARGETS: string[];
 export declare const DEFAULT_CONFIG: SimConfig;
 export declare class SimError extends Error {
     constructor(message: string);
