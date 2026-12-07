@@ -1,9 +1,10 @@
 import * as fs from "node:fs";
+import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runCli } from "./cli.js";
-import { findProjectRoot, SimError } from "./config.js";
+import { SimError } from "./config.js";
 import { executeSimTool, SIM_TOOL_DESCRIPTION, SIM_TOOL_INPUT_SCHEMA, SIM_TOOL_NAME, } from "./mcp.js";
+import { parseFrontmatter } from "./tool-gate.js";
 export * from "./config.js";
 export * from "./ledger.js";
 export * from "./sync.js";
@@ -14,9 +15,8 @@ export { executeSimTool, handleJsonRpcMessage, SIM_ACTIONS, SIM_TOOL_DEFINITION,
  * Cordis / DSH plugin metadata and entry point (zero runtime dependencies).
  */
 export const name = "sim-harness";
-export const inject = {
-    optional: ["skills", "tools", "commands", "mcp"],
-};
+export const inject = ["skills", "tools"];
+export const BUNDLED_SKILL_RANK = 600;
 export function packageRoot() {
     let cur = path.dirname(fileURLToPath(import.meta.url));
     while (true) {
@@ -36,126 +36,193 @@ export function skillsRoot() {
 export function mcpServerPath() {
     return path.join(packageRoot(), "dist", "mcp.js");
 }
-export function mcpServerConfig() {
+const READ_ONLY_ACTIONS = new Set(["summary", "show", "find", "check_tools"]);
+/**
+ * Parse a SKILL.md file into validated frontmatter metadata and its trimmed Markdown body.
+ */
+function parseSkillMarkdown(raw) {
+    const text = raw.startsWith("\ufeff") ? raw.slice(1) : raw;
+    const fm = parseFrontmatter(text);
+    if (!fm || !fm.name || !fm.description) {
+        throw new SimError("skills/sim/SKILL.md must declare name and description YAML frontmatter");
+    }
+    const lines = text.split(/\r?\n/);
+    let end = -1;
+    for (let i = 1; i < lines.length; i++) {
+        const trimmed = lines[i].trim();
+        if (trimmed === "---" || trimmed === "...") {
+            end = i;
+            break;
+        }
+    }
+    const content = (end === -1 ? text : lines.slice(end + 1).join("\n")).trim();
     return {
-        serverName: "sim-harness",
-        transport: "stdio",
-        command: "node",
-        args: [mcpServerPath()],
+        name: fm.name,
+        description: fm.description,
+        content,
     };
 }
 /**
- * Shell-like argument tokenizer supporting single/double quotes and backslash
- * escapes for interactive `/sim <args>` slash commands.
+ * Create the DSH SkillProvider serving the bundled `/sim` skill from `skills/sim/SKILL.md`.
  */
-export function tokenizeArgs(input) {
-    const args = [];
-    let cur = "";
-    let hasToken = false;
-    let quote = null;
-    for (let i = 0; i < input.length; i++) {
-        const ch = input[i];
-        if (quote === "'") {
-            if (ch === "'") {
-                quote = null;
-            }
-            else {
-                cur += ch;
-            }
-            continue;
-        }
-        if (quote === '"') {
-            if (ch === "\\") {
-                if (i + 1 < input.length) {
-                    const next = input[i + 1];
-                    if (next === '"' || next === "\\" || next === "$" || next === "`") {
-                        cur += next;
-                        i += 1;
-                        continue;
-                    }
-                }
-                cur += ch;
-            }
-            else if (ch === '"') {
-                quote = null;
-            }
-            else {
-                cur += ch;
-            }
-            continue;
-        }
-        if (/\s/.test(ch)) {
-            if (hasToken) {
-                args.push(cur);
-                cur = "";
-                hasToken = false;
-            }
-            continue;
-        }
-        if (ch === "'" || ch === '"') {
-            quote = ch;
-            hasToken = true;
-            continue;
-        }
-        if (ch === "\\" && i + 1 < input.length) {
-            cur += input[i + 1];
-            hasToken = true;
-            i += 1;
-            continue;
-        }
-        cur += ch;
-        hasToken = true;
-    }
-    if (quote !== null) {
-        throw new SimError(`unterminated ${quote} quote in command arguments`);
-    }
-    if (hasToken) {
-        args.push(cur);
-    }
-    return args;
+export function createDshSkillProvider() {
+    const skillDir = path.join(skillsRoot(), "sim");
+    const skillFile = path.join(skillDir, "SKILL.md");
+    const initial = parseSkillMarkdown(fs.readFileSync(skillFile, "utf8"));
+    const resourceBase = {
+        kind: "directory",
+        path: skillDir,
+    };
+    const invocation = {
+        modelInvocable: true,
+        userInvocable: true,
+    };
+    const candidate = {
+        name: initial.name,
+        description: initial.description,
+        invocation,
+        provider: name,
+        source: "bundled",
+        resourceBase,
+        path: skillFile,
+        rank: BUNDLED_SKILL_RANK,
+        locator: skillFile,
+    };
+    return {
+        name,
+        list: () => Promise.resolve([candidate]),
+        async get(_candidate) {
+            const raw = await fsPromises.readFile(skillFile, "utf8");
+            const parsed = parseSkillMarkdown(raw);
+            return {
+                name: parsed.name,
+                description: parsed.description,
+                invocation,
+                provider: name,
+                source: "bundled",
+                resourceBase,
+                path: skillFile,
+                content: parsed.content,
+            };
+        },
+    };
 }
-function getService(ctx, key) {
-    if (!ctx)
+function toDshSchemaProperty(prop) {
+    const out = {};
+    if (typeof prop.type === "string") {
+        out.type = prop.type;
+    }
+    if (typeof prop.description === "string") {
+        out.description = prop.description;
+    }
+    if (Array.isArray(prop.enum)) {
+        out.enum = [...prop.enum];
+    }
+    if (Object.hasOwn(prop, "const")) {
+        out.const = prop.const;
+    }
+    if (out.type === "array" && prop.items && typeof prop.items === "object" && !Array.isArray(prop.items)) {
+        out.items = toDshSchemaProperty(prop.items);
+    }
+    if (out.type === "object") {
+        if (prop.properties && typeof prop.properties === "object" && !Array.isArray(prop.properties)) {
+            const props = {};
+            for (const [k, v] of Object.entries(prop.properties)) {
+                if (v && typeof v === "object" && !Array.isArray(v)) {
+                    props[k] = toDshSchemaProperty(v);
+                }
+            }
+            out.properties = props;
+        }
+        if (Array.isArray(prop.required)) {
+            out.required = [...prop.required];
+        }
+        out.additionalProperties = typeof prop.additionalProperties === "boolean" ? prop.additionalProperties : true;
+    }
+    return out;
+}
+/**
+ * Convert `SIM_TOOL_INPUT_SCHEMA` to the raw JSON Schema subset enforced by `@deepseek-ai/dsh-tools`
+ * (notably requiring boolean `additionalProperties` on object nodes).
+ */
+export function buildDshSimParameters() {
+    const properties = {};
+    for (const [key, rawProp] of Object.entries(SIM_TOOL_INPUT_SCHEMA.properties)) {
+        if (key === "meta") {
+            properties[key] = {
+                type: "object",
+                additionalProperties: true,
+                description: rawProp.description,
+            };
+        }
+        else if (key === "batch") {
+            properties[key] = {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                    problems: {
+                        type: "array",
+                        items: {
+                            type: "object",
+                            additionalProperties: true,
+                        },
+                    },
+                },
+                description: rawProp.description,
+            };
+        }
+        else if (key === "config") {
+            properties[key] = {
+                type: "object",
+                additionalProperties: true,
+                description: rawProp.description,
+            };
+        }
+        else {
+            properties[key] = toDshSchemaProperty(rawProp);
+        }
+    }
+    return {
+        type: "object",
+        properties,
+        required: [...SIM_TOOL_INPUT_SCHEMA.required],
+        additionalProperties: false,
+    };
+}
+function resolveDshDefaultCwd(ctx, exec) {
+    const wd = ctx?.get?.("workingDirectory");
+    if (!wd || typeof wd !== "object")
         return undefined;
-    if (ctx[key] !== undefined)
-        return ctx[key];
-    if (typeof ctx.get === "function") {
-        return ctx.get(key);
+    if (exec?.agent?.session !== undefined && typeof wd.get === "function") {
+        const sessionCwd = wd.get(exec.agent.session);
+        if (typeof sessionCwd === "string" && sessionCwd.length > 0)
+            return sessionCwd;
+    }
+    if (typeof wd.defaultDirectory === "string" && wd.defaultDirectory.length > 0) {
+        return wd.defaultDirectory;
     }
     return undefined;
 }
-function buildDshToolParameters() {
-    const params = {};
-    const requiredSet = new Set(SIM_TOOL_INPUT_SCHEMA.required);
-    for (const [key, prop] of Object.entries(SIM_TOOL_INPUT_SCHEMA.properties)) {
-        const p = prop;
-        params[key] = {
-            type: p.type,
-            ...(requiredSet.has(key) ? { required: true } : {}),
-            ...(p.description ? { description: p.description } : {}),
-            ...(p.enum ? { enum: p.enum } : {}),
-            ...(p.items ? { items: p.items } : {}),
-            ...(p.properties ? { properties: p.properties } : {}),
-            ...(p.additionalProperties !== undefined ? { additionalProperties: p.additionalProperties } : {}),
-        };
-    }
-    return params;
-}
-export function createDshSimTool() {
+export function createDshSimTool(ctx) {
     return {
         name: SIM_TOOL_NAME,
         description: SIM_TOOL_DESCRIPTION,
-        inputSchema: SIM_TOOL_INPUT_SCHEMA,
-        parameters: buildDshToolParameters(),
+        parameters: buildDshSimParameters(),
         output: {
             schema: { type: "string" },
             render: (_args, value) => [{ type: "text", text: String(value ?? "") }],
+        },
+        isConcurrencySafe: (args) => {
+            if (!args || typeof args !== "object" || Array.isArray(args))
+                return false;
+            const action = args.action;
+            return typeof action === "string" && READ_ONLY_ACTIONS.has(action);
         },
         async execute(args, exec) {
             if (exec?.signal?.aborted) {
                 throw new SimError("sim tool call aborted");
             }
-            const defaultCwd = exec?.cwd ?? exec?.agent?.cwd;
+            const defaultCwd = resolveDshDefaultCwd(ctx, exec);
             const merged = args && typeof args === "object" && !Array.isArray(args) && args.cwd === undefined && defaultCwd
                 ? { ...args, cwd: defaultCwd }
                 : args;
@@ -167,116 +234,13 @@ export function createDshSimTool() {
         },
     };
 }
-export function createDshSimCommand() {
-    return {
-        name: "sim",
-        description: "Run SIM ledger and tool-skill gate commands (summary, log, show, find, archive, check-tools, init, sync)",
-        input: {
-            hint: "<summary|log|show|find|archive|unarchive|merge|import|check-tools|install-git-hook|sync|init> [args...]",
-            attachments: false,
-        },
-        recordInput: true,
-        async handler(ctxOrArgv, session) {
-            let argv;
-            let cwd;
-            try {
-                if (Array.isArray(ctxOrArgv)) {
-                    argv = [...ctxOrArgv];
-                    cwd = session?.cwd ?? process.cwd();
-                }
-                else {
-                    ctxOrArgv?.signal?.throwIfAborted?.();
-                    cwd = ctxOrArgv?.cwd ?? ctxOrArgv?.agent?.cwd ?? session?.cwd ?? process.cwd();
-                    if (Array.isArray(ctxOrArgv?.args)) {
-                        argv = [...ctxOrArgv.args];
-                    }
-                    else {
-                        argv = tokenizeArgs(ctxOrArgv?.rawInput ?? "");
-                    }
-                }
-            }
-            catch (err) {
-                return { kind: "error", text: `sim: ${err instanceof Error ? err.message : String(err)}` };
-            }
-            if (argv.length === 0) {
-                argv = findProjectRoot(cwd) !== null ? ["summary"] : ["--help"];
-            }
-            else if (argv[0] === "help") {
-                argv = ["--help"];
-            }
-            let stdout = "";
-            let stderr = "";
-            try {
-                const code = await runCli(argv, {
-                    stdout: (text) => {
-                        stdout += text;
-                    },
-                    stderr: (text) => {
-                        stderr += text;
-                    },
-                    isTTY: false,
-                    readStdin: () => {
-                        throw new SimError("stdin ('-') is not supported in interactive /sim command; pass a file path instead");
-                    },
-                    cwd,
-                    env: process.env,
-                });
-                const combined = [stdout.trimEnd(), stderr.trimEnd()].filter(Boolean).join("\n");
-                return {
-                    kind: code === 0 ? "success" : "error",
-                    text: combined,
-                };
-            }
-            catch (err) {
-                return {
-                    kind: "error",
-                    text: `sim: ${err instanceof Error ? err.message : String(err)}`,
-                };
-            }
-        },
-    };
-}
 export function apply(ctx) {
     if (!ctx)
         return;
-    const skills = getService(ctx, "skills");
-    if (skills) {
-        const dir = skillsRoot();
-        if (typeof skills.addDir === "function") {
-            skills.addDir(dir);
-        }
-        else if (typeof skills.addDirectory === "function") {
-            skills.addDirectory(dir);
-        }
-        else if (typeof skills.register === "function") {
-            skills.register({ name: "sim", path: path.join(dir, "sim", "SKILL.md") });
-        }
+    if (typeof ctx.skills?.registerProvider === "function") {
+        ctx.skills.registerProvider(() => createDshSkillProvider());
     }
-    const tools = getService(ctx, "tools");
-    let registeredTool = false;
-    if (tools && typeof tools.register === "function") {
-        try {
-            tools.register(createDshSimTool());
-            registeredTool = true;
-        }
-        catch {
-            // Fall through to ctx.mcp if the host requires a host-branded tool descriptor.
-            registeredTool = false;
-        }
-    }
-    if (!registeredTool) {
-        const mcp = getService(ctx, "mcp");
-        if (mcp) {
-            if (typeof mcp.register === "function") {
-                mcp.register(mcpServerConfig());
-            }
-            else if (typeof mcp.addServer === "function") {
-                mcp.addServer(mcpServerConfig());
-            }
-        }
-    }
-    const commands = getService(ctx, "commands");
-    if (commands && typeof commands.register === "function") {
-        commands.register(createDshSimCommand());
+    if (typeof ctx.tools?.register === "function") {
+        ctx.tools.register(createDshSimTool(ctx));
     }
 }

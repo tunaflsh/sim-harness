@@ -1,4 +1,3 @@
-import { SIM_TOOL_INPUT_SCHEMA } from "./mcp.js";
 export * from "./config.js";
 export * from "./ledger.js";
 export * from "./sync.js";
@@ -9,101 +8,88 @@ export { executeSimTool, handleJsonRpcMessage, SIM_ACTIONS, SIM_TOOL_DEFINITION,
  * Cordis / DSH plugin metadata and entry point (zero runtime dependencies).
  */
 export declare const name = "sim-harness";
-export declare const inject: {
-    readonly optional: readonly ["skills", "tools", "commands", "mcp"];
-};
+export declare const inject: readonly ["skills", "tools"];
+export declare const BUNDLED_SKILL_RANK = 600;
 export declare function packageRoot(): string;
 export declare function skillsRoot(): string;
 export declare function mcpServerPath(): string;
-export interface McpServerConfig {
-    serverName: string;
-    transport: "stdio";
-    command: string;
-    args: string[];
+export interface DshSkillInvocation {
+    modelInvocable: boolean;
+    userInvocable: boolean;
 }
-export declare function mcpServerConfig(): McpServerConfig;
-/**
- * Shell-like argument tokenizer supporting single/double quotes and backslash
- * escapes for interactive `/sim <args>` slash commands.
- */
-export declare function tokenizeArgs(input: string): string[];
-export interface DshCommandResult {
-    kind: "success" | "error";
-    text: string;
+export interface DshSkillResourceBase {
+    kind: "directory";
+    path: string;
 }
-export interface DshCommandContext {
-    rawInput?: string;
-    args?: string[];
-    cwd?: string;
-    agent?: {
-        cwd?: string;
-    };
-    signal?: AbortSignal;
-}
-export interface DshCommandDefinition {
+export interface DshSkillCandidate {
     name: string;
     description: string;
-    input?: {
-        hint?: string;
-        attachments?: boolean;
-    };
-    recordInput?: boolean;
-    handler: (ctxOrArgv: DshCommandContext | string[], session?: {
-        cwd?: string;
-    }) => Promise<DshCommandResult>;
+    invocation: DshSkillInvocation;
+    provider: string;
+    source: string;
+    resourceBase: DshSkillResourceBase;
+    path: string;
+    rank: number;
+    locator: string;
 }
-export interface DshToolParameter {
-    type: string;
-    required?: boolean;
+export interface DshSkillDefinition extends Omit<DshSkillCandidate, "rank" | "locator"> {
+    content: string;
+}
+export interface DshSkillProvider {
+    name: string;
+    list: () => Promise<DshSkillCandidate[]>;
+    get: (candidate: DshSkillCandidate) => Promise<DshSkillDefinition | undefined>;
+}
+export interface DshJsonSchema {
+    type?: string;
     description?: string;
-    enum?: readonly string[];
-    items?: Record<string, unknown>;
-    properties?: Record<string, unknown>;
-    additionalProperties?: Record<string, unknown> | boolean;
+    enum?: readonly unknown[];
+    const?: unknown;
+    items?: DshJsonSchema;
+    properties?: Record<string, DshJsonSchema>;
+    required?: string[];
+    additionalProperties?: boolean;
+}
+export interface DshToolExecution {
+    callId?: string;
+    name?: string;
+    arguments?: unknown;
+    agent?: {
+        session?: unknown;
+    };
+    signal?: AbortSignal;
 }
 export interface DshToolDefinition {
     name: string;
     description: string;
-    inputSchema: typeof SIM_TOOL_INPUT_SCHEMA;
-    parameters: Record<string, DshToolParameter>;
+    parameters: DshJsonSchema;
     output: {
-        schema: {
-            type: "string";
-        };
+        schema: DshJsonSchema;
         render: (_args: unknown, value: unknown) => Array<{
             type: "text";
             text: string;
         }>;
     };
-    execute: (args: Record<string, unknown>, exec?: {
-        cwd?: string;
-        agent?: {
-            cwd?: string;
-        };
-        signal?: AbortSignal;
-    }) => Promise<string>;
+    isConcurrencySafe: (args: unknown) => boolean;
+    execute: (args: Record<string, unknown>, exec?: DshToolExecution) => Promise<string>;
 }
-interface CordisLikeContext {
+export interface DshContext {
     get?: (key: string) => unknown;
     skills?: {
-        addDir?: (dir: string) => unknown;
-        addDirectory?: (dir: string) => unknown;
-        register?: (entry: {
-            name: string;
-            path: string;
-        }) => unknown;
+        registerProvider?: (factory: () => DshSkillProvider) => unknown;
     };
     tools?: {
         register?: (tool: DshToolDefinition) => unknown;
     };
-    commands?: {
-        register?: (command: DshCommandDefinition) => unknown;
-    };
-    mcp?: {
-        register?: (server: McpServerConfig) => unknown;
-        addServer?: (server: McpServerConfig) => unknown;
-    };
 }
-export declare function createDshSimTool(): DshToolDefinition;
-export declare function createDshSimCommand(): DshCommandDefinition;
-export declare function apply(ctx: CordisLikeContext | undefined): void;
+/**
+ * Create the DSH SkillProvider serving the bundled `/sim` skill from `skills/sim/SKILL.md`.
+ */
+export declare function createDshSkillProvider(): DshSkillProvider;
+/**
+ * Convert `SIM_TOOL_INPUT_SCHEMA` to the raw JSON Schema subset enforced by `@deepseek-ai/dsh-tools`
+ * (notably requiring boolean `additionalProperties` on object nodes).
+ */
+export declare function buildDshSimParameters(): DshJsonSchema;
+export declare function createDshSimTool(ctx?: DshContext): DshToolDefinition;
+export declare function apply(ctx: DshContext | undefined): void;

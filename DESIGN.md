@@ -10,7 +10,7 @@ Long-running engineering projects fail in two recurring ways across sessions and
 
 `sim-harness` solves both with **zero runtime dependencies and minimal surface area**:
 - **Evaluated evidence only:** Entries are created only when an attempt has actually been tested (`what`, `observed`, `verdict`: `falsified | partial | fixed | regressed`, optional `predicted`), specifically to prevent **repetition** and **regression**. `falsified` attempts default `reverted: true` (with `--no-reverted` / `reverted: false` opt-out); other verdicts default `reverted: false` (with `--reverted` opt-in).
-- **Native single-tool MCP server + CLI surface:** `src/mcp.ts` (`dist/mcp.js`) implements a zero-dependency JSON-RPC 2.0 stdio MCP server exposing one compact tool named `sim` (12 actions + explicit `cwd`, with `init` options grouped under `config` to keep always-loaded schema overhead low). Agents prefer calling `sim` natively when available (falling back to `sim` CLI or `node <plugin-root>/dist/cli.js`); the CLI remains the human + Git `pre-commit` surface. In DSH/Cordis, `src/index.ts` registers `/sim` skills (`ctx.skills`), the `sim` tool (`ctx.tools`, or `ctx.mcp` fallback), and interactive `/sim` slash commands (`ctx.commands`).
+- **Native single-tool MCP server + CLI surface:** `src/mcp.ts` (`dist/mcp.js`) implements a zero-dependency JSON-RPC 2.0 stdio MCP server exposing one compact tool named `sim` (12 actions + explicit `cwd`, with `init` options grouped under `config` to keep always-loaded schema overhead low). Agents prefer calling `sim` natively when available (falling back to `sim` CLI or `node <plugin-root>/dist/cli.js`); the CLI remains the human + Git `pre-commit` surface. In DSH/Cordis, `src/index.ts` registers the `/sim` skill (`ctx.skills.registerProvider`) and the native `sim` tool (`ctx.tools.register`, resolving workspace `cwd` via `ctx.get("workingDirectory")`).
 - **Explicit archiving (`archived: boolean`):** Matching arXiv:2611.18856, problems stay visible with their verdict counts (`2 falsified, 1 fixed`) until explicitly archived via `archive` (restored via `unarchive`). Logging against an archived problem fails with a clear hint unless `reopen` / `--reopen` is passed.
 - **Cache-friendly pull-first briefing (`summary`) + static pointer in peer instruction files:** `summary` prints the SIM briefing of evaluated problems. The "pull the SIM briefing first" instruction travels on two channels: the `/sim` skill description and `PULL_RULE` in the managed fenced block (`<!-- SIM:START --> ... <!-- SIM:END -->`) synced into peer instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`). Because editing always-on instruction files mid-session invalidates the LLM input prompt cache, the synced block is a **100% static** pointer written on `init`/`sync`—ledger writes and tool checks never modify instruction files (§6.1).
 - **Predictable all-full or 1-line index (`summary_budget_chars: 16000`):** Paper-sized SIMs (~10–15 problems, ~4k tokens) render in full; when the full briefing exceeds `summary_budget_chars`, `summary` renders every visible problem as a 1-line index entry (`-> sim show P#`) so agents can pull one or more full histories in a single `show` call or filter by `tags` / `find`.
@@ -38,7 +38,7 @@ sim-harness/
 │   └── sim/
 │       └── SKILL.md          # Canonical open-standard /sim skill (init, log, check)
 ├── src/                      # Zero-runtime-dependency TypeScript (Node.js 20+ built-ins only)
-│   ├── index.ts              # Public library exports + Cordis/DSH apply() (skills, tools, commands, mcp)
+│   ├── index.ts              # Public library exports + Cordis/DSH apply() (skills, tools)
 │   ├── config.ts             # .sim/config.json load/validate/write, atomicWrite, .sim/.lock
 │   ├── ledger.ts             # Evaluated-only ledger CRUD, archive/--reopen, dedup/merge/aliases, import, summary
 │   ├── tool-gate.ts          # tools_dir <-> skills_dir/<name>/SKILL.md check, --staged git diff filter, YAML frontmatter
@@ -67,8 +67,8 @@ sim-harness/
 
 ### Root `package.json` & DSH/Cordis Contract
 - `"type": "module"`, `"bin": { "sim": "./dist/cli.js" }`, zero runtime `"dependencies"`, `"files"` includes `"mcp_config.json"`.
-- `"dsh": { "bundle": { "patch": "./cordis.patch.yml" }, "skills": ["./skills"] }` and `"cordis": { "plugin": "./dist/index.js" }` so `dsh plugin add github:<owner>/sim-harness` and `pnpm add -g` work from the same repo root.
-- `src/index.ts` exports optional Cordis service injection (`skills`, `tools`, `commands`, `mcp`) and registers `/sim` skills, the native `sim` tool, and the interactive `/sim` slash command on `ctx.commands`.
+- `"dsh": { "bundle": { "patch": "./cordis.patch.yml" } }` and `"exports"` exposing `"."`, `"./cordis.patch.yml"`, and `"./package.json"` so `dsh plugin add github:<owner>/sim-harness` and `pnpm add -g` work from the same repo root.
+- `src/index.ts` exports `inject = ["skills", "tools"]` and `apply(ctx)`, registering the bundled `/sim` skill via `ctx.skills.registerProvider(...)` and the native `sim` tool via `ctx.tools.register(...)` (resolving session workspace `cwd` via `ctx.get("workingDirectory")`).
 
 ---
 

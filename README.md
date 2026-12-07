@@ -40,16 +40,7 @@ Single flat repository root with zero runtime dependencies (Node.js 20+):
   ```bash
   dsh plugin add github:tunaflsh/sim-harness
   ```
-  `apply(ctx)` registers the `/sim` skill (`ctx.skills`), the native `sim` agent tool (`ctx.tools`, or `ctx.mcp` fallback), and the interactive `/sim` slash command (`ctx.commands`). If you prefer mounting the stdio MCP server explicitly via `@deepseek-ai/dsh-mcp-client` in `cordis.patch.yml`:
-  ```yaml
-  - id: mcp-sim-harness
-    name: '@deepseek-ai/dsh-mcp-client'
-    config:
-      serverName: sim-harness
-      transport: stdio
-      command: node
-      args: ['/path/to/sim-harness/dist/mcp.js']
-  ```
+  Automatically wires the native `sim` tool and `/sim` skill.
 - **Claude Code, Codex CLI, OpenCode, Cursor, Gemini CLI:**
   Instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) are read natively. Link the canonical skill and optionally register `dist/mcp.js` in your client's MCP config:
   ```bash
@@ -86,11 +77,11 @@ pnpm install && pnpm run build && pnpm link --global
 
 ```bash
 cd my-project
-sim init                                   # or call MCP sim { action: "init", cwd: "." }
+sim init                                   # or MCP / DSH `sim` tool: { action: "init", cwd: "." }
 sim install-git-hook                       # enforce SKILL.md on staged tools/ commits
 ```
 
-In an agent session, run **`/sim init`** for both new and existing repositories: it configures `.sim/`, runs a read-only onboarding audit (stopping immediately on empty repos), and—when prior Git history, notes, or undocumented/duplicate scripts exist—proposes a dry-run validated `sim import` batch and missing `.agents/skills/<name>/SKILL.md` files for your approval.
+In an agent session (Antigravity, DSH, or any harness with the `/sim` skill), run **`/sim init`**: it configures `.sim/`, runs a read-only onboarding audit (stopping immediately on empty repos), and—when prior Git history, notes, or undocumented/duplicate scripts exist—proposes a dry-run validated `sim import` batch and missing `.agents/skills/<name>/SKILL.md` files for your approval.
 
 ### Recording & reading attempts
 
@@ -108,7 +99,7 @@ sim log --id P1 \
   --verdict falsified --no-reverted
 
 # Pull briefings & inspect history
-sim summary                                # agents prefer MCP sim { action: "summary", cwd }
+sim summary                                # agents prefer MCP / DSH `sim` tool { action: "summary", cwd }
 sim summary --tag db                       # filter briefing to matching tag(s)
 sim show P1 P2                             # full history for one or more problems (or P1,P2)
 sim find "rwlock" --include-archived       # search across all problems (including archived)
@@ -131,9 +122,9 @@ sim log --id P1 --reopen ...               # explicitly reopen if it regresses l
 
 ---
 
-## MCP Tool & CLI Reference
+## Tool & CLI Reference
 
-All 12 operations are exposed via the single `sim` MCP tool (`action` + `cwd`) and the `sim` CLI:
+All 12 operations are exposed via the single `sim` agent tool (Antigravity / MCP clients and DSH, using `action` + `cwd`) and the optional `sim` CLI:
 
 | MCP `action` | CLI Command | Purpose |
 |---|---|---|
@@ -158,6 +149,5 @@ Pass `cwd` on MCP calls (or `-C <dir>` on CLI calls) to target a specific projec
 ```bash
 pnpm install
 pnpm run build
-pnpm test
-agy plugin validate --strict .
+pnpm test                # runs ledger, lock, MCP stdio, DSH/Cordis apply(), CLI E2E, and agy plugin validate --strict .
 ```

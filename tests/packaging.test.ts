@@ -6,15 +6,13 @@ import { test } from "node:test";
 
 import {
   apply,
+  BUNDLED_SKILL_RANK,
   inject,
-  mcpServerConfig,
   mcpServerPath,
   name as pluginName,
   skillsRoot,
-  tokenizeArgs,
-  type DshCommandDefinition,
+  type DshSkillProvider,
   type DshToolDefinition,
-  type McpServerConfig,
 } from "../src/index.js";
 import { validateSkill } from "../src/tool-gate.js";
 import { CLI_DIST, copyToyProject, makeTempDir, MCP_DIST, REPO, rmDir } from "./helpers.js";
@@ -62,14 +60,17 @@ test("root package.json has zero runtime deps, sim bin, mcp_config.json in files
   const files = pkg.files as string[] | undefined;
   assert.ok(Array.isArray(files) && files.includes("mcp_config.json"), 'package.json "files" must include mcp_config.json');
 
-  const dsh = pkg.dsh as { bundle?: { patch?: string }; skills?: string[] } | undefined;
+  const dsh = pkg.dsh as { bundle?: { patch?: string }; skills?: unknown } | undefined;
   assert.equal(dsh?.bundle?.patch, "./cordis.patch.yml");
-  assert.ok(Array.isArray(dsh?.skills) && dsh.skills.includes("./skills"));
+  assert.equal("skills" in (dsh ?? {}), false, "dsh.skills is unrecognized and must not be set");
+  assert.equal(pkg.cordis, undefined, "cordis manifest key is unrecognized and must not be set");
+
+  const exportsMap = pkg.exports as Record<string, unknown> | undefined;
+  assert.equal(exportsMap?.["./cordis.patch.yml"], "./cordis.patch.yml");
+  assert.equal(exportsMap?.["./package.json"], "./package.json");
+
   assert.ok(fs.existsSync(path.join(REPO, "cordis.patch.yml")));
   assert.ok(fs.readFileSync(path.join(REPO, "cordis.patch.yml"), "utf8").includes("sim-harness"));
-
-  const cordis = pkg.cordis as { plugin?: string } | undefined;
-  assert.equal(cordis?.plugin, "./dist/index.js");
 });
 
 test("dist/ contains clean zero-dependency ESM output and executable cli.js and mcp.js", () => {
@@ -135,97 +136,115 @@ test("skills/sim/SKILL.md validates and documents native sim MCP tool + CLI", ()
   assert.ok(body.includes("dist/cli.js"));
 });
 
-test("Cordis/DSH apply() registers skills, sim tool, /sim command, and MCP fallback safely", async (t) => {
-  assert.equal(pluginName, "sim-harness");
-  assert.deepEqual(inject.optional, ["skills", "tools", "commands", "mcp"]);
-  assert.ok(fs.existsSync(path.join(skillsRoot(), "sim", "SKILL.md")));
-  assert.equal(mcpServerPath(), MCP_DIST);
-  assert.deepEqual(mcpServerConfig(), {
-    serverName: "sim-harness",
-    transport: "stdio",
-    command: "node",
-    args: [MCP_DIST],
-  });
-
-  // Tokenizer edge cases (POSIX single-quote literal + double-quote escapes)
-  assert.deepEqual(tokenizeArgs(`log --name "My bug" --what 'literal \\\\ slash' --observed "saw \\"err\\""`), [
-    "log",
-    "--name",
-    "My bug",
-    "--what",
-    "literal \\\\ slash",
-    "--observed",
-    'saw "err"',
-  ]);
-  assert.throws(() => tokenizeArgs(`log --name "unterminated`), /unterminated/);
-
-  const addedSkills: string[] = [];
-  const registeredTools: DshToolDefinition[] = [];
-  const registeredCommands: DshCommandDefinition[] = [];
-  const registeredMcp: McpServerConfig[] = [];
-
-  apply({
-    skills: { addDir: (d) => addedSkills.push(d) },
-    tools: { register: (tool) => registeredTools.push(tool) },
-    commands: { register: (cmd) => registeredCommands.push(cmd) },
-    mcp: { register: (srv) => registeredMcp.push(srv) },
-  });
-
-  assert.deepEqual(addedSkills, [skillsRoot()]);
-  assert.equal(registeredTools.length, 1);
-  assert.equal(registeredTools[0].name, "sim");
-  assert.equal(registeredCommands.length, 1);
-  assert.equal(registeredCommands[0].name, "sim");
-  // When ctx.tools is present, ctx.mcp is skipped to avoid duplicate tool registration
-  assert.equal(registeredMcp.length, 0);
-
-  // When ctx.tools is absent, ctx.mcp registers the stdio server config
-  apply({ mcp: { addServer: (srv) => registeredMcp.push(srv) } });
-  assert.equal(registeredMcp.length, 1);
-  assert.equal(registeredMcp[0].serverName, "sim-harness");
-
-  // If ctx.tools.register throws (e.g. strict host brand), apply() falls back to ctx.mcp and still registers ctx.commands
-  const fallbackMcp: McpServerConfig[] = [];
-  const fallbackCmds: DshCommandDefinition[] = [];
-  apply({
-    tools: {
-      register: () => {
-        throw new Error("host requires branded defineTool");
-      },
-    },
-    mcp: { register: (srv) => fallbackMcp.push(srv) },
-    commands: { register: (cmd) => fallbackCmds.push(cmd) },
-  });
-  assert.equal(fallbackMcp.length, 1);
-  assert.equal(fallbackCmds.length, 1);
-
-  // Every DSH tool parameter has a valid type and every array parameter includes items
-  for (const [key, param] of Object.entries(registeredTools[0].parameters)) {
-    assert.ok(typeof param.type === "string" && param.type.length > 0, `DSH param '${key}' missing type`);
-    if (param.type === "array") {
-      assert.ok(param.items && typeof param.items === "object", `DSH array param '${key}' missing items`);
+function assertBooleanAdditionalProperties(node: unknown, schemaPath: string): void {
+  if (!node || typeof node !== "object" || Array.isArray(node)) return;
+  const record = node as Record<string, unknown>;
+  if ("additionalProperties" in record) {
+    assert.equal(
+      typeof record.additionalProperties,
+      "boolean",
+      `${schemaPath}.additionalProperties must be a boolean`,
+    );
+  }
+  if (record.type === "array") {
+    assert.ok(
+      record.items && typeof record.items === "object" && !Array.isArray(record.items),
+      `${schemaPath}.items must be a schema object`,
+    );
+    assertBooleanAdditionalProperties(record.items, `${schemaPath}.items`);
+  }
+  if (record.properties && typeof record.properties === "object" && !Array.isArray(record.properties)) {
+    for (const [key, child] of Object.entries(record.properties as Record<string, unknown>)) {
+      assertBooleanAdditionalProperties(child, `${schemaPath}.properties.${key}`);
     }
   }
+}
 
-  // Exercise registered DSH tool and /sim command against a real temp project
+test("Cordis/DSH apply() registers SkillProvider and native sim tool without shadowing /sim", async (t) => {
+  assert.equal(pluginName, "sim-harness");
+  assert.deepEqual([...inject], ["skills", "tools"]);
+  assert.equal(BUNDLED_SKILL_RANK, 600);
+  assert.ok(fs.existsSync(path.join(skillsRoot(), "sim", "SKILL.md")));
+  assert.equal(mcpServerPath(), MCP_DIST);
+
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
   copyToyProject(dir, false);
 
-  const simCmd = registeredCommands[0];
+  const fallbackDir = makeTempDir();
+  t.after(() => rmDir(fallbackDir));
+  copyToyProject(fallbackDir, false);
+
+  const fakeSession = { id: "session-1" };
+  const registeredProviders: DshSkillProvider[] = [];
+  const registeredTools: DshToolDefinition[] = [];
+  const registeredCommands: unknown[] = [];
+
+  apply({
+    get: (key) =>
+      key === "workingDirectory"
+        ? {
+            get: (session: unknown) => (session === fakeSession ? dir : fallbackDir),
+            defaultDirectory: fallbackDir,
+          }
+        : undefined,
+    skills: {
+      registerProvider: (factory) => {
+        registeredProviders.push(factory());
+      },
+    },
+    tools: {
+      register: (tool) => registeredTools.push(tool),
+    },
+    commands: {
+      register: (cmd: unknown) => registeredCommands.push(cmd),
+    },
+  } as Parameters<typeof apply>[0]);
+
+  assert.equal(registeredProviders.length, 1);
+  assert.equal(registeredTools.length, 1);
+  // Never register on ctx.commands so `/sim` always invokes the `/sim` skill.
+  assert.equal(registeredCommands.length, 0);
+
+  const provider = registeredProviders[0];
+  assert.equal(provider.name, "sim-harness");
+  const candidates = await provider.list();
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].name, "sim");
+  assert.equal(candidates[0].rank, 600);
+  assert.equal(candidates[0].source, "bundled");
+  assert.equal(candidates[0].provider, "sim-harness");
+  assert.deepEqual(candidates[0].invocation, { modelInvocable: true, userInvocable: true });
+  assert.deepEqual(candidates[0].resourceBase, {
+    kind: "directory",
+    path: path.join(skillsRoot(), "sim"),
+  });
+  assert.ok(candidates[0].description.length > 0);
+
+  const skillDef = await provider.get(candidates[0]);
+  assert.ok(skillDef);
+  assert.equal(skillDef.content.startsWith("---"), false, "loaded skill content should strip frontmatter");
+  assert.ok(skillDef.content.includes("# /sim"), "loaded skill content should contain Markdown body");
+
   const simTool = registeredTools[0];
+  assert.equal(simTool.name, "sim");
+  assert.deepEqual(simTool.output.schema, { type: "string" });
+  assert.deepEqual(simTool.output.render({}, "hello"), [{ type: "text", text: "hello" }]);
+  assert.equal(simTool.parameters.type, "object");
+  assert.deepEqual(simTool.parameters.required, ["action"]);
+  assertBooleanAdditionalProperties(simTool.parameters, "parameters");
 
-  // Uninitialized `/sim` falls back to help
-  const helpRes = await simCmd.handler({ rawInput: "", cwd: dir });
-  assert.equal(helpRes.kind, "success");
-  assert.ok(helpRes.text.includes("Usage: sim"));
+  assert.equal(simTool.isConcurrencySafe({ action: "summary" }), true);
+  assert.equal(simTool.isConcurrencySafe({ action: "show" }), true);
+  assert.equal(simTool.isConcurrencySafe({ action: "find" }), true);
+  assert.equal(simTool.isConcurrencySafe({ action: "check_tools" }), true);
+  assert.equal(simTool.isConcurrencySafe({ action: "log" }), false);
+  assert.equal(simTool.isConcurrencySafe({ action: "init" }), false);
 
-  // Initialize via `/sim init`
-  const initRes = await simCmd.handler({ rawInput: "init", cwd: dir });
-  assert.equal(initRes.kind, "success", initRes.text);
-  assert.ok(initRes.text.includes("Initialized sim-harness"));
+  // Exercise registered DSH `sim` tool inheriting cwd from workingDirectory.get(exec.agent.session)
+  const initOut = await simTool.execute({ action: "init" }, { agent: { session: fakeSession } });
+  assert.ok(initOut.includes("Initialized sim-harness"), initOut);
 
-  // Log via DSH `sim` tool (inheriting cwd from exec)
   const logOut = await simTool.execute(
     {
       action: "log",
@@ -234,33 +253,17 @@ test("Cordis/DSH apply() registers skills, sim tool, /sim command, and MCP fallb
       observed: "Still broken",
       verdict: "falsified",
     },
-    { cwd: dir },
+    { agent: { session: fakeSession } },
   );
   assert.ok(logOut.includes("Created P1: attempt 1 falsified (reverted)"));
 
-  // Empty `/sim` inside initialized project prints summary
-  const sumRes = await simCmd.handler({ rawInput: "", cwd: dir });
-  assert.equal(sumRes.kind, "success");
-  assert.ok(sumRes.text.includes("DSH tool bug"));
+  const summaryOut = await simTool.execute({ action: "summary" }, { agent: { session: fakeSession } });
+  assert.ok(summaryOut.includes("DSH tool bug"));
 
-  // Quoted args in `/sim log`
-  const cmdLogRes = await simCmd.handler({
-    rawInput: 'log --id P1 --what "Fixed via DSH command" --observed "All tests pass" --verdict fixed',
-    cwd: dir,
-  });
-  assert.equal(cmdLogRes.kind, "success", cmdLogRes.text);
-  assert.ok(cmdLogRes.text.includes("Updated P1: attempt 2 fixed"));
-
-  // Invalid `/sim` command returns kind: "error", and stdin `-` fails cleanly without blocking
-  const badRes = await simCmd.handler({ rawInput: "unknown-cmd P1", cwd: dir });
-  assert.equal(badRes.kind, "error");
-  const stdinImportRes = await simCmd.handler({ rawInput: "import -", cwd: dir });
-  assert.equal(stdinImportRes.kind, "error");
-  assert.match(stdinImportRes.text, /stdin.*not supported/);
-
-  // DSH tool also inherits cwd from exec.agent.cwd
-  const agentCwdSummary = await simTool.execute({ action: "summary" }, { agent: { cwd: dir } });
-  assert.ok(agentCwdSummary.includes("DSH tool bug"));
+  // Exercise fallback to workingDirectory.defaultDirectory when exec.agent is omitted
+  const fallbackInitOut = await simTool.execute({ action: "init" }, {});
+  assert.ok(fallbackInitOut.includes("Initialized sim-harness"), fallbackInitOut);
+  assert.ok(fs.existsSync(path.join(fallbackDir, ".sim", "ledger.json")));
 
   apply(undefined); // safe no-op
 });
