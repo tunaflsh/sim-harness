@@ -69,13 +69,6 @@ export declare const SIM_TOOL_INPUT_SCHEMA: {
             };
             readonly description: "Tags to attach (log) or filter by (summary, find).";
         };
-        readonly meta: {
-            readonly type: "object";
-            readonly additionalProperties: {
-                readonly type: "string";
-            };
-            readonly description: "Free-form key/value context pairs to attach to the problem (log).";
-        };
         readonly harness: {
             readonly type: "string";
             readonly description: "Optional harness audit tag (log).";
@@ -223,13 +216,6 @@ export declare const SIM_TOOL_DEFINITION: {
                     readonly type: "string";
                 };
                 readonly description: "Tags to attach (log) or filter by (summary, find).";
-            };
-            readonly meta: {
-                readonly type: "object";
-                readonly additionalProperties: {
-                    readonly type: "string";
-                };
-                readonly description: "Free-form key/value context pairs to attach to the problem (log).";
             };
             readonly harness: {
                 readonly type: "string";

@@ -117,13 +117,12 @@ test("skills/sim/SKILL.md validates and documents native sim MCP tool + CLI", ()
   assert.ok(onboardingSection.includes("import"), "## /sim — Project Onboarding should document import");
   assert.ok(onboardingSection.includes("dry_run"), "## /sim — Project Onboarding should document dry_run");
   assert.ok(onboardingSection.includes("check_tools"), "## /sim — Project Onboarding should document check_tools");
-  assert.ok(onboardingSection.includes("meta"), "## /sim — Project Onboarding should document free-form meta");
   assert.ok(
     onboardingSection.includes("approval"),
-    "## /sim — Project Onboarding should require explicit user approval before writing",
+    "## /sim — Project Onboarding should require user approval before writing",
   );
-  for (const forbidden of ["meta_fields", "/sim init", "/sim log", "/sim check"]) {
-    assert.equal(body.includes(forbidden), false, `SKILL.md must not reference ${forbidden}`);
+  for (const fakeSub of ["/sim init", "/sim log", "/sim check"]) {
+    assert.equal(body.includes(fakeSub), false, `SKILL.md must not claim slash subcommand '${fakeSub}'`);
   }
   const workflowStart = body.indexOf("## Automatic Agent Workflow");
   assert.ok(workflowStart !== -1, "SKILL.md should document ## Automatic Agent Workflow");

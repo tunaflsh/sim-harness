@@ -16,7 +16,7 @@ Long-running engineering projects fail in two recurring ways across sessions and
 - **Budget-aware full or 1-line index (`summary_budget_chars: 16000`):** Small and medium ledgers (~10–15 problems, ~4k tokens) render in full; when the full briefing exceeds `summary_budget_chars`, `summary` renders every visible problem as a 1-line index entry (`-> sim show P#`) so agents can pull one or more full histories in a single `show` call or filter by `tags` / `find`.
 - **Multi-agent file locking:** All mutating operations across MCP, DSH, and CLI coordinate through `.sim/.lock` (with jittered retry, timeout, and race-safe stale-lock recovery) so parallel swarm/agent workers cannot clobber `next_id`, `ledger.json`, or synced instruction files.
 - **Harness-agnostic staged tool gate:** `check_tools` and the optional staged Git `pre-commit` hook (`install_git_hook` / `sim install-git-hook`) enforce that scripts in `tools_dir` have matching `SKILL.md` docs. The hook uses the bundled CLI (`dist/cli.js`) if `sim` is not on `PATH` and inspects only staged files under `tools_dir`, so unstaged work-in-progress scripts never block unrelated commits across parallel agents. `init` also runs a read-only tool check and emits a non-fatal warning if existing scripts lack valid `SKILL.md` docs.
-- **Setup & onboarding:** User-invoked `/sim` runs an extensive, inspect-first onboarding stage: the agent inspects instruction files, scripts, skills, git history, and project notes read-only first, presents a plain-English setup and onboarding plan (including repo tracking, duplicate/undocumented scripts, optional free-form `key=value` `meta` context pairs, and candidate historical attempts via `import`) for explicit user approval, and writes `.sim/`, `.agents/skills/`, and synced instruction files only after confirmation.
+- **Setup & onboarding:** User-invoked `/sim` inspects instruction files, scripts, skills, git history, and notes read-only first, proposes a setup plan (including any past attempts from git history/notes to import and undocumented scripts to clean up) for user approval, and writes `.sim/`, `.agents/skills/`, and synced instruction files only after confirmation.
 
 ---
 
@@ -32,8 +32,8 @@ sim-harness/
 ├── cordis.patch.yml          # DSH / Cordis bundle composition patch
 ├── tsconfig.json             # Compiles src/ -> dist/ (zero-dependency ESM + .d.ts)
 ├── tsconfig.test.json        # Compiles tests/ -> .test-dist/ for pnpm test
-├── DESIGN.md                 # Architecture specification
-├── README.md                 # Install, tool, and CLI reference
+├── DESIGN.md                 # Architecture, schema, and tool/CLI reference
+├── README.md                 # User-facing overview, install, and usage
 ├── skills/
 │   └── sim/
 │       └── SKILL.md          # Open-standard /sim skill (onboarding & automatic agent workflow)
@@ -73,7 +73,7 @@ sim-harness/
 
 ## 3. Project Onboarding (`/sim`)
 
-In agent sessions, `/sim` is an **inspect-first onboarding and planning stage** (not an upfront config questionnaire or exposed list of internal subcommands): the agent scans instruction files, scripts, existing skills, git history, and project notes read-only first, then presents one plain-English onboarding plan covering setup, script cleanup, useful free-form `key=value` context pairs (`meta`), and candidate historical attempts—waiting for explicit user approval before modifying anything (falling back on fresh/empty repos to confirming the tailored defaults). When approved, it initializes `.sim/config.json`, `.sim/ledger.json`, and synced instruction targets (and runs optional `import` / `SKILL.md` / `install_git_hook` steps).
+In agent sessions, `/sim` inspects instruction files, scripts, existing skills, git history, and notes read-only first, then proposes a setup plan for user approval before modifying anything (falling back on empty repos to confirming the defaults). When approved, it initializes `.sim/config.json`, `.sim/ledger.json`, and synced instruction targets (and runs optional `import` / `SKILL.md` / `install_git_hook` steps).
 
 Under the hood, `sim init` / `action: "init"` accepts these configuration settings (also editable directly via `sim init -i` / CLI flags):
 
@@ -125,7 +125,6 @@ Strictly stores **evaluated attempts** grouped by problem (`P#`), matching Appen
       "name": "Connection pool deadlocks under concurrent reconnects",
       "archived": false,
       "tags": ["db", "concurrency"],
-      "meta": { "repro": "pnpm test -- pool" },
       "opened_at": "2026-11-28T15:10:00Z",
       "updated_at": "2026-11-28T15:10:00Z",
       "attempts": [
@@ -154,7 +153,7 @@ Strictly stores **evaluated attempts** grouped by problem (`P#`), matching Appen
 3. **Concise by construction:** `what` (what was tried and why) and `observed` are required 1–2 sentence summaries; `predicted` is optional (all soft-warn > 280 chars). Raw logs, diffs, and traces live as path pointers in `evidence[]`.
 4. **`reverted` defaults:** `verdict === "falsified"` defaults to `reverted: true` (opt out via `reverted: false` / `--no-reverted`); `partial`, `fixed`, and `regressed` default to `reverted: false` (opt in via `reverted: true` / `--reverted`).
 5. **Deterministic dedup & `aliases`:** Logging or importing a normalized duplicate name reuses the existing `P#`. `merge P4 P1` merges attempts chronologically and maps `"P4": "P1"` in `aliases`.
-6. **Free-form `meta` & optional audit provenance:** `problem.meta` stores free-form `key=value` context pairs established during onboarding or attached during logging (searchable via `find`, displayed in `[tags | meta | verdict counts]` and `show`); `harness` and `model` are optional audit strings on attempts (omitted from compact briefings, shown in `show`).
+6. **Optional audit provenance:** `harness` and `model` are optional strings on attempts (omitted from compact briefings, shown in `show`).
 7. **Advisory multi-agent locking (`.sim/.lock`):** All mutating operations across MCP, DSH, and CLI (`init`, `log`, `archive`, `unarchive`, `merge`, `import`, `sync`, and `install_git_hook`) acquire `.sim/.lock` with atomic `O_CREAT | O_EXCL`, jittered retry, timeout, and race-safe stale-lock recovery (dead local PID or expired mtime/age).
 
 ---
@@ -164,8 +163,8 @@ Strictly stores **evaluated attempts** grouped by problem (`P#`), matching Appen
 `summary` prints the SIM briefing of non-archived evaluated problems:
 - **Tag filtering:** When `tags` / `--tag` is passed, visible problems are filtered to non-archived problems matching any requested tag (case-insensitive).
 - **Deterministic ordering:** Visible problems are sorted by `updated_at` descending, then `P#` ID descending.
-- **Header brackets:** Each problem line shows `[tags | meta | verdict counts]` (omitting empty `tags` or `meta`, plus `archived` in `show`/`find`), e.g.:
-  `- **P1** [db, concurrency | repro=pnpm test -- pool | 2 falsified, 1 fixed]: Connection pool deadlocks under concurrent reconnects`
+- **Header brackets:** Each problem line shows `[tags | verdict counts]` (omitting empty `tags`, plus `archived` in `show`/`find`), e.g.:
+  `- **P1** [db, concurrency | 2 falsified, 1 fixed]: Connection pool deadlocks under concurrent reconnects`
 - **All-full or all-1-line index:**
   - If rendering all visible problems in full fits within `budget` (`options.budget ?? cfg.summary_budget_chars ?? 16000`), `summary` renders every visible problem in full.
   - If it exceeds `budget`, `summary` renders every visible problem as a 1-line index entry (`-> sim show P#`) preceded by a brief note explaining that full output exceeded the budget and suggesting `show` (which accepts multiple IDs in one call: `sim show P1 P3` / `sim show P1,P3` or `id: "P1,P3"`) or filtering with `tags` / `find`.
@@ -200,11 +199,33 @@ Tool-to-skill enforcement is harness-agnostic and staged-only so parallel work i
   - `dry_run` / `--dry-run` validates and reports counts without modifying disk.
   - `archive_resolved` / `--archive-resolved` marks imported problems whose latest attempt has `verdict === "fixed"` as `archived: true`.
   - Runs under `.sim/.lock`.
-- User-invoked `/sim` in `skills/sim/SKILL.md` inspects the repo first (detecting instruction files, scripts, skills, git history, notes, and recurring context dimensions), presents one combined setup + free-form `meta` convention + reviewable `dry_run` import batch + duplicate/undocumented-tool report in plain English, waits for explicit user approval, and then runs `init`, `import`, `SKILL.md` generation, and `check_tools`.
+- User-invoked `/sim` in `skills/sim/SKILL.md` inspects the repo first (instruction files, scripts, skills, git history, and notes), proposes a setup plan with any candidate `import` entries (validated via `dry_run`) and duplicate/undocumented scripts for user approval, then runs `init`, `import`, `SKILL.md` generation, and `check_tools`.
 
 ---
 
-## 9. Verification & Test Suite (`pnpm test`)
+## 9. Agent Tool & CLI Reference
+
+All 12 operations are exposed via the single `sim` agent tool (native in DSH, stdio MCP in Antigravity and other MCP clients) and the optional `sim` CLI:
+
+| Tool `action` | CLI Command | Purpose |
+|---|---|---|
+| `init` | `init` | Create or update `.sim/config.json` + `.sim/ledger.json`, apply VCS mode (`tracked` or `.git/info/exclude`), sync managed instruction blocks, and warn if `tools_dir` has undocumented scripts. Ledger is never overwritten. |
+| `log` | `log` | Record an evaluated attempt (`what`, `observed`, `verdict`, optional `predicted`; `id` or `name`). `falsified` defaults `reverted: true` (`--no-reverted` to opt out); other verdicts default `false` (`--reverted` to opt in). Blocks on archived problems unless `reopen` / `--reopen`. |
+| `archive` / `unarchive` | `archive P#` / `unarchive P#` | Hide or restore a problem in default briefings. |
+| `merge` | `merge SRC DST` | Merge duplicate problems chronologically and record alias `SRC -> DST`. |
+| `import` | `import <file\|-> [--dry-run] [--archive-resolved] [--json]` | Atomically validate, deduplicate, and bulk-import problems and attempts. |
+| `summary` | `summary [--tag t] [--budget N]` | Print the SIM briefing of evaluated problems (all in full within budget, or a 1-line index of all visible problems when over budget). |
+| `show` | `show P# [P# ...] [--json]` | Print full attempt history, files, evidence paths, and optional provenance for one or more problems (`id` also accepts `"P1,P3"`). |
+| `find` | `find [query] [--tag] [--verdict] [--include-archived] [--json]` | Search problems and attempts (CLI exits `1` when nothing matches). |
+| `check_tools` | `check-tools [--staged] [--json] [--strict]` | Verify scripts in `tools_dir` have valid `SKILL.md` frontmatter (`--staged` checks only staged files via `git diff --cached`). |
+| `install_git_hook` | `install-git-hook` | Idempotently insert the staged tool check into `.git/hooks/pre-commit`, preserving existing shell hooks. |
+| `sync` | `sync` | Re-render managed `<!-- SIM:START --> ... <!-- SIM:END -->` pointer blocks across configured `sync_targets` and warn if instruction files exceed ~24 KB or ~20k aggregate tokens. |
+
+Attempt verdicts: `falsified` (`✗`, default `reverted: true`), `partial` (`◐`), `fixed` (`✓`), and `regressed` (`↺`). In DSH, `cwd` defaults to the active session workspace automatically; pass `cwd` explicitly on MCP calls (or `-C <dir>` on CLI calls).
+
+---
+
+## 10. Verification & Test Suite (`pnpm test`)
 
 - **Zero runtime dependencies:** `package.json` has no `dependencies`; built `dist/*.js` files import only `node:*` built-ins and local `./` modules.
 - **Plugin manifest validation:** `agy plugin validate --strict .` passes with 0 errors and 0 warnings (`skills: 1`, `mcpServers: 1`).

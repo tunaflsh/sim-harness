@@ -51,7 +51,6 @@ export interface Problem {
   name: string;
   archived: boolean;
   tags: string[];
-  meta: Record<string, string>;
   opened_at: string;
   updated_at: string;
   attempts: Attempt[];
@@ -79,7 +78,6 @@ export interface LogAttemptInput {
   files?: string[];
   evidence?: string[];
   tags?: string[];
-  meta?: Record<string, string> | string[];
   harness?: string;
   model?: string;
   now?: string;
@@ -287,10 +285,6 @@ export function normalizeLedger(data: unknown): Ledger {
     if (!Array.isArray(attempts)) {
       throw new SimError(`${id}: 'attempts' must be a list`);
     }
-    const meta = raw.meta === undefined ? {} : raw.meta;
-    if (!isPlainObject(meta)) {
-      throw new SimError(`${id}: 'meta' must be an object`);
-    }
 
     const openedAt = typeof raw.opened_at === "string" ? raw.opened_at : "";
     const updatedAt = typeof raw.updated_at === "string" ? raw.updated_at : openedAt;
@@ -300,7 +294,6 @@ export function normalizeLedger(data: unknown): Ledger {
       name: typeof raw.name === "string" ? raw.name : id,
       archived,
       tags: tags.map((t) => String(t)),
-      meta: Object.fromEntries(Object.entries(meta).map(([k, v]) => [String(k), String(v)])),
       opened_at: openedAt,
       updated_at: updatedAt,
       attempts: attempts.map((a, idx) => normalizeAttempt(a, idx + 1)),
@@ -403,33 +396,6 @@ function touch(problem: Problem, now: string): void {
 
 // --------------------------------------------------------------------------- mutations
 
-function parseMeta(meta?: Record<string, string> | string[]): Record<string, string> {
-  if (!meta) return {};
-  if (!Array.isArray(meta)) {
-    const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(meta)) {
-      if (k.trim()) {
-        out[k.trim()] = String(v).trim();
-      }
-    }
-    return out;
-  }
-  const out: Record<string, string> = {};
-  for (const item of meta) {
-    const eq = item.indexOf("=");
-    if (eq === -1) {
-      throw new SimError(`meta entry expects key=value, got ${JSON.stringify(item)}`);
-    }
-    const k = item.slice(0, eq).trim();
-    const v = item.slice(eq + 1).trim();
-    if (!k) {
-      throw new SimError(`meta key must not be empty in ${JSON.stringify(item)}`);
-    }
-    out[k] = v;
-  }
-  return out;
-}
-
 /**
  * Record one *evaluated* attempt. Problems are created only here (never unattempted).
  * Logging against an archived problem fails with a clear hint unless `reopen: true`.
@@ -463,7 +429,6 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
   }
 
   const warnings: string[] = [];
-  const metaMap = parseMeta(input.meta);
   const checkLengths: Array<[string, string]> = [
     ["what", requiredTexts.what.trim()],
     ...(predictedTrimmed ? ([["predicted", predictedTrimmed]] as Array<[string, string]>) : []),
@@ -501,7 +466,6 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
         name: oneLine(input.name!),
         archived: false,
         tags: [],
-        meta: {},
         opened_at: now,
         updated_at: now,
         attempts: [],
@@ -543,7 +507,6 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
       problem.tags.push(t);
     }
   }
-  Object.assign(problem.meta, metaMap);
   touch(problem, now);
   return { problem, attempt, created, reopened, resolvedFrom, warnings };
 }
@@ -602,11 +565,6 @@ export function merge(ledger: Ledger, src: string, dst: string, now?: string): P
   for (const t of s.tags) {
     if (!d.tags.includes(t)) {
       d.tags.push(t);
-    }
-  }
-  for (const [k, v] of Object.entries(s.meta)) {
-    if (!(k in d.meta)) {
-      d.meta[k] = v;
     }
   }
 
@@ -718,19 +676,6 @@ export function importBatch(ledger: Ledger, rawBatch: unknown, options: ImportOp
       }
     }
 
-    const rawMeta: Record<string, string> = {};
-    if (item.meta !== undefined) {
-      if (!isPlainObject(item.meta)) {
-        throw new SimError(`${loc}: 'meta' must be an object`);
-      }
-      for (const [k, v] of Object.entries(item.meta)) {
-        if (!k.trim()) {
-          throw new SimError(`${loc}: 'meta' keys must be non-empty`);
-        }
-        rawMeta[k.trim()] = String(v).trim();
-      }
-    }
-
     let rawAttempts: unknown[];
     if (item.attempts === undefined) {
       rawAttempts = [];
@@ -834,7 +779,6 @@ export function importBatch(ledger: Ledger, rawBatch: unknown, options: ImportOp
         name: oneLine(item.name as string),
         archived: false,
         tags: [],
-        meta: {},
         opened_at: parsedAttempts[0].timestamp,
         updated_at: parsedAttempts[0].timestamp,
         attempts: [],
@@ -880,12 +824,6 @@ export function importBatch(ledger: Ledger, rawBatch: unknown, options: ImportOp
     for (const t of rawTags) {
       if (!problem.tags.includes(t)) {
         problem.tags.push(t);
-        mutated = true;
-      }
-    }
-    for (const [k, v] of Object.entries(rawMeta)) {
-      if (problem.meta[k] !== v) {
-        problem.meta[k] = v;
         mutated = true;
       }
     }
@@ -982,7 +920,6 @@ function problemText(ledger: Ledger, p: Problem): string {
     p.archived ? "archived" : "",
     ...(p.aka ?? []),
     ...p.tags,
-    ...Object.entries(p.meta).map(([k, v]) => `${k}=${v}`),
     ...aliasesOf(ledger, p.id),
   ];
   return parts.join(" ").toLowerCase();
@@ -1072,10 +1009,6 @@ export function headerBracket(problem: Problem): string {
   }
   if (problem.tags.length > 0) {
     parts.push(problem.tags.map((t) => brief(t, 40)).join(", "));
-  }
-  const metaEntries = Object.entries(problem.meta);
-  if (metaEntries.length > 0) {
-    parts.push(metaEntries.map(([k, v]) => `${brief(k, 40)}=${brief(v, 80)}`).join(", "));
   }
   parts.push(verdictCounts(problem));
   return parts.join(" | ");
@@ -1262,9 +1195,6 @@ export function renderShow(ledger: Ledger, problem: Problem): string {
   }
   if (problem.tags.length > 0) {
     lines.push(`tags: ${problem.tags.join(", ")}`);
-  }
-  for (const [k, v] of Object.entries(problem.meta)) {
-    lines.push(`meta.${k}: ${v}`);
   }
   lines.push(`opened: ${problem.opened_at || ""}  updated: ${problem.updated_at || ""}`);
   lines.push(`verdicts: ${verdictCounts(problem)}`);

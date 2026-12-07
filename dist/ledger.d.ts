@@ -30,7 +30,6 @@ export interface Problem {
     name: string;
     archived: boolean;
     tags: string[];
-    meta: Record<string, string>;
     opened_at: string;
     updated_at: string;
     attempts: Attempt[];
@@ -56,7 +55,6 @@ export interface LogAttemptInput {
     files?: string[];
     evidence?: string[];
     tags?: string[];
-    meta?: Record<string, string> | string[];
     harness?: string;
     model?: string;
     now?: string;

@@ -61,7 +61,7 @@ const COMMAND_HELP = {
     log: `Usage: sim log (--id P# | --name "...") --what "..." --observed "..."
                --verdict falsified|partial|fixed|regressed [--predicted "..."]
                [--reopen] [--reverted | --no-reverted] [--files ...] [--evidence ...]
-               [--tags ...] [--meta KEY=VALUE ...] [--harness NAME] [--model NAME]
+               [--tags ...] [--harness NAME] [--model NAME]
 `,
     archive: `Usage: sim archive <P#>
 `,
@@ -417,7 +417,7 @@ async function cmdLog(args, globalProject, io) {
             "harness",
             "model",
         ]),
-        multi: new Set(["files", "evidence", "tags", "meta"]),
+        multi: new Set(["files", "evidence", "tags"]),
     });
     if (parsed.help) {
         io.stdout(COMMAND_HELP.log);
@@ -463,7 +463,6 @@ async function cmdLog(args, globalProject, io) {
             files: parsed.flags.files ?? [],
             evidence: parsed.flags.evidence ?? [],
             tags: splitCsv(parsed.flags.tags ?? []),
-            meta: parsed.flags.meta ?? [],
             harness: parsed.flags.harness !== undefined ? parsed.flags.harness : (io.env.SIM_HARNESS ?? ""),
             model: parsed.flags.model !== undefined ? parsed.flags.model : (io.env.SIM_MODEL ?? ""),
         });

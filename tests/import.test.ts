@@ -13,7 +13,6 @@ function sampleBatch() {
       {
         name: "Reflection pass dark on case_04",
         tags: ["vulkan", "reflections"],
-        meta: { repro: "run_case 04" },
         attempts: [
           {
             what: "Flipped projection Y suspecting missing Vulkan viewport Y-flip",
@@ -36,7 +35,6 @@ function sampleBatch() {
       {
         name: "Shadow cascade seam at chunk edge",
         tags: ["shadows"],
-        meta: { zone: "near" },
         attempts: [
           {
             what: "Lowered cascade split lambda from 0.8 to 0.5",
@@ -111,8 +109,6 @@ test("sim import --dry-run validates and reports without touching disk, then rea
 
   const ledgerAfter = JSON.parse(fs.readFileSync(path.join(dir, ".sim", "ledger.json"), "utf8")) as led.Ledger;
   assert.equal(ledgerAfter.problems.length, 2);
-  assert.deepEqual(ledgerAfter.problems[0].meta, { repro: "run_case 04" });
-  assert.deepEqual(ledgerAfter.problems[1].meta, { zone: "near" });
   assert.equal(ledgerAfter.problems[0].archived, true); // P1 archived because latest attempt is fixed
   assert.equal(ledgerAfter.problems[0].updated_at, ts(2));
   assert.equal(ledgerAfter.problems[0].attempts[0].reverted, true); // falsified defaults reverted: true
