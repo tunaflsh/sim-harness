@@ -34,19 +34,25 @@ approval before changing any files.
 
 ### 2. Propose a setup plan and wait for approval
 
-Present one concise plan covering what you found and stop for user approval:
-- **Instruction file & tracking:** Which instruction file(s) will hold the static SIM reminder (default
-  `AGENTS.md`, avoiding duplicate blocks across files read by the same harness), and whether `.sim/`
-  should be committed with the repo or kept local to this machine.
-- **Helper scripts & pre-commit check:** Which script directory to use, duplicate scripts to consolidate
-  or remove, missing `SKILL.md` docs to add, and whether to install the staged Git `pre-commit` check
-  (or disable the script check if the repo has no helper scripts).
-- **Past attempts to import (if any):** Summarize the already-tested dead ends and fixes found in git
-  history or notes (never untested TODOs), note whether already-fixed items should start archived, and
-  validate candidate entries with `dry_run: true` (`sim import ... --dry-run`) when `.sim/` exists.
+Be direct and decisive—recommend the best fit for what you observed instead of hedging every line with
+menus of alternatives, and omit sections that do not apply:
+- **Empty or brand-new repo (no history, no scripts):** Keep the proposal to 2–3 plain sentences
+  stating the exact setup you will create (e.g., `.sim/`, the reminder block in `AGENTS.md`, and the
+  staged Git `pre-commit` check if `.git/` exists) and ask for a quick go-ahead. Do not list empty
+  sections or explain unused options.
+- **Existing repo (with history, notes, or scripts):** Present a concise plan covering only what
+  applies:
+  - **Setup:** Which instruction file will hold the static SIM reminder (default `AGENTS.md`, avoiding
+    duplicates across files read by the same harness), whether `.sim/` will be committed with the repo
+    or kept local, and whether to enable the script check and staged Git `pre-commit` hook.
+  - **Helper scripts (if any):** Duplicate scripts to consolidate/remove and missing `SKILL.md` docs
+    to create.
+  - **Past attempts to import (if any):** Tested dead ends and fixes found in git history or notes
+    (never untested TODOs), whether already-fixed items will start archived, and validated counts via
+    `dry_run: true` (`sim import ... --dry-run`) when `.sim/` already exists.
 
-Keep the plan brief on empty repos. If `.sim/` already exists and the user added a specific request
-after `/sim`, address it or propose an audit/refresh plan for approval.
+If `.sim/` already exists and the user added a specific request after `/sim`, address it or propose an
+audit/refresh plan for approval. Stop and wait for user approval before writing anything.
 
 ### 3. Execute the approved plan
 
