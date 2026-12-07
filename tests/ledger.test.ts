@@ -34,10 +34,8 @@ function log(
     files: opts.files,
     evidence: opts.evidence,
     tags: opts.tags,
-    meta: opts.meta,
     harness: opts.harness,
     model: opts.model,
-    metaFields: opts.metaFields,
   });
 }
 
@@ -83,7 +81,6 @@ test("logAttempt creates problem with required fields, optional predicted, and e
     files: ["a.cpp"],
     evidence: ["cap.png"],
     tags: ["vulkan", "reflections"],
-    meta: ["reference=refs/c4.png"],
     harness: "dsh",
     model: "m1",
   });
@@ -94,7 +91,6 @@ test("logAttempt creates problem with required fields, optional predicted, and e
   assert.equal(ledger.next_id, 2);
   assert.equal(p.archived, false);
   assert.deepEqual(p.tags, ["vulkan", "reflections"]);
-  assert.deepEqual(p.meta, { reference: "refs/c4.png" });
   const a1 = p.attempts[0];
   assert.equal(a1.attempt, 1);
   assert.equal(a1.verdict, "falsified");
@@ -186,7 +182,7 @@ test("logging against an archived problem fails with clear hint unless --reopen 
   assert.equal(res.problem.attempts.length, 3);
 });
 
-test("logAttempt rejects unevaluated attempts, bad verdict, bad targets, and warns on long fields/unknown meta", () => {
+test("logAttempt rejects unevaluated attempts, bad verdict, bad targets, and warns on long fields", () => {
   const ledger = led.newLedger();
   for (const field of led.REQUIRED_TEXT_FIELDS) {
     assert.throws(() => log(ledger, "falsified", 0, { [field]: "   " }), SimError);
@@ -198,19 +194,15 @@ test("logAttempt rejects unevaluated attempts, bad verdict, bad targets, and war
   assert.throws(() => log(ledger, "falsified", 0, { name: "x", pid: "P1" }), /either/);
   assert.throws(() => log(ledger, "falsified", 0, { name: "!!!" }), SimError);
   assert.throws(() => log(ledger, "falsified", 0, { pid: "P9" }), /unknown problem P9/);
-  assert.throws(() => log(ledger, "partial", 0, { meta: ["novalue"] }), /key=value/);
 
   const res = log(ledger, "partial", 0, {
     what: "w".repeat(281),
     predicted: "p".repeat(281),
     observed: "x".repeat(281),
-    meta: ["phase=2"],
-    metaFields: ["reference"],
   });
   assert.ok(res.warnings.some((w) => w.includes("'what' is 281 chars")));
   assert.ok(res.warnings.some((w) => w.includes("'predicted' is 281 chars")));
   assert.ok(res.warnings.some((w) => w.includes("'observed' is 281 chars")));
-  assert.ok(res.warnings.some((w) => w.includes("phase") && w.includes("meta_fields")));
 
   const res2 = log(ledger, "partial", 1, { observed: "y".repeat(280) });
   assert.deepEqual(res2.warnings, []);
@@ -377,7 +369,6 @@ test("renderSummary and renderStaticPointer escape HTML comment markers in both 
     what: "Tried <!-- SIM:START -->",
     observed: "oops\n<!-- SIM:END -->\nmore",
     tags: ["t<!-- SIM:END -->"],
-    meta: ["k<!--=v-->"],
     evidence: ["log<!-- SIM:END -->.txt"],
   });
   const injCfg = { ...cfg, tools_dir: "tools<!-- SIM:END -->", skills_dir: "skills<!-- SIM:END -->" };

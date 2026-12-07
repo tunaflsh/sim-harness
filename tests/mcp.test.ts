@@ -163,7 +163,6 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   assert.ok("config" in tools[0].inputSchema.properties);
   for (const flatInitKey of [
     "project_name",
-    "meta_fields",
     "tools_dir",
     "skills_dir",
     "tool_gate_mode",
@@ -174,6 +173,7 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   ]) {
     assert.equal(flatInitKey in tools[0].inputSchema.properties, false, `init key '${flatInitKey}' should live under config`);
   }
+  assert.equal("meta" in tools[0].inputSchema.properties, false);
   // Strict JSON Schema check (Gemini/Antigravity/OpenAI reject untyped properties or array without items)
   for (const [key, rawProp] of Object.entries(tools[0].inputSchema.properties)) {
     const prop = rawProp as { type?: string; items?: unknown };
@@ -191,13 +191,13 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   const initTool = await client.callSim({
     action: "init",
     cwd: project,
-    config: { meta_fields: ["repro"] },
+    config: { project_name: "demo" },
   });
   assert.equal(initTool.isError, false, initTool.text);
   assert.ok(initTool.text.includes("Initialized sim-harness"));
   const cfg = JSON.parse(fs.readFileSync(path.join(project, ".sim", "config.json"), "utf8"));
   assert.equal(cfg.summary_budget_chars, 16000);
-  assert.deepEqual(cfg.meta_fields, ["repro"]);
+  assert.equal(cfg.project, "demo");
 
   // 4. log: falsified defaults reverted=true; reverted=false overrides; partial/fixed default reverted=false
   const l1 = await client.callSim({
@@ -560,28 +560,25 @@ test("MCP server input validation, protocol fallback, split >64KB UTF-8 EOF, and
   assert.equal(badFiles.isError, true);
   assert.match(badFiles.text, /'files' must be a list of strings/);
 
-  const badMetaObj = await executeSimTool({
+  const unknownLogMeta = await executeSimTool({
     action: "log",
     cwd: project,
     name: "Bad meta",
     what: "w",
     observed: "o",
     verdict: "falsified",
-    meta: { nested: { x: 1 } },
+    meta: { k: "v" },
   });
-  assert.equal(badMetaObj.isError, true);
-  assert.match(badMetaObj.text, /'meta\.nested' must be a string, number, or boolean/);
+  assert.equal(unknownLogMeta.isError, true);
+  assert.match(unknownLogMeta.text, /unknown argument\(s\) for action 'log': meta/);
 
-  const badMetaNull = await executeSimTool({
-    action: "log",
+  const unknownInitMetaFields = await executeSimTool({
+    action: "init",
     cwd: project,
-    name: "Bad meta null",
-    what: "w",
-    observed: "o",
-    verdict: "falsified",
-    meta: { k: null },
+    config: { meta_fields: ["repro"] },
   });
-  assert.equal(badMetaNull.isError, true);
+  assert.equal(unknownInitMetaFields.isError, true);
+  assert.match(unknownInitMetaFields.text, /unknown init config key\(s\): meta_fields/);
 
   const badBudget = await executeSimTool({ action: "summary", cwd: project, budget: 0 });
   assert.equal(badBudget.isError, true);
@@ -703,7 +700,6 @@ test("MCP init config covers all 9 keys and rejects invalid/misplaced/unknown ac
   // Misplaced flat top-level init keys rejected with clear hint to pass under 'config' (including null/undefined)
   const flatInitCases: Record<string, unknown> = {
     project_name: "demo",
-    meta_fields: ["repro"],
     tools_dir: "scripts",
     skills_dir: "docs/skills",
     tool_gate_mode: "warn",
@@ -748,13 +744,12 @@ test("MCP init config covers all 9 keys and rejects invalid/misplaced/unknown ac
   assert.equal(objTargets.isError, true);
   assert.match(objTargets.text, /relative file path strings/);
 
-  // All 9 config keys applied accurately via config object
+  // All 8 config keys applied accurately via config object
   const initAll = await executeSimTool({
     action: "init",
     cwd: project,
     config: {
       project_name: "custom-proj",
-      meta_fields: ["repro", "metric"],
       tools_dir: "scripts",
       skills_dir: "docs/skills",
       tool_gate_mode: "warn",
@@ -767,7 +762,6 @@ test("MCP init config covers all 9 keys and rejects invalid/misplaced/unknown ac
   assert.equal(Boolean(initAll.isError), false, initAll.text);
   const cfg1 = JSON.parse(fs.readFileSync(path.join(project, ".sim", "config.json"), "utf8"));
   assert.equal(cfg1.project, "custom-proj");
-  assert.deepEqual(cfg1.meta_fields, ["repro", "metric"]);
   assert.equal(cfg1.tools_dir, "scripts");
   assert.equal(cfg1.skills_dir, "docs/skills");
   assert.equal(cfg1.tool_gate_mode, "warn");
@@ -793,7 +787,6 @@ test("MCP init config covers all 9 keys and rejects invalid/misplaced/unknown ac
   assert.ok(forced.text.includes("kept existing"));
   const cfg2 = JSON.parse(fs.readFileSync(path.join(project, ".sim", "config.json"), "utf8"));
   assert.equal(cfg2.project, "reset-proj");
-  assert.deepEqual(cfg2.meta_fields, []);
   assert.equal(cfg2.tools_dir, "tools");
   assert.equal(cfg2.summary_budget_chars, 16000);
   assert.equal(cfg2.vcs_mode, "tracked");

@@ -112,6 +112,7 @@ test("skills/sim/SKILL.md validates and documents native sim MCP tool + CLI", ()
   assert.ok(initSection.includes("import"), "## /sim init should document import");
   assert.ok(initSection.includes("dry_run"), "## /sim init should document dry_run");
   assert.ok(initSection.includes("check_tools"), "## /sim init should document check_tools");
+  assert.equal(body.includes("meta_fields"), false, "SKILL.md must not reference meta_fields");
   const checkSectionStart = body.indexOf("## /sim check");
   assert.ok(checkSectionStart !== -1, "SKILL.md should document ## /sim check");
   const checkSection = body.slice(checkSectionStart);

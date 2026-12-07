@@ -19,7 +19,6 @@ export type VcsMode = (typeof VCS_MODES)[number];
 export interface SimConfig {
   version: number;
   project: string;
-  meta_fields: string[];
   tools_dir: string;
   skills_dir: string;
   tool_gate_mode: ToolGateMode;
@@ -34,7 +33,6 @@ export const DEFAULT_SYNC_TARGETS: string[] = ["AGENTS.md"];
 export const DEFAULT_CONFIG: SimConfig = {
   version: CONFIG_VERSION,
   project: "",
-  meta_fields: [],
   tools_dir: "tools",
   skills_dir: ".agents/skills",
   tool_gate_mode: "enforce",
@@ -436,7 +434,6 @@ export function defaultConfig(project = ""): SimConfig {
   return {
     ...DEFAULT_CONFIG,
     project,
-    meta_fields: [...DEFAULT_CONFIG.meta_fields],
     tools_ignore: [...DEFAULT_CONFIG.tools_ignore],
     sync_targets: [...DEFAULT_CONFIG.sync_targets],
   };
@@ -478,18 +475,6 @@ export function validateConfig(cfg: unknown): SimConfig {
   if (typeof raw.project !== "string") {
     throw new SimError("config.project must be a string");
   }
-
-  let meta: unknown = raw.meta_fields;
-  if (typeof meta === "string") {
-    meta = meta
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-  }
-  if (!Array.isArray(meta) || !meta.every((m) => typeof m === "string" && m.trim().length > 0)) {
-    throw new SimError("config.meta_fields must be a list of non-empty strings");
-  }
-  const metaFields = Array.from(new Set(meta.map((m) => m.trim())));
 
   const toolsDir = normDir(raw.tools_dir, "tools_dir");
   const skillsDir = normDir(raw.skills_dir, "skills_dir");
@@ -550,7 +535,6 @@ export function validateConfig(cfg: unknown): SimConfig {
   return {
     version,
     project: raw.project,
-    meta_fields: metaFields,
     tools_dir: toolsDir,
     skills_dir: skillsDir,
     tool_gate_mode: raw.tool_gate_mode as ToolGateMode,

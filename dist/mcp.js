@@ -58,11 +58,6 @@ export const SIM_TOOL_INPUT_SCHEMA = {
         files: { type: "array", items: { type: "string" }, description: "Modified/inspected files (log)." },
         evidence: { type: "array", items: { type: "string" }, description: "Paths to logs/diffs/captures (log)." },
         tags: { type: "array", items: { type: "string" }, description: "Tags to attach (log) or filter by (summary, find)." },
-        meta: {
-            type: "object",
-            additionalProperties: { type: "string" },
-            description: "Key/value metadata (log).",
-        },
         harness: { type: "string", description: "Optional harness audit tag (log)." },
         model: { type: "string", description: "Optional model audit tag (log)." },
         // summary / show / find
@@ -94,7 +89,7 @@ export const SIM_TOOL_INPUT_SCHEMA = {
         // init
         config: {
             type: "object",
-            description: "Optional settings for action='init' (see /sim skill): project_name, meta_fields, tools_dir, " +
+            description: "Optional settings for action='init' (see /sim skill): project_name, tools_dir, " +
                 "skills_dir, tool_gate_mode, summary_budget_chars, vcs_mode, sync_targets, force.",
         },
     },
@@ -158,25 +153,6 @@ function asOptionalStringArray(obj, key) {
     }
     return [...v];
 }
-function asOptionalMeta(obj, key) {
-    const v = obj[key];
-    if (v === undefined || v === null)
-        return undefined;
-    if (!isPlainObject(v)) {
-        throw new SimError(`'${key}' must be an object of key/value pairs`);
-    }
-    const out = {};
-    for (const [k, val] of Object.entries(v)) {
-        if (!k.trim()) {
-            throw new SimError(`'${key}' keys must be non-empty`);
-        }
-        if (typeof val !== "string" && typeof val !== "number" && typeof val !== "boolean") {
-            throw new SimError(`'${key}.${k}' must be a string, number, or boolean`);
-        }
-        out[k.trim()] = String(val).trim();
-    }
-    return out;
-}
 function resolveStartCwd(args, defaultCwd) {
     const raw = asOptionalString(args, "cwd");
     return path.resolve(raw && raw.trim() ? raw : defaultCwd ?? process.cwd());
@@ -191,7 +167,6 @@ function requireProjectRoot(cwd) {
 // --------------------------------------------------------------------------- action executor
 const ALLOWED_INIT_CONFIG_KEYS = new Set([
     "project_name",
-    "meta_fields",
     "tools_dir",
     "skills_dir",
     "tool_gate_mode",
@@ -218,7 +193,6 @@ const ALLOWED_ACTION_KEYS = {
         "files",
         "evidence",
         "tags",
-        "meta",
         "harness",
         "model",
     ]),
@@ -283,16 +257,12 @@ export async function executeSimTool(rawArgs, options = {}) {
                 const applyInitArgs = (base) => {
                     const cfg = {
                         ...base,
-                        meta_fields: [...base.meta_fields],
                         tools_ignore: [...base.tools_ignore],
                         sync_targets: [...base.sync_targets],
                     };
                     const projectName = asOptionalString(initOpts, "project_name");
                     if (projectName !== undefined)
                         cfg.project = projectName;
-                    const metaFields = asOptionalStringArray(initOpts, "meta_fields");
-                    if (metaFields !== undefined)
-                        cfg.meta_fields = metaFields;
                     const toolsDir = asOptionalString(initOpts, "tools_dir");
                     if (toolsDir !== undefined)
                         cfg.tools_dir = toolsDir;
@@ -400,11 +370,9 @@ export async function executeSimTool(rawArgs, options = {}) {
                 const files = asOptionalStringArray(rawArgs, "files") ?? [];
                 const evidence = asOptionalStringArray(rawArgs, "evidence") ?? [];
                 const tags = asOptionalStringArray(rawArgs, "tags") ?? [];
-                const meta = asOptionalMeta(rawArgs, "meta") ?? {};
                 const harness = asOptionalString(rawArgs, "harness") ?? env.SIM_HARNESS ?? "";
                 const model = asOptionalString(rawArgs, "model") ?? env.SIM_MODEL ?? "";
                 const lines = await withProjectLock(root, () => {
-                    const cfg = loadConfig(root);
                     const ledger = loadLedger(root);
                     const res = logAttempt(ledger, {
                         pid,
@@ -418,10 +386,8 @@ export async function executeSimTool(rawArgs, options = {}) {
                         files,
                         evidence,
                         tags,
-                        meta,
                         harness,
                         model,
-                        metaFields: cfg.meta_fields,
                     });
                     saveLedger(root, ledger);
                     const out = [];
@@ -535,9 +501,8 @@ export async function executeSimTool(rawArgs, options = {}) {
                 const archiveResolved = asOptionalBoolean(rawArgs, "archive_resolved") ?? false;
                 const asJson = asOptionalBoolean(rawArgs, "json") ?? false;
                 if (dryRun) {
-                    const cfg = loadConfig(root);
                     const ledger = loadLedger(root);
-                    const res = importBatch(ledger, rawBatch, { archiveResolved, metaFields: cfg.meta_fields });
+                    const res = importBatch(ledger, rawBatch, { archiveResolved });
                     const summaryObj = {
                         dry_run: true,
                         problems_created: res.problems_created,
@@ -560,9 +525,8 @@ export async function executeSimTool(rawArgs, options = {}) {
                     return { text: out.join("\n") };
                 }
                 const text = await withProjectLock(root, () => {
-                    const cfg = loadConfig(root);
                     const ledger = loadLedger(root);
-                    const res = importBatch(ledger, rawBatch, { archiveResolved, metaFields: cfg.meta_fields });
+                    const res = importBatch(ledger, rawBatch, { archiveResolved });
                     const changed = res.problems_created > 0 || res.problems_updated > 0;
                     if (changed) {
                         saveLedger(root, res.ledger);

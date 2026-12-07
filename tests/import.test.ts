@@ -13,7 +13,6 @@ function sampleBatch() {
       {
         name: "Reflection pass dark on case_04",
         tags: ["vulkan", "reflections"],
-        meta: { reference: "refs/case_04.png" },
         attempts: [
           {
             what: "Flipped projection Y suspecting missing Vulkan viewport Y-flip",
@@ -86,7 +85,7 @@ test("sim import --dry-run validates and reports without touching disk, then rea
   t.after(() => rmDir(dir));
   copyToyProject(dir);
 
-  assertOk(runCliSync(dir, ["init", "--meta-fields", "reference"]));
+  assertOk(runCliSync(dir, ["init"]));
   const batchPath = path.join(dir, "batch.json");
   fs.writeFileSync(batchPath, JSON.stringify(sampleBatch(), null, 2), "utf8");
 

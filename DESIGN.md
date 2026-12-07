@@ -16,7 +16,7 @@ Long-running engineering projects fail in two recurring ways across sessions and
 - **Budget-aware full or 1-line index (`summary_budget_chars: 16000`):** Small and medium ledgers (~10–15 problems, ~4k tokens) render in full; when the full briefing exceeds `summary_budget_chars`, `summary` renders every visible problem as a 1-line index entry (`-> sim show P#`) so agents can pull one or more full histories in a single `show` call or filter by `tags` / `find`.
 - **Multi-agent file locking:** All mutating operations across MCP, DSH, and CLI coordinate through `.sim/.lock` (with jittered retry, timeout, and race-safe stale-lock recovery) so parallel swarm/agent workers cannot clobber `next_id`, `ledger.json`, or synced instruction files.
 - **Harness-agnostic staged tool gate:** `check_tools` and the optional staged Git `pre-commit` hook (`install_git_hook` / `sim install-git-hook`) enforce that scripts in `tools_dir` have matching `SKILL.md` docs. The hook uses the bundled CLI (`dist/cli.js`) if `sim` is not on `PATH` and inspects only staged files under `tools_dir`, so unstaged work-in-progress scripts never block unrelated commits across parallel agents. `init` also runs a read-only tool check and emits a non-fatal warning if existing scripts lack valid `SKILL.md` docs.
-- **Setup & onboarding:** `/sim init` configures `.sim/` and runs a read-only onboarding audit backed by `import` (`sim import <batch.json> [--dry-run] [--archive-resolved]`) and `check_tools` to distill existing git history, notes, and scattered helper tools into `.sim/ledger.json` and `SKILL.md` files after user approval.
+- **Setup & onboarding:** `/sim init` inspects the repository first, presents a tailored setup and onboarding plan (distilling existing git history, notes, and helper scripts via `import` and `check_tools`) for user approval, and writes `.sim/`, `.agents/skills/`, and synced instruction files only after confirmation.
 
 ---
 
@@ -71,22 +71,23 @@ sim-harness/
 
 ---
 
-## 3. Project Initialization (`/sim init`)
+## 3. Inspect-First Setup & Onboarding (`/sim init`)
 
-Running `/sim init` (or `sim init -i` / flag-based `sim init` / `sim` tool `action: "init"`) collects 4 project settings and writes `.sim/config.json`, `.sim/ledger.json`, and synced instruction targets:
+In agent sessions, `/sim init` treats initialization as an **inspect-first planning stage**: it scans instruction files, scripts, existing skills, git history, and project notes read-only first, then presents a plain-English setup and onboarding plan for review before modifying anything (falling back on fresh/empty repos to confirming the tailored defaults). When approved, it initializes `.sim/config.json`, `.sim/ledger.json`, and synced instruction targets (and runs optional `import` / `SKILL.md` / `install_git_hook` steps).
 
-1. **Optional metadata fields:** Project-specific `meta` keys (e.g. `reference`, `repro`, `metric`, `phase`) — default `[]`.
-2. **Tools & skills convention:**
+`sim init` / `action: "init"` accepts these configuration settings (also editable directly via `sim init -i` / CLI flags):
+
+1. **Tools & skills convention:**
    - `tools_dir` (default `"tools"`, or `""` to disable),
    - `skills_dir` (default `".agents/skills"`),
    - `tool_gate_mode`: `"enforce"`, `"warn"`, or `"off"`.
-3. **Summary budget:**
+2. **Summary budget:**
    - `summary_budget_chars`: char budget (default `16000`, ~4k tokens) before `summary` switches from full entries to a 1-line index of all visible problems.
-4. **VCS & sync targets:**
+3. **VCS & sync targets:**
    - `vcs_mode`: `"tracked"` (commit `.sim/`, default) or `"local"` (adds `.sim/` to `.git/info/exclude`, leaving `.gitignore` untouched).
    - `sync_targets`: relative instruction file paths (`["AGENTS.md"]` default; also e.g. `"CLAUDE.md"`, `"GEMINI.md"`), each updated via fenced `<!-- SIM:START --> ... <!-- SIM:END -->` blocks.
 
-After syncing targets, `init` runs a read-only tool check and emits a non-fatal warning if `tools_dir` already contains undocumented scripts. In agent sessions, `/sim init` follows up with a read-only onboarding audit (§8) and presents a reviewable import + tool-documentation plan when existing history or undocumented scripts are found.
+After syncing targets, `init` runs a read-only tool check and emits a non-fatal warning if `tools_dir` already contains undocumented scripts.
 
 ---
 
@@ -124,9 +125,6 @@ Strictly stores **evaluated attempts** grouped by problem (`P#`), matching Appen
       "name": "Connection pool deadlocks under concurrent reconnects",
       "archived": false,
       "tags": ["db", "concurrency"],
-      "meta": {
-        "repro": "pytest tests/test_pool.py"
-      },
       "opened_at": "2026-11-28T15:10:00Z",
       "updated_at": "2026-11-28T15:10:00Z",
       "attempts": [
@@ -165,8 +163,8 @@ Strictly stores **evaluated attempts** grouped by problem (`P#`), matching Appen
 `summary` prints the SIM briefing of non-archived evaluated problems:
 - **Tag filtering:** When `tags` / `--tag` is passed, visible problems are filtered to non-archived problems matching any requested tag (case-insensitive).
 - **Deterministic ordering:** Visible problems are sorted by `updated_at` descending, then `P#` ID descending.
-- **Header brackets:** Each problem line shows `[tags | meta | verdict counts]` (plus `archived` in `show`/`find`), e.g.:
-  `- **P1** [db, concurrency | repro=pytest tests/test_pool.py | 2 falsified, 1 fixed]: Connection pool deadlocks under concurrent reconnects`
+- **Header brackets:** Each problem line shows `[tags | verdict counts]` (plus `archived` in `show`/`find`), e.g.:
+  `- **P1** [db, concurrency | 2 falsified, 1 fixed]: Connection pool deadlocks under concurrent reconnects`
 - **All-full or all-1-line index:**
   - If rendering all visible problems in full fits within `budget` (`options.budget ?? cfg.summary_budget_chars ?? 16000`), `summary` renders every visible problem in full.
   - If it exceeds `budget`, `summary` renders every visible problem as a 1-line index entry (`-> sim show P#`) preceded by a brief note explaining that full output exceeded the budget and suggesting `show` (which accepts multiple IDs in one call: `sim show P1 P3` / `sim show P1,P3` or `id: "P1,P3"`) or filtering with `tags` / `find`.
@@ -201,7 +199,7 @@ Tool-to-skill enforcement is harness-agnostic and staged-only so parallel work i
   - `dry_run` / `--dry-run` validates and reports counts without modifying disk.
   - `archive_resolved` / `--archive-resolved` marks imported problems whose latest attempt has `verdict === "fixed"` as `archived: true`.
   - Runs under `.sim/.lock`.
-- `/sim init` in `skills/sim/SKILL.md` runs a read-only onboarding audit right after initializing (stopping immediately on empty repos), mining git history, notes, and scattered helper scripts, presenting a reviewable batch (`dry_run`) + duplicate/undocumented-tool report to the user, importing atomically after approval, generating missing `SKILL.md` files for surviving tools, and verifying with `check_tools`.
+- `/sim init` in `skills/sim/SKILL.md` inspects the repo first (detecting instruction files, scripts, skills, git history, and notes), presents one combined setup + reviewable `dry_run` import batch + duplicate/undocumented-tool report for approval, then runs `init`, `import`, `SKILL.md` generation, and `check_tools`.
 
 ---
 

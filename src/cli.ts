@@ -98,20 +98,19 @@ Global options:
 const COMMAND_HELP: Record<string, string> = {
   init: `Usage: sim init [options]
   --project-name NAME
-  --meta-fields KEY...        Optional meta keys (space/comma separated)
   --tools-dir DIR             Tools directory ('' disables the tool gate)
   --skills-dir DIR            Skills directory (default: .agents/skills)
   --tool-gate-mode MODE       enforce | warn | off
   --summary-budget-chars N    Char budget before switching to 1-line index (default: 16000)
   --vcs-mode MODE             tracked | local
   --sync-target PATH          Repeatable; relative instruction file path (default: AGENTS.md)
-  -i, --interactive           Ask the 4 tailoring questions (requires a TTY)
+  -i, --interactive           Interactive setup prompts (requires a TTY)
   --force                     Reset config to defaults (+flags); ledger is kept
 `,
   log: `Usage: sim log (--id P# | --name "...") --what "..." --observed "..."
                --verdict falsified|partial|fixed|regressed [--predicted "..."]
                [--reopen] [--reverted | --no-reverted] [--files ...] [--evidence ...]
-               [--tags ...] [--meta KEY=VALUE ...] [--harness NAME] [--model NAME]
+               [--tags ...] [--harness NAME] [--model NAME]
 `,
   archive: `Usage: sim archive <P#>
 `,
@@ -354,32 +353,26 @@ async function interactiveInit(io: CliIO, cfg: SimConfig): Promise<SimConfig> {
   };
 
   try {
-    printLine(io, "sim-harness init — 4 quick questions (Enter keeps the [default]).\n");
+    printLine(io, "sim-harness init — 3 quick setup prompts (Enter keeps the [default]).\n");
 
-    const meta = await ask(
-      "1. Optional meta fields to tag problems with (comma-separated, e.g. reference,repro,metric)",
-      cfg.meta_fields.join(",") || "none",
-    );
-    cfg.meta_fields = meta.toLowerCase() === "none" ? [] : splitCsv([meta]);
-
-    const toolsDir = await ask("2a. Tools directory ('none' disables the tool gate)", cfg.tools_dir || "none");
+    const toolsDir = await ask("1a. Tools directory ('none' disables the tool gate)", cfg.tools_dir || "none");
     cfg.tools_dir = toolsDir.toLowerCase() === "none" ? "" : toolsDir;
-    cfg.skills_dir = await ask("2b. Skills directory", cfg.skills_dir);
-    cfg.tool_gate_mode = (await ask("2c. Tool gate mode (enforce/warn/off)", cfg.tool_gate_mode)) as SimConfig["tool_gate_mode"];
+    cfg.skills_dir = await ask("1b. Skills directory", cfg.skills_dir);
+    cfg.tool_gate_mode = (await ask("1c. Tool gate mode (enforce/warn/off)", cfg.tool_gate_mode)) as SimConfig["tool_gate_mode"];
 
-    const budgetStr = await ask("3. Summary budget (chars)", String(cfg.summary_budget_chars));
+    const budgetStr = await ask("2. Summary budget (chars)", String(cfg.summary_budget_chars));
     if (!/^-?\d+$/.test(budgetStr)) {
       throw new SimError(`summary budget must be an integer, got ${JSON.stringify(budgetStr)}`);
     }
     cfg.summary_budget_chars = Number.parseInt(budgetStr, 10);
 
     cfg.vcs_mode = (await ask(
-      "4a. VCS mode (tracked = commit .sim/, local = .git/info/exclude)",
+      "3a. VCS mode (tracked = commit .sim/, local = .git/info/exclude)",
       cfg.vcs_mode,
     )) as SimConfig["vcs_mode"];
 
     const defaultTargets = cfg.sync_targets.join(",") || "none";
-    const targetsStr = await ask("4b. Sync targets (comma-separated relative file paths, or 'none')", defaultTargets);
+    const targetsStr = await ask("3b. Sync targets (comma-separated relative file paths, or 'none')", defaultTargets);
     cfg.sync_targets = targetsStr.toLowerCase() === "none" ? [] : splitCsv([targetsStr]);
 
     return cfg;
@@ -402,8 +395,6 @@ async function cmdInit(args: string[], globalProject: string | undefined, io: Cl
       "vcs-mode",
     ]),
     repeatableStrings: new Set(["sync-target"]),
-    multi: new Set(["meta-fields"]),
-    allowEmptyMulti: new Set(["meta-fields"]),
     aliases: { "-i": "--interactive" },
   });
   if (parsed.help) {
@@ -424,15 +415,11 @@ async function cmdInit(args: string[], globalProject: string | undefined, io: Cl
   const applyInitFlags = (base: SimConfig): SimConfig => {
     const cfg = {
       ...base,
-      meta_fields: [...base.meta_fields],
       tools_ignore: [...base.tools_ignore],
       sync_targets: [...base.sync_targets],
     };
     if (parsed.flags["project-name"] !== undefined) {
       cfg.project = parsed.flags["project-name"] as string;
-    }
-    if (parsed.flags["meta-fields"] !== undefined) {
-      cfg.meta_fields = splitCsv(parsed.flags["meta-fields"] as string[]);
     }
     if (parsed.flags["tools-dir"] !== undefined) {
       cfg.tools_dir = parsed.flags["tools-dir"] as string;
@@ -528,7 +515,7 @@ async function cmdLog(args: string[], globalProject: string | undefined, io: Cli
       "harness",
       "model",
     ]),
-    multi: new Set(["files", "evidence", "tags", "meta"]),
+    multi: new Set(["files", "evidence", "tags"]),
   });
   if (parsed.help) {
     io.stdout(COMMAND_HELP.log);
@@ -566,7 +553,6 @@ async function cmdLog(args: string[], globalProject: string | undefined, io: Cli
   const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
 
   await withProjectLock(root, () => {
-    const cfg = loadConfig(root);
     const ledger = loadLedger(root);
     const res = logAttempt(ledger, {
       pid,
@@ -580,11 +566,9 @@ async function cmdLog(args: string[], globalProject: string | undefined, io: Cli
       files: (parsed.flags.files as string[] | undefined) ?? [],
       evidence: (parsed.flags.evidence as string[] | undefined) ?? [],
       tags: splitCsv((parsed.flags.tags as string[] | undefined) ?? []),
-      meta: (parsed.flags.meta as string[] | undefined) ?? [],
       harness:
         parsed.flags.harness !== undefined ? (parsed.flags.harness as string) : (io.env.SIM_HARNESS ?? ""),
       model: parsed.flags.model !== undefined ? (parsed.flags.model as string) : (io.env.SIM_MODEL ?? ""),
-      metaFields: cfg.meta_fields,
     });
     saveLedger(root, ledger);
     for (const w of res.warnings) {
@@ -693,10 +677,9 @@ async function cmdImport(args: string[], globalProject: string | undefined, io: 
 
   const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
 
-  const applyAndReport = (ledger: Ledger, cfg: SimConfig) => {
+  const applyAndReport = (ledger: Ledger) => {
     const res = importBatch(ledger, rawBatch, {
       archiveResolved,
-      metaFields: cfg.meta_fields,
     });
     for (const w of res.warnings) {
       printErr(io, `warning: ${w}`);
@@ -705,9 +688,8 @@ async function cmdImport(args: string[], globalProject: string | undefined, io: 
   };
 
   if (dryRun) {
-    const cfg = loadConfig(root);
     const ledger = loadLedger(root);
-    const res = applyAndReport(ledger, cfg);
+    const res = applyAndReport(ledger);
     const summaryObj = {
       dry_run: true,
       problems_created: res.problems_created,
@@ -731,9 +713,8 @@ async function cmdImport(args: string[], globalProject: string | undefined, io: 
   }
 
   await withProjectLock(root, () => {
-    const cfg = loadConfig(root);
     const ledger = loadLedger(root);
-    const res = applyAndReport(ledger, cfg);
+    const res = applyAndReport(ledger);
     const changed = res.problems_created > 0 || res.problems_updated > 0;
     if (changed) {
       saveLedger(root, res.ledger);

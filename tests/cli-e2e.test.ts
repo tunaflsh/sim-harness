@@ -248,7 +248,7 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
   copyToyProject(p);
 
   const initOut = assertOk(
-    runCliSync(p, ["init", "--meta-fields", "reference", "--summary-budget-chars", "2500"]),
+    runCliSync(p, ["init", "--summary-budget-chars", "2500"]),
   ).stdout;
   assert.ok(initOut.includes("Initialized sim-harness") && initOut.includes("sync: AGENTS.md (updated)"));
   assert.ok(fs.readFileSync(path.join(p, "AGENTS.md"), "utf8").startsWith(FIXTURE_PROSE));
@@ -272,8 +272,6 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
           "--tags",
           "vulkan",
           "reflections",
-          "--meta",
-          "reference=refs/case_04.png",
           "--harness",
           "dsh",
           "--model",
@@ -308,7 +306,7 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
   let s = summaryOf(p);
   assert.ok(
     s.includes(
-      "- **P1** [vulkan, reflections | reference=refs/case_04.png | 2 falsified]: " +
+      "- **P1** [vulkan, reflections | 2 falsified]: " +
         "Reflection pass output inverted and dark on case_04",
     ),
   );
@@ -349,7 +347,7 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
   assert.ok(s.includes("exceeded budget (2500 chars)"));
   assert.ok(
     s.includes(
-      "- **P1** [vulkan, reflections | reference=refs/case_04.png | 2 falsified]: " +
+      "- **P1** [vulkan, reflections | 2 falsified]: " +
         "Reflection pass output inverted and dark on case_04 -> `sim show P1`",
     ),
   );
@@ -447,10 +445,6 @@ test("merge, alias resolution, env provenance, repeatable list flags, and subdir
           "t1",
           "--tags",
           "t2,t3",
-          "--meta",
-          "k1=v1",
-          "--meta",
-          "k2=v2",
         ],
       }),
       { cwd: path.join(p, "src"), env: { SIM_HARNESS: "dsh", SIM_MODEL: "m-9" } },
@@ -489,7 +483,6 @@ test("merge, alias resolution, env provenance, repeatable list flags, and subdir
   assert.equal(a1.harness, "dsh");
   assert.equal(a1.model, "m-9");
   assert.deepEqual(ledger.problems[0].tags, ["t1", "t2", "t3"]);
-  assert.deepEqual(ledger.problems[0].meta, { k1: "v1", k2: "v2" });
 });
 
 test("sim summary pulls all problems while AGENTS.md stays static, and oversized AGENTS.md warns on sync", (t) => {
@@ -569,7 +562,7 @@ test("interactive init requires TTY and supports defaults + custom answers", asy
   };
 
   // All defaults
-  const d = await runInteractive(["", "", "", "", "", "", ""]);
+  const d = await runInteractive(["", "", "", "", "", ""]);
   assert.equal(d.rc, 0, d.err);
   assert.ok(d.out.includes("Initialized sim-harness"));
   const defaultCfg = JSON.parse(fs.readFileSync(path.join(p, ".sim", "config.json"), "utf8"));
@@ -578,7 +571,6 @@ test("interactive init requires TTY and supports defaults + custom answers", asy
 
   // Custom answers
   const c = await runInteractive([
-    "reference, metric",
     "none",
     "custom/skills",
     "warn",
@@ -588,7 +580,6 @@ test("interactive init requires TTY and supports defaults + custom answers", asy
   ]);
   assert.equal(c.rc, 0, c.err);
   const cfg = JSON.parse(fs.readFileSync(path.join(p, ".sim", "config.json"), "utf8"));
-  assert.deepEqual(cfg.meta_fields, ["reference", "metric"]);
   assert.equal(cfg.tools_dir, "");
   assert.equal(cfg.skills_dir, "custom/skills");
   assert.equal(cfg.tool_gate_mode, "warn");

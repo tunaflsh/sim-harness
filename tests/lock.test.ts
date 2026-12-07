@@ -181,15 +181,15 @@ test("parallel sim init reconfigurations serialize cleanly without clobbering co
   assertOk(runCliSync(dir, ["init"]));
 
   const [r1, r2] = await Promise.all([
-    runCliAsync(dir, ["init", "--meta-fields", "reference"]),
-    runCliAsync(dir, ["init", "--summary-budget-chars", "4200"]),
+    runCliAsync(dir, ["init", "--tools-dir", "scripts"]),
+    runCliAsync(dir, ["init", "--summary-budget-chars", "8000"]),
   ]);
   assert.equal(r1.status, 0, r1.stderr);
   assert.equal(r2.status, 0, r2.stderr);
 
   const cfg = JSON.parse(fs.readFileSync(path.join(dir, ".sim", "config.json"), "utf8"));
-  assert.deepEqual(cfg.meta_fields, ["reference"]);
-  assert.equal(cfg.summary_budget_chars, 4200);
+  assert.equal(cfg.tools_dir, "scripts");
+  assert.equal(cfg.summary_budget_chars, 8000);
   assert.deepEqual(cfg.sync_targets, ["AGENTS.md"]);
 
   const agentsText = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");

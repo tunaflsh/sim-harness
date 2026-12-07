@@ -164,10 +164,6 @@ export function normalizeLedger(data) {
         if (!Array.isArray(attempts)) {
             throw new SimError(`${id}: 'attempts' must be a list`);
         }
-        const meta = raw.meta === undefined ? {} : raw.meta;
-        if (!isPlainObject(meta)) {
-            throw new SimError(`${id}: 'meta' must be an object`);
-        }
         const openedAt = typeof raw.opened_at === "string" ? raw.opened_at : "";
         const updatedAt = typeof raw.updated_at === "string" ? raw.updated_at : openedAt;
         const prob = {
@@ -175,7 +171,6 @@ export function normalizeLedger(data) {
             name: typeof raw.name === "string" ? raw.name : id,
             archived,
             tags: tags.map((t) => String(t)),
-            meta: Object.fromEntries(Object.entries(meta).map(([k, v]) => [String(k), String(v)])),
             opened_at: openedAt,
             updated_at: updatedAt,
             attempts: attempts.map((a, idx) => normalizeAttempt(a, idx + 1)),
@@ -263,33 +258,6 @@ function touch(problem, now) {
     problem.updated_at = now;
 }
 // --------------------------------------------------------------------------- mutations
-function parseMeta(meta) {
-    if (!meta)
-        return {};
-    if (!Array.isArray(meta)) {
-        const out = {};
-        for (const [k, v] of Object.entries(meta)) {
-            if (k.trim()) {
-                out[k.trim()] = String(v).trim();
-            }
-        }
-        return out;
-    }
-    const out = {};
-    for (const item of meta) {
-        const eq = item.indexOf("=");
-        if (eq === -1) {
-            throw new SimError(`meta entry expects key=value, got ${JSON.stringify(item)}`);
-        }
-        const k = item.slice(0, eq).trim();
-        const v = item.slice(eq + 1).trim();
-        if (!k) {
-            throw new SimError(`meta key must not be empty in ${JSON.stringify(item)}`);
-        }
-        out[k] = v;
-    }
-    return out;
-}
 /**
  * Record one *evaluated* attempt. Problems are created only here (never unattempted).
  * Logging against an archived problem fails with a clear hint unless `reopen: true`.
@@ -331,14 +299,6 @@ export function logAttempt(ledger, input) {
                 "put raw logs/diffs in evidence files");
         }
     }
-    const metaMap = parseMeta(input.meta);
-    if (input.metaFields && input.metaFields.length > 0) {
-        const allowed = new Set(input.metaFields);
-        const unknown = Object.keys(metaMap).filter((k) => !allowed.has(k));
-        if (unknown.length > 0) {
-            warnings.push(`meta key(s) ${unknown.join(", ")} not in config.meta_fields (${input.metaFields.join(", ")})`);
-        }
-    }
     let created = false;
     let reopened = false;
     let resolvedFrom = null;
@@ -363,7 +323,6 @@ export function logAttempt(ledger, input) {
                 name: oneLine(input.name),
                 archived: false,
                 tags: [],
-                meta: {},
                 opened_at: now,
                 updated_at: now,
                 attempts: [],
@@ -400,7 +359,6 @@ export function logAttempt(ledger, input) {
             problem.tags.push(t);
         }
     }
-    Object.assign(problem.meta, metaMap);
     touch(problem, now);
     return { problem, attempt, created, reopened, resolvedFrom, warnings };
 }
@@ -449,11 +407,6 @@ export function merge(ledger, src, dst, now) {
     for (const t of s.tags) {
         if (!d.tags.includes(t)) {
             d.tags.push(t);
-        }
-    }
-    for (const [k, v] of Object.entries(s.meta)) {
-        if (!(k in d.meta)) {
-            d.meta[k] = v;
         }
     }
     const aka = d.aka ? [...d.aka] : [];
@@ -526,7 +479,6 @@ export function importBatch(ledger, rawBatch, options = {}) {
     let attemptsAdded = 0;
     let attemptsSkipped = 0;
     const warnings = [];
-    const allowedMeta = options.metaFields && options.metaFields.length > 0 ? new Set(options.metaFields) : null;
     for (let i = 0; i < rawItems.length; i++) {
         const loc = `problems[${i}]`;
         const item = rawItems[i];
@@ -555,24 +507,6 @@ export function importBatch(ledger, rawBatch, options = {}) {
             }
             else {
                 throw new SimError(`${loc}: 'tags' must be a list of strings`);
-            }
-        }
-        let rawMeta = {};
-        if (item.meta !== undefined) {
-            if (!isPlainObject(item.meta)) {
-                throw new SimError(`${loc}: 'meta' must be an object`);
-            }
-            for (const [k, v] of Object.entries(item.meta)) {
-                if (!k.trim()) {
-                    throw new SimError(`${loc}: 'meta' keys must be non-empty`);
-                }
-                rawMeta[k.trim()] = String(v).trim();
-            }
-            if (allowedMeta) {
-                const unknown = Object.keys(rawMeta).filter((k) => !allowedMeta.has(k));
-                if (unknown.length > 0) {
-                    warnings.push(`${loc}: meta key(s) ${unknown.join(", ")} not in config.meta_fields (${options.metaFields.join(", ")})`);
-                }
             }
         }
         let rawAttempts;
@@ -676,7 +610,6 @@ export function importBatch(ledger, rawBatch, options = {}) {
                 name: oneLine(item.name),
                 archived: false,
                 tags: [],
-                meta: {},
                 opened_at: parsedAttempts[0].timestamp,
                 updated_at: parsedAttempts[0].timestamp,
                 attempts: [],
@@ -719,12 +652,6 @@ export function importBatch(ledger, rawBatch, options = {}) {
         for (const t of rawTags) {
             if (!problem.tags.includes(t)) {
                 problem.tags.push(t);
-                mutated = true;
-            }
-        }
-        for (const [k, v] of Object.entries(rawMeta)) {
-            if (problem.meta[k] !== v) {
-                problem.meta[k] = v;
                 mutated = true;
             }
         }
@@ -814,7 +741,6 @@ function problemText(ledger, p) {
         p.archived ? "archived" : "",
         ...(p.aka ?? []),
         ...p.tags,
-        ...Object.entries(p.meta).map(([k, v]) => `${k}=${v}`),
         ...aliasesOf(ledger, p.id),
     ];
     return parts.join(" ").toLowerCase();
@@ -896,10 +822,6 @@ export function headerBracket(problem) {
     }
     if (problem.tags.length > 0) {
         parts.push(problem.tags.map((t) => brief(t, 40)).join(", "));
-    }
-    const metaEntries = Object.entries(problem.meta);
-    if (metaEntries.length > 0) {
-        parts.push(metaEntries.map(([k, v]) => `${brief(k, 40)}=${brief(v, 80)}`).join(", "));
     }
     parts.push(verdictCounts(problem));
     return parts.join(" | ");
@@ -1052,9 +974,6 @@ export function renderShow(ledger, problem) {
     }
     if (problem.tags.length > 0) {
         lines.push(`tags: ${problem.tags.join(", ")}`);
-    }
-    for (const [k, v] of Object.entries(problem.meta)) {
-        lines.push(`meta.${k}: ${v}`);
     }
     lines.push(`opened: ${problem.opened_at || ""}  updated: ${problem.updated_at || ""}`);
     lines.push(`verdicts: ${verdictCounts(problem)}`);

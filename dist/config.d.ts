@@ -11,7 +11,6 @@ export type VcsMode = (typeof VCS_MODES)[number];
 export interface SimConfig {
     version: number;
     project: string;
-    meta_fields: string[];
     tools_dir: string;
     skills_dir: string;
     tool_gate_mode: ToolGateMode;

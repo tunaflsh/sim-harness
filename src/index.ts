@@ -257,13 +257,7 @@ function toDshSchemaProperty(prop: Record<string, unknown>): DshJsonSchema {
 export function buildDshSimParameters(): DshJsonSchema {
   const properties: Record<string, DshJsonSchema> = {};
   for (const [key, rawProp] of Object.entries(SIM_TOOL_INPUT_SCHEMA.properties)) {
-    if (key === "meta") {
-      properties[key] = {
-        type: "object",
-        additionalProperties: true,
-        description: rawProp.description,
-      };
-    } else if (key === "batch") {
+    if (key === "batch") {
       properties[key] = {
         type: "object",
         additionalProperties: false,

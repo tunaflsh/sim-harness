@@ -62,7 +62,7 @@ pnpm install && pnpm run build && pnpm link --global
 
 ### In an agent session
 
-1. Run **`/sim init`**: configures `.sim/`, syncs your instruction file pointer, and audits existing Git history, notes, and scripts on non-empty repos—proposing an import batch and any missing `SKILL.md` files for approval.
+1. Run **`/sim init`**: the agent inspects your repository (instruction files, scripts, git history, and notes) and presents a tailored setup and onboarding plan—including any prior experiments to import or missing `SKILL.md` docs—for your approval before writing files.
 2. During tasks: agents pull `summary` at task start (and after compaction), inspect relevant problems with `show` or `find`, and record tested attempts with `log`.
 
 ### Using the CLI directly
