@@ -40,8 +40,8 @@ test("root plugin.json and mcp_config.json satisfy strict manifest contract", ()
   const mcpCfg = JSON.parse(fs.readFileSync(mcpCfgPath, "utf8")) as {
     mcpServers?: Record<string, { command?: string; args?: string[] }>;
   };
-  const srv = mcpCfg.mcpServers?.["sim-harness"];
-  assert.ok(srv, 'mcp_config.json must declare server key "sim-harness"');
+  const srv = mcpCfg.mcpServers?.mcp;
+  assert.ok(srv, 'mcp_config.json must declare server key "mcp"');
   assert.equal(srv.command, "node");
   assert.deepEqual(srv.args, ["${PLUGIN_ROOT}/dist/mcp.js"]);
   const resolvedEntry = path.resolve(srv.args[0].replace("${PLUGIN_ROOT}", REPO));

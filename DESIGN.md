@@ -28,7 +28,7 @@ A single package layout installs directly across Antigravity, DSH/Cordis, pnpm/n
 sim-harness/
 ├── package.json              # npm/pnpm metadata, `sim` bin, zero runtime deps, DSH bundle manifest
 ├── plugin.json               # Antigravity plugin manifest
-├── mcp_config.json           # Antigravity MCP server declaration ("sim-harness" -> ${PLUGIN_ROOT}/dist/mcp.js)
+├── mcp_config.json           # Antigravity MCP server declaration ("mcp" -> ${PLUGIN_ROOT}/dist/mcp.js)
 ├── cordis.patch.yml          # DSH / Cordis bundle composition patch
 ├── tsconfig.json             # Compiles src/ -> dist/ (zero-dependency ESM + .d.ts)
 ├── tsconfig.test.json        # Compiles tests/ -> .test-dist/ for pnpm test
@@ -62,7 +62,7 @@ sim-harness/
 
 ### Antigravity Plugin Contract (`plugin.json` & `mcp_config.json`)
 - `plugin.json` declares `name`, `displayName`, `description`, `version` (`"1.0.0"`), and `suggestedPrompts` (validated by `agy plugin validate --strict .`).
-- `mcp_config.json` declares the `"sim-harness"` stdio server invoking `node` on `${PLUGIN_ROOT}/dist/mcp.js`.
+- `mcp_config.json` declares the `"mcp"` stdio server invoking `node` on `${PLUGIN_ROOT}/dist/mcp.js`.
 
 ### Package & DSH/Cordis Contract (`package.json` & `cordis.patch.yml`)
 - `"type": "module"`, `"bin": { "sim": "./dist/cli.js" }`, zero runtime `"dependencies"`, `"files": ["dist", "skills", "plugin.json", "mcp_config.json", "cordis.patch.yml", "README.md", "DESIGN.md"]`.
