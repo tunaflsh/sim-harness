@@ -8,7 +8,7 @@ Long-running, multi-session, and multi-agent coding runs hit two recurring failu
 1. **Repeating falsified hypotheses & regressing past fixes:** Chronological Git history grows hard to navigate, and fresh agents rarely check it before retrying dead ends.
 2. **Rebuilding duplicate helper tools:** Agents write one-off inspection, capture, or diff scripts without documenting them as skills, so later agents rebuild the same utilities.
 
-`sim-harness` provides a per-project experiment ledger (`.sim/ledger.json`), a `/sim` skill, a single `sim` agent tool (native in DSH, stdio MCP in Antigravity and other MCP clients), a staged Git `pre-commit` tool-documentation gate, and an optional `sim` CLI. See [DESIGN.md](DESIGN.md) for the full architecture.
+`sim-harness` is memory for coding agents so they don't lose track of a project across sessions, compactions, or parallel workers—not a command suite for humans to memorize. It provides a per-project experiment ledger (`.sim/ledger.json`), a single `/sim` onboarding skill, a unified `sim` agent tool (native in DSH, stdio MCP in Antigravity and other MCP clients), a staged Git `pre-commit` tool-documentation gate, and an optional `sim` CLI under the hood. See [DESIGN.md](DESIGN.md) for the full architecture.
 
 ---
 
@@ -62,10 +62,11 @@ pnpm install && pnpm run build && pnpm link --global
 
 ### In an agent session
 
-1. Run **`/sim init`**: the agent inspects your repository (instruction files, scripts, git history, and notes) and presents a tailored setup and onboarding plan—including any prior experiments to import or missing `SKILL.md` docs—for your approval before writing files.
-2. During tasks: agents pull `summary` at task start (and after compaction), inspect relevant problems with `show` or `find`, and record tested attempts with `log`.
+1. Install the plugin (or link `skills/sim` + MCP server).
+2. Run **`/sim`** once in a repository: the agent inspects your codebase (instruction files, scripts, skills, git history, and notes) and presents a thorough, plain-English onboarding plan—covering where agent reminders live, helper scripts to consolidate/document, useful free-form `key=value` context pairs (`meta`), and any historical experiments to seed—and waits for your explicit approval before writing anything.
+3. Work normally: agents automatically pull briefings at task start (and after compaction), inspect relevant history, attach context pairs and tags, log tested attempts, and keep reusable helper scripts documented.
 
-### Using the CLI directly
+### Under the Hood: Using the CLI Directly (Scripts, Hooks, or Manual Inspection)
 
 ```bash
 # Initialize a project and install the staged pre-commit tool check
@@ -77,7 +78,8 @@ sim install-git-hook
 sim log --name "Connection pool deadlocks under concurrent reconnects" \
   --what "Replaced mutex with RWLock in src/db/pool.ts suspecting reader contention" \
   --observed "Still deadlocks under 20 concurrent workers; lock upgrade stalls" \
-  --verdict falsified --evidence logs/p1_a1_trace.txt --tags db concurrency
+  --verdict falsified --evidence logs/p1_a1_trace.txt \
+  --tags db concurrency --meta repro="pnpm test -- pool"
 
 # Keep a falsified diagnostic change intentionally (--no-reverted)
 sim log --id P1 \
@@ -109,14 +111,14 @@ sim log --id P1 --reopen ...               # reopen explicitly if it regresses l
 
 ---
 
-## Tool & CLI Reference
+## Under the Hood: Agent Tool & Optional CLI
 
-All 12 operations are exposed via the single `sim` agent tool and the optional `sim` CLI:
+All 12 operations are exposed via the single `sim` agent tool and the optional `sim` CLI (for shell scripts, Git hooks, or manual ledger inspection):
 
 | Tool `action` | CLI Command | Purpose |
 |---|---|---|
 | `init` | `init` | Create or update `.sim/config.json` + `.sim/ledger.json`, apply VCS mode (`tracked` or `.git/info/exclude`), sync managed instruction blocks, and warn if `tools_dir` has undocumented scripts. Ledger is never overwritten. |
-| `log` | `log` | Record an evaluated attempt (`what`, `observed`, `verdict`, optional `predicted`; `id` or `name`). `falsified` defaults `reverted: true`. Blocks on archived problems unless `reopen` / `--reopen`. |
+| `log` | `log` | Record an evaluated attempt (`what`, `observed`, `verdict`, optional `predicted`, free-form `meta` `key=value` pairs; `id` or `name`). `falsified` defaults `reverted: true`. Blocks on archived problems unless `reopen` / `--reopen`. |
 | `archive` / `unarchive` | `archive P#` / `unarchive P#` | Hide or restore a problem in default briefings. |
 | `merge` | `merge SRC DST` | Merge duplicate problems chronologically and record alias `SRC -> DST`. |
 | `import` | `import <file\|-> [--dry-run] [--archive-resolved] [--json]` | Atomically validate, deduplicate, and bulk-import problems and attempts. |

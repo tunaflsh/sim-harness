@@ -272,6 +272,8 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
           "--tags",
           "vulkan",
           "reflections",
+          "--meta",
+          "repro=test-cmd",
           "--harness",
           "dsh",
           "--model",
@@ -306,10 +308,11 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
   let s = summaryOf(p);
   assert.ok(
     s.includes(
-      "- **P1** [vulkan, reflections | 2 falsified]: " +
+      "- **P1** [vulkan, reflections | repro=test-cmd | 2 falsified]: " +
         "Reflection pass output inverted and dark on case_04",
     ),
   );
+  assert.ok(assertOk(runCliSync(p, ["show", "P1"])).stdout.includes("meta.repro: test-cmd"));
   assert.ok(s.includes("A1 ✗ falsified (reverted): Flipped projection Y"));
   assert.ok(s.includes("A2 ✗ falsified: Added reflection draw counter"));
   assert.ok(s.includes("`captures/p1_a1_diff.png`"));
@@ -347,7 +350,7 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
   assert.ok(s.includes("exceeded budget (2500 chars)"));
   assert.ok(
     s.includes(
-      "- **P1** [vulkan, reflections | 2 falsified]: " +
+      "- **P1** [vulkan, reflections | repro=test-cmd | 2 falsified]: " +
         "Reflection pass output inverted and dark on case_04 -> `sim show P1`",
     ),
   );
@@ -596,6 +599,7 @@ test("CLI rejects unknown flags and strips unrecognized extra keys from .sim/con
   const badInit = runCliSync(p, ["init", "--unknown-flag"]);
   assert.equal(badInit.status, 2);
   assert.match(badInit.stderr, /unknown option/);
+  assert.equal(runCliSync(p, ["init", "--meta-fields", "repro"]).status, 2);
   assert.equal(fs.existsSync(path.join(p, ".sim")), false);
 
   assertOk(runCliSync(p, ["init"]));

@@ -58,6 +58,11 @@ export const SIM_TOOL_INPUT_SCHEMA = {
         files: { type: "array", items: { type: "string" }, description: "Modified/inspected files (log)." },
         evidence: { type: "array", items: { type: "string" }, description: "Paths to logs/diffs/captures (log)." },
         tags: { type: "array", items: { type: "string" }, description: "Tags to attach (log) or filter by (summary, find)." },
+        meta: {
+            type: "object",
+            additionalProperties: { type: "string" },
+            description: "Free-form key/value context pairs to attach to the problem (log).",
+        },
         harness: { type: "string", description: "Optional harness audit tag (log)." },
         model: { type: "string", description: "Optional model audit tag (log)." },
         // summary / show / find
@@ -153,6 +158,25 @@ function asOptionalStringArray(obj, key) {
     }
     return [...v];
 }
+function asOptionalMeta(obj, key) {
+    const v = obj[key];
+    if (v === undefined || v === null)
+        return undefined;
+    if (!isPlainObject(v)) {
+        throw new SimError(`'${key}' must be an object of key/value pairs`);
+    }
+    const out = {};
+    for (const [k, val] of Object.entries(v)) {
+        if (!k.trim()) {
+            throw new SimError(`'${key}' keys must be non-empty`);
+        }
+        if (typeof val !== "string" && typeof val !== "number" && typeof val !== "boolean") {
+            throw new SimError(`'${key}.${k}' must be a string, number, or boolean`);
+        }
+        out[k.trim()] = String(val).trim();
+    }
+    return out;
+}
 function resolveStartCwd(args, defaultCwd) {
     const raw = asOptionalString(args, "cwd");
     return path.resolve(raw && raw.trim() ? raw : defaultCwd ?? process.cwd());
@@ -193,6 +217,7 @@ const ALLOWED_ACTION_KEYS = {
         "files",
         "evidence",
         "tags",
+        "meta",
         "harness",
         "model",
     ]),
@@ -370,6 +395,7 @@ export async function executeSimTool(rawArgs, options = {}) {
                 const files = asOptionalStringArray(rawArgs, "files") ?? [];
                 const evidence = asOptionalStringArray(rawArgs, "evidence") ?? [];
                 const tags = asOptionalStringArray(rawArgs, "tags") ?? [];
+                const meta = asOptionalMeta(rawArgs, "meta") ?? {};
                 const harness = asOptionalString(rawArgs, "harness") ?? env.SIM_HARNESS ?? "";
                 const model = asOptionalString(rawArgs, "model") ?? env.SIM_MODEL ?? "";
                 const lines = await withProjectLock(root, () => {
@@ -386,6 +412,7 @@ export async function executeSimTool(rawArgs, options = {}) {
                         files,
                         evidence,
                         tags,
+                        meta,
                         harness,
                         model,
                     });

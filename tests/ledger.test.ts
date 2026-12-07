@@ -34,6 +34,7 @@ function log(
     files: opts.files,
     evidence: opts.evidence,
     tags: opts.tags,
+    meta: opts.meta,
     harness: opts.harness,
     model: opts.model,
   });
@@ -81,6 +82,7 @@ test("logAttempt creates problem with required fields, optional predicted, and e
     files: ["a.cpp"],
     evidence: ["cap.png"],
     tags: ["vulkan", "reflections"],
+    meta: ["repro=run_ref --case 04"],
     harness: "dsh",
     model: "m1",
   });
@@ -91,6 +93,7 @@ test("logAttempt creates problem with required fields, optional predicted, and e
   assert.equal(ledger.next_id, 2);
   assert.equal(p.archived, false);
   assert.deepEqual(p.tags, ["vulkan", "reflections"]);
+  assert.deepEqual(p.meta, { repro: "run_ref --case 04" });
   const a1 = p.attempts[0];
   assert.equal(a1.attempt, 1);
   assert.equal(a1.verdict, "falsified");
@@ -109,9 +112,16 @@ test("logAttempt creates problem with required fields, optional predicted, and e
     pid: "P1",
     predicted: "Draw count differs",
     reverted: false,
+    meta: { metric: "psnr" },
   }).attempt;
   assert.equal(a2.reverted, false);
   assert.equal(a2.predicted, "Draw count differs");
+  assert.deepEqual(p.meta, { repro: "run_ref --case 04", metric: "psnr" });
+  assert.ok(led.headerBracket(p).includes("repro=run_ref --case 04, metric=psnr"));
+  const shown = led.renderShow(ledger, p);
+  assert.ok(shown.includes("meta.repro: run_ref --case 04"));
+  assert.ok(shown.includes("meta.metric: psnr"));
+  assert.equal(led.find(ledger, "metric=psnr").length, 1);
 
   // partial / fixed / regressed default reverted: false, with opt-in reverted: true
   assert.equal(log(ledger, "partial", 2, { pid: "P1" }).attempt.reverted, false);
@@ -191,6 +201,7 @@ test("logAttempt rejects unevaluated attempts, bad verdict, bad targets, and war
   assert.equal(ledger.next_id, 1);
 
   assert.throws(() => log(ledger, "maybe"), /verdict/);
+  assert.throws(() => log(ledger, "falsified", 0, { meta: ["badentry"] }), /key=value/);
   assert.throws(() => log(ledger, "falsified", 0, { name: "x", pid: "P1" }), /either/);
   assert.throws(() => log(ledger, "falsified", 0, { name: "!!!" }), SimError);
   assert.throws(() => log(ledger, "falsified", 0, { pid: "P9" }), /unknown problem P9/);
@@ -219,9 +230,9 @@ test("normalized name dedup, canonicalId, and chronological merge with aliases",
   }
 
   const ledger = led.newLedger();
-  const a = log(ledger, "falsified", 0, { name: "Reflection pass output inverted" });
+  const a = log(ledger, "falsified", 0, { name: "Reflection pass output inverted", meta: { ref: "r1" } });
   const b = log(ledger, "partial", 1, { name: "  reflection PASS -- output, inverted!! " });
-  const c = log(ledger, "falsified", 2, { name: "Shadow seams", tags: ["gpu"] });
+  const c = log(ledger, "falsified", 2, { name: "Shadow seams", tags: ["gpu"], meta: { ref: "s1", area: "shadows" } });
   assert.equal(b.created, false);
   assert.equal(b.problem.id, a.problem.id);
   assert.equal(c.created, true);
@@ -238,6 +249,7 @@ test("normalized name dedup, canonicalId, and chronological merge with aliases",
     [undefined, undefined, "P2#1"],
   );
   assert.deepEqual(merged.tags, ["gpu"]);
+  assert.deepEqual(merged.meta, { ref: "r1", area: "shadows" });
   assert.deepEqual(ledger.aliases, { P2: "P1" });
 
   const again = log(ledger, "partial", 5, { name: "shadow SEAMS" });

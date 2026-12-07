@@ -30,10 +30,15 @@ test("root plugin.json and mcp_config.json satisfy strict manifest contract", ()
   assert.ok(Array.isArray(manifest.suggestedPrompts));
   assert.ok(manifest.suggestedPrompts.length >= 1 && manifest.suggestedPrompts.length <= 3);
   assert.ok(
-    (manifest.suggestedPrompts[0] as string).includes("/sim init") &&
+    (manifest.suggestedPrompts[0] as string).includes("/sim") &&
       (manifest.suggestedPrompts[0] as string).includes("onboard"),
-    `suggestedPrompts[0] should describe /sim init: ${String(manifest.suggestedPrompts[0])}`,
+    `suggestedPrompts[0] should describe /sim onboarding: ${String(manifest.suggestedPrompts[0])}`,
   );
+  for (const prompt of manifest.suggestedPrompts as string[]) {
+    for (const fakeSub of ["/sim init", "/sim log", "/sim check"]) {
+      assert.equal(prompt.includes(fakeSub), false, `suggestedPrompts must not claim '${fakeSub}'`);
+    }
+  }
 
   const mcpCfgPath = path.join(REPO, "mcp_config.json");
   assert.ok(fs.existsSync(mcpCfgPath), "mcp_config.json must exist at repo root");
@@ -105,24 +110,31 @@ test("skills/sim/SKILL.md validates and documents native sim MCP tool + CLI", ()
 
   const body = fs.readFileSync(skillPath, "utf8");
   assert.ok(body.includes("MCP tool"));
-  assert.ok(body.includes("## /sim init"));
-  const initSectionStart = body.indexOf("## /sim init");
-  const nextSectionIdx = body.indexOf("\n## ", initSectionStart + 1);
-  const initSection = nextSectionIdx === -1 ? body.slice(initSectionStart) : body.slice(initSectionStart, nextSectionIdx);
-  assert.ok(initSection.includes("import"), "## /sim init should document import");
-  assert.ok(initSection.includes("dry_run"), "## /sim init should document dry_run");
-  assert.ok(initSection.includes("check_tools"), "## /sim init should document check_tools");
-  assert.equal(body.includes("meta_fields"), false, "SKILL.md must not reference meta_fields");
-  const checkSectionStart = body.indexOf("## /sim check");
-  assert.ok(checkSectionStart !== -1, "SKILL.md should document ## /sim check");
-  const checkSection = body.slice(checkSectionStart);
+  assert.ok(body.includes("## /sim — Project Onboarding"));
+  const onboardingStart = body.indexOf("## /sim — Project Onboarding");
+  const nextSectionIdx = body.indexOf("\n## ", onboardingStart + 1);
+  const onboardingSection = nextSectionIdx === -1 ? body.slice(onboardingStart) : body.slice(onboardingStart, nextSectionIdx);
+  assert.ok(onboardingSection.includes("import"), "## /sim — Project Onboarding should document import");
+  assert.ok(onboardingSection.includes("dry_run"), "## /sim — Project Onboarding should document dry_run");
+  assert.ok(onboardingSection.includes("check_tools"), "## /sim — Project Onboarding should document check_tools");
+  assert.ok(onboardingSection.includes("meta"), "## /sim — Project Onboarding should document free-form meta");
   assert.ok(
-    checkSection.includes("available skills") && checkSection.includes("tools_dir"),
-    "## /sim check should refer to available skills and tools_dir",
+    onboardingSection.includes("approval"),
+    "## /sim — Project Onboarding should require explicit user approval before writing",
+  );
+  for (const forbidden of ["meta_fields", "/sim init", "/sim log", "/sim check"]) {
+    assert.equal(body.includes(forbidden), false, `SKILL.md must not reference ${forbidden}`);
+  }
+  const workflowStart = body.indexOf("## Automatic Agent Workflow");
+  assert.ok(workflowStart !== -1, "SKILL.md should document ## Automatic Agent Workflow");
+  const workflowSection = body.slice(workflowStart);
+  assert.ok(
+    workflowSection.includes("available skills") && workflowSection.includes("tools_dir"),
+    "## Automatic Agent Workflow should refer to available skills and tools_dir",
   );
   assert.ok(
-    checkSection.includes("prefix cache") && checkSection.includes("wave boundary"),
-    "## /sim check should document deferred SKILL.md updates for prompt-cache preservation",
+    workflowSection.includes("prefix cache") && workflowSection.includes("wave boundary"),
+    "## Automatic Agent Workflow should document deferred SKILL.md updates for prompt-cache preservation",
   );
   assert.ok(body.includes("sim show P1 P3"));
   assert.ok(body.includes("sim import"));

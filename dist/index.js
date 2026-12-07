@@ -148,7 +148,14 @@ function toDshSchemaProperty(prop) {
 export function buildDshSimParameters() {
     const properties = {};
     for (const [key, rawProp] of Object.entries(SIM_TOOL_INPUT_SCHEMA.properties)) {
-        if (key === "batch") {
+        if (key === "meta") {
+            properties[key] = {
+                type: "object",
+                additionalProperties: true,
+                description: rawProp.description,
+            };
+        }
+        else if (key === "batch") {
             properties[key] = {
                 type: "object",
                 additionalProperties: false,

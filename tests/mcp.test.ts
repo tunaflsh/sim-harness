@@ -173,7 +173,7 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   ]) {
     assert.equal(flatInitKey in tools[0].inputSchema.properties, false, `init key '${flatInitKey}' should live under config`);
   }
-  assert.equal("meta" in tools[0].inputSchema.properties, false);
+  assert.equal("meta" in tools[0].inputSchema.properties, true);
   // Strict JSON Schema check (Gemini/Antigravity/OpenAI reject untyped properties or array without items)
   for (const [key, rawProp] of Object.entries(tools[0].inputSchema.properties)) {
     const prop = rawProp as { type?: string; items?: unknown };
@@ -208,6 +208,7 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
     observed: "Geometry inverted; brightness unchanged",
     verdict: "falsified",
     tags: ["vulkan", "reflections"],
+    meta: { repro: "run_case 04" },
     files: ["src/app.py"],
     evidence: ["captures/a1.png"],
   });
@@ -243,6 +244,7 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   const showJson = await client.callSim({ action: "show", cwd: project, id: "P1", json: true });
   assert.equal(showJson.isError, false, showJson.text);
   const p1 = JSON.parse(showJson.text);
+  assert.deepEqual(p1.meta, { repro: "run_case 04" });
   assert.equal(p1.attempts[0].reverted, true);
   assert.equal("predicted" in p1.attempts[0], false);
   assert.equal(p1.attempts[1].reverted, false);
@@ -251,6 +253,7 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
 
   const showText = await client.callSim({ action: "show", cwd: path.join(project, "src"), id: "p1" });
   assert.equal(showText.isError, false, showText.text);
+  assert.ok(showText.text.includes("meta.repro: run_case 04"));
   assert.ok(showText.text.includes("#1 falsified (reverted)"));
   assert.ok(showText.text.includes("#2 falsified —"));
   assert.ok(showText.text.includes("predicted: Draw count is zero"));
@@ -258,7 +261,9 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   // 6. summary (full, tag filtering, and binary 1-line index overflow)
   const summary = await client.callSim({ action: "summary", cwd: project });
   assert.equal(summary.isError, false, summary.text);
-  assert.ok(summary.text.includes("**P1** [vulkan, reflections | 2 falsified, 1 fixed]: Reflections dark on case_04"));
+  assert.ok(
+    summary.text.includes("**P1** [vulkan, reflections | repro=run_case 04 | 2 falsified, 1 fixed]: Reflections dark on case_04"),
+  );
   assert.ok(summary.text.includes("A1 ✗ falsified (reverted): Flipped projection Y"));
   assert.ok(summary.text.includes("A2 ✗ falsified: Added diagnostic counter"));
 
@@ -391,11 +396,16 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
       problems: [
         {
           name: "Imported MCP bug",
+          meta: { origin_pr: "42" },
           attempts: [{ what: "Fixed timeout", observed: "No flakes", verdict: "fixed" }],
         },
       ],
     },
   });
+  assert.equal(impReal.isError, false, impReal.text);
+  const showImp = await client.callSim({ action: "show", cwd: project, id: "P3" });
+  assert.equal(showImp.isError, false, showImp.text);
+  assert.ok(showImp.text.includes("meta.origin_pr: 42"));
   assert.equal(impReal.isError, false, impReal.text);
   assert.ok(impReal.text.includes("Imported: 1 created"));
 
@@ -560,17 +570,17 @@ test("MCP server input validation, protocol fallback, split >64KB UTF-8 EOF, and
   assert.equal(badFiles.isError, true);
   assert.match(badFiles.text, /'files' must be a list of strings/);
 
-  const unknownLogMeta = await executeSimTool({
+  const badLogMeta = await executeSimTool({
     action: "log",
     cwd: project,
     name: "Bad meta",
     what: "w",
     observed: "o",
     verdict: "falsified",
-    meta: { k: "v" },
+    meta: "bad",
   });
-  assert.equal(unknownLogMeta.isError, true);
-  assert.match(unknownLogMeta.text, /unknown argument\(s\) for action 'log': meta/);
+  assert.equal(badLogMeta.isError, true);
+  assert.match(badLogMeta.text, /'meta' must be an object of key\/value pairs/);
 
   const unknownInitMetaFields = await executeSimTool({
     action: "init",
