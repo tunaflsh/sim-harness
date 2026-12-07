@@ -12,19 +12,6 @@ Long-running, multi-session, and multi-agent coding runs hit two recurring failu
 
 ---
 
-## Features
-
-- **Problem-grouped experiment ledger:** Records evaluated attempts in `.sim/ledger.json` grouped by problem ID (`what` was tried, `observed` outcome, `verdict`, optional `predicted`, plus file and evidence path pointers). `falsified` attempts default to `reverted: true` (`--no-reverted` / `reverted: false` to opt out).
-- **Native `sim` agent tool & optional CLI:** Exposes 12 actions (`init`, `summary`, `log`, `show`, `find`, `archive`, `unarchive`, `merge`, `import`, `check_tools`, `install_git_hook`, `sync`) natively in DSH and via a zero-dependency stdio MCP server for Antigravity and other MCP clients. The `sim` CLI provides the same operations for direct terminal use and Git hooks.
-- **Prompt-cache-friendly static instruction pointer:** `init` writes a static pointer block in configured instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) instructing agents to pull the briefing at task start, so instruction files remain unchanged during normal work.
-- **Budget-aware briefings:** `summary` renders all non-archived problems in full while within `summary_budget_chars` (default `16000`, ~4k tokens), and switches to a 1-line index of all visible problems when over budget. Supports `tags` filtering and multi-ID `show` (`sim show P1 P3` or `id: "P1,P3"`).
-- **Explicit archiving:** Problems remain visible with their verdict counts (`2 falsified, 1 fixed`) until archived (`archive` / `unarchive`). Logging against an archived problem is blocked unless `reopen` / `--reopen` is passed.
-- **Multi-agent safe locking:** All writes coordinate through `.sim/.lock` (with retry, timeout, and stale-lock recovery) so parallel agents never clobber problem IDs or `ledger.json`.
-- **Tool-to-skill enforcement:** Scripts in `tools/` require matching `.agents/skills/<name>/SKILL.md` docs so helper scripts stay discoverable in every agent's skill list, verified via `check_tools` and an optional staged Git `pre-commit` hook. `init` warns when existing scripts lack `SKILL.md`.
-- **Guided setup & onboarding:** `/sim init` configures `.sim/` and runs a read-only audit of existing Git history, notes, and scripts to propose a dry-run validated `import` batch and missing `SKILL.md` files for approval.
-
----
-
 ## Install
 
 Requires Node.js 20+ (zero runtime dependencies).
