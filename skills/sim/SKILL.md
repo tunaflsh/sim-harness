@@ -1,188 +1,53 @@
 ---
 name: sim
-description: Self-Improvement Memory (SIM) ledger of evaluated attempts and tool-skill gate. In any project with a .sim/ directory, automatically pull the SIM briefing (`sim` MCP `action: "summary"` passing workspace `cwd`, or `sim summary`) at the start of every task and after context compaction, check prior attempts before retrying, log evaluated outcomes, and keep helper scripts documented. Use `/sim` to inspect a repository and propose a SIM setup plan for user approval before writing anything.
+description: Self-Improvement Memory (SIM) ledger and tool-skill gate. In any project with a .sim/ directory, pull the SIM briefing (`sim` tool `action: "summary"` with workspace `cwd`, or `sim summary`) at task start and after compaction, check prior attempts before retrying, log evaluated outcomes, and keep helper scripts documented. Use `/sim` to inspect a repository and propose a setup plan for user approval before making changes.
 ---
 
-# /sim — Self-Improvement Memory & Project Onboarding
+# /sim
 
-`sim-harness` exists so the **agent** does not lose track of a project across sessions, compactions,
-or parallel workers—not as a command suite for users to drive manually. It keeps a per-project ledger
-of **evaluated** attempts (`.sim/ledger.json`) and writes a static pull-pointer block into the managed
-`<!-- SIM:START --> ... <!-- SIM:END -->` section of configured instruction files (`AGENTS.md`,
-`CLAUDE.md`, `GEMINI.md`), so ledger writes never edit instruction files or invalidate the LLM prompt
-cache. Only log attempts that were actually tested.
+Use the `sim` tool (always pass workspace `cwd`). If the tool is unavailable, run `sim <command>` or `node ../../dist/cli.js <command>` relative to this file.
 
-## /sim — Project Onboarding (User-Invoked)
+## Onboarding (`/sim`)
 
-When the user invokes `/sim`, inspect the repository first and propose a clear setup plan for user
-approval before changing any files.
-- Talk to the user in plain language—do not ask upfront config-jargon questions (avoid naming internal
-  config keys like `sync_targets`, `tool_gate_mode`, `vcs_mode`, or `summary_budget_chars` to the user)
-  or ask them to memorize commands.
-- Do **not** write files, install hooks, or import entries until the user approves the plan.
+When the user invokes `/sim`, follow these three steps in order. Talk to the user in plain language—do not expose internal config field names or ask the user to run subcommands. Write nothing until the user approves.
 
-### 1. Inspect the repository (read-only)
+### 1. Inspect (read-only)
+- Check instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`), `.git/` and `.git/hooks/pre-commit`, and whether `.sim/` already exists.
+- On non-empty repos, review git history (`git log --stat`, reverts, regressions, bug-fix chains) and project notes/docs for already-tested dead ends and fixes.
+- Inventory scripts in `tools/`, `scripts/`, `bin/`, or root directories for duplicates and missing `<skills_dir>/<name>/SKILL.md` docs.
 
-- **Setup & existing state:** Check instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`), `.git/`
-  and `.git/hooks/pre-commit`, and whether `.sim/` already exists (if so, inspect its current config
-  and ledger).
-- **Past attempts in history & docs:** On non-empty repos, check git history (`git log --stat`, reverts,
-  regressions, multi-commit bug fixes) and project docs/notes/ADRs/debug logs for already-tested
-  hypotheses, dead ends, and fixes.
-- **Helper scripts & duplicates:** Inventory scripts across `tools/`, `scripts/`, `bin/`, or scattered
-  directories, noting duplicates and scripts missing `<skills_dir>/<name>/SKILL.md`.
+### 2. Propose a plan and wait for approval
+Be direct—recommend the best fit for the repo and omit sections that do not apply:
+- **Empty or new repo:** In 2–3 plain sentences, state what you will set up (`.sim/`, reminder block in `AGENTS.md`, and staged `pre-commit` check if `.git/` exists) and ask to proceed.
+- **Existing repo:** Summarize only what applies:
+  - Setup choices (instruction file, track `.sim/` in Git vs. keep local, script directory and `pre-commit` check).
+  - Duplicate scripts to consolidate/remove and missing `SKILL.md` files to create.
+  - Tested dead ends and fixes from git history or notes to import (never untested TODOs), and whether already-fixed items should start archived. When `.sim/` exists, validate counts with `import` (`dry_run: true`) first.
 
-### 2. Propose a setup plan and wait for approval
+If `.sim/` already exists and the user added a specific request after `/sim`, handle it or propose a refresh plan for approval. Stop and wait for approval before changing any files.
 
-Be direct and decisive—recommend the best fit for what you observed instead of hedging every line with
-menus of alternatives, and omit sections that do not apply:
-- **Empty or brand-new repo (no history, no scripts):** Keep the proposal to 2–3 plain sentences
-  stating the exact setup you will create (e.g., `.sim/`, the reminder block in `AGENTS.md`, and the
-  staged Git `pre-commit` check if `.git/` exists) and ask for a quick go-ahead. Do not list empty
-  sections or explain unused options.
-- **Existing repo (with history, notes, or scripts):** Present a concise plan covering only what
-  applies:
-  - **Setup:** Which instruction file will hold the static SIM reminder (default `AGENTS.md`, avoiding
-    duplicates across files read by the same harness), whether `.sim/` will be committed with the repo
-    or kept local, and whether to enable the script check and staged Git `pre-commit` hook.
-  - **Helper scripts (if any):** Duplicate scripts to consolidate/remove and missing `SKILL.md` docs
-    to create.
-  - **Past attempts to import (if any):** Tested dead ends and fixes found in git history or notes
-    (never untested TODOs), whether already-fixed items will start archived, and validated counts via
-    `dry_run: true` (`sim import ... --dry-run`) when `.sim/` already exists.
+### 3. Execute after approval
+1. Run `init` with the approved settings (and `install_git_hook` if approved).
+2. If past attempts were approved: validate with `import` (`dry_run: true`), then import (`archive_resolved: true` if approved) and delete any temporary batch file.
+3. Consolidate approved duplicate scripts into `tools_dir`, write `<skills_dir>/<name>/SKILL.md` (`name` matching the script filename without extension, plus `description` frontmatter) for each undocumented script, and verify with `check_tools`.
 
-If `.sim/` already exists and the user added a specific request after `/sim`, address it or propose an
-audit/refresh plan for approval. Stop and wait for user approval before writing anything.
+## Day-to-Day Workflow (Automatic When `.sim/` Exists)
 
-### 3. Execute the approved plan
+### Pull the briefing first
+- At the start of every task and after context compaction, run `summary` (optionally filtered by `tags`).
+- If `summary` returns a 1-line index, inspect relevant problems with `show` (accepts multiple IDs, e.g. `"P1,P3"`) or narrow with `tags` / `find`.
+- Never repeat a `falsified` attempt without new contradicting evidence.
 
-After user approval (incorporating any requested edits):
-1. Initialize or update `.sim/` via `sim` (`action: "init"`, `cwd: "<workspace-root>"`, `config: { ... }`)
-   or `sim init`, plus `install_git_hook` / `sim install-git-hook` if approved:
-   ```json
-   {
-     "action": "init",
-     "cwd": "<workspace-root>",
-     "config": {
-       "tools_dir": "tools",
-       "skills_dir": ".agents/skills",
-       "tool_gate_mode": "enforce",
-       "summary_budget_chars": 16000,
-       "vcs_mode": "tracked",
-       "sync_targets": ["AGENTS.md"]
-     }
-   }
-   ```
-   (`config` keys: `project_name`, `tools_dir`, `skills_dir`, `tool_gate_mode`,
-   `summary_budget_chars`, `vcs_mode`, `sync_targets`, `force`.)
-2. If past attempts were approved: dry-run validate via `sim` (`action: "import"`, `batch`,
-   `dry_run: true`) / `sim import batch.json --dry-run [--archive-resolved]`, then import atomically
-   (`action: "import"`, optional `archive_resolved: true`) and remove any temporary `batch.json`:
-   ```json
-   {
-     "problems": [
-       {
-         "name": "Concise problem title",
-         "tags": ["area"],
-         "attempts": [
-           {
-             "what": "What was tried and why",
-             "predicted": "Optional expected outcome",
-             "observed": "Actual observed outcome",
-             "verdict": "falsified",
-             "files": ["src/..."],
-             "evidence": ["..."],
-             "timestamp": "2026-11-28T15:10:00Z"
-           }
-         ]
-       }
-     ]
-   }
-   ```
-   (`reverted` defaults to `true` when `verdict` is `"falsified"` and `false` otherwise; set
-   `"reverted": false` explicitly when a falsified diagnostic change was kept.)
-3. Consolidate approved duplicate scripts into `tools_dir`, write `<skills_dir>/<name>/SKILL.md`
-   (with `name` and `description` frontmatter) for every surviving tool that lacks one, and verify with
-   `sim` (`action: "check_tools"`) / `sim check-tools`.
+### Log evaluated attempts
+- Only log attempts you actually tested.
+- After testing a hypothesis or fix, call `log` with `what`, `observed`, and `verdict` (`falsified` | `partial` | `fixed` | `regressed`), plus optional `predicted`, `files`, `evidence`, and `tags`.
+- Keep text fields to 1–2 sentences; store raw logs or diffs as file paths in `evidence`.
+- Pass `reverted: false` (`--no-reverted`) when a falsified diagnostic change was intentionally kept; pass `reopen: true` (`--reopen`) when logging against an archived problem.
+- Use `archive` / `unarchive` for settled problems and `merge` to deduplicate problems.
 
-## Automatic Agent Workflow (Day-to-Day)
-
-Once `.sim/` exists, maintain SIM automatically without asking the user to run subcommands:
-
-### Start of every task & after compaction: pull the briefing
-1. Call `sim` with `{"action": "summary", "cwd": "<workspace-root>"}` (or `sim summary` /
-   `node <plugin-root>/dist/cli.js summary`), optionally filtering with `tags` or setting `budget`.
-2. When visible problems fit within `summary_budget_chars` (default `16000`), `summary` renders every
-   problem in full. When over `budget`, `summary` renders a 1-line index of all visible problems so you
-   can inspect relevant entries in one call (`action: "show"` with `"id": "P1,P3"` or `sim show P1 P3`)
-   or narrow with `tags` / `find`.
-3. **Never repeat a `falsified` attempt without new contradicting evidence.**
-
-### Recording evaluated attempts
-After testing a hypothesis or fix, record the outcome concisely (1–2 sentences per field; put raw logs
-or diffs in `evidence` paths):
-
-```json
-{
-  "action": "log",
-  "cwd": "<workspace-root>",
-  "name": "Connection pool deadlocks under concurrent reconnects",
-  "what": "Replaced mutex with RWLock in src/db/pool.ts suspecting reader contention",
-  "observed": "Still deadlocks under 20 concurrent workers; lock upgrade stalls",
-  "verdict": "falsified",
-  "files": ["src/db/pool.ts"],
-  "evidence": ["logs/p1_a1_trace.txt"],
-  "tags": ["db", "concurrency"]
-}
-```
-
-CLI equivalent:
-
-```bash
-sim log --name "Connection pool deadlocks under concurrent reconnects" \
-  --what "Replaced mutex with RWLock in src/db/pool.ts suspecting reader contention" \
-  --observed "Still deadlocks under 20 concurrent workers; lock upgrade stalls" \
-  --verdict falsified --files src/db/pool.ts \
-  --evidence logs/p1_a1_trace.txt --tags db concurrency
-```
-
-- Required fields: `what`, `observed`, `verdict` (`falsified` | `partial` | `fixed` | `regressed`).
-  `predicted` is optional.
-- `reverted` defaults: `falsified` defaults to `reverted: true` (`reverted: false` / `--no-reverted`
-  when a diagnostic change or test was intentionally kept); `partial`, `fixed`, and `regressed`
-  default `reverted: false` (`reverted: true` / `--reverted` to opt in).
-- Target existing problems with `id` / `--id P#` (aliases are followed) or matching `name`.
-- Optional `harness` / `model` audit tags default from `$SIM_HARNESS` / `$SIM_MODEL`.
-- Use `archive` / `unarchive`, `merge`, `sync`, and `reopen: true` / `--reopen` when logging against an
-  archived problem.
-
-### Helper scripts & `SKILL.md` enforcement (preserving prompt cache)
-Before building a new helper script, check your available skills and `tools_dir` first; reuse or
-extend an existing script instead of rebuilding it. Every reusable script in `tools_dir` needs
-`<skills_dir>/<name>/SKILL.md` with `name` (matching `<name>`) and `description` frontmatter:
-
-```bash
-sim check-tools [--strict] [--json]           # or MCP action: "check_tools" (strict, json)
-sim check-tools --staged [--strict] [--json]  # check only staged files under tools_dir (ignores unstaged WIP)
-sim install-git-hook                          # or MCP action: "install_git_hook"
-```
-
-Avoid creating or editing `<skills_dir>/<name>/SKILL.md` mid-iteration while developing scripts in
-`tools_dir`, because changing skill frontmatter on hot-reloading harnesses invalidates the LLM
-prefix cache:
-- **Single-agent or isolated-worktree worker:** Iterate on `tools/<name>` first, then write or update
-  `<skills_dir>/<name>/SKILL.md` once right before committing or finishing (the staged `pre-commit`
-  hook ensures nothing is forgotten).
-- **Shared-workspace multi-agent runs:** Workers leave `<skills_dir>/<name>/SKILL.md` untouched during
-  active waves. The orchestrator runs `check_tools` and updates `SKILL.md` at the wave boundary right
-  before spawning the next wave of agents, so active workers keep warm caches, only the orchestrator
-  absorbs one prefix miss, and next-wave agents boot with the skill in their initial prefix.
-
-## Tool & CLI Reference (For the Agent)
-
-- **Prefer the `sim` MCP tool** (or native `sim` tool in DSH): 12 actions (`init`, `summary`, `log`,
-  `show`, `find`, `archive`, `unarchive`, `merge`, `import`, `check_tools`, `install_git_hook`, `sync`).
-  Pass `cwd` explicitly on MCP calls (in DSH it defaults to the active session workspace).
-- **CLI fallback:** `sim <command>` if installed globally, otherwise `node ../../dist/cli.js <command>`
-  resolved relative to this `SKILL.md` (`node <plugin-root>/dist/cli.js <command>`). Commands walk up to
-  `.sim/config.json` (or pass `-C <dir>`). Both MCP and CLI coordinate via `.sim/.lock`.
+### Keep helper scripts documented
+- Before writing a new helper script, check your available skills and `tools_dir` first; reuse or extend an existing script instead of rebuilding it.
+- Every reusable script in `tools_dir` must have `<skills_dir>/<name>/SKILL.md` with valid `name` and `description` frontmatter (`check_tools` verifies this; use `staged: true` to check only staged files).
+- **When to write `SKILL.md`:**
+  - Single agent or isolated worktree: finish iterating on the script first, then write or update `SKILL.md` once right before committing.
+  - Shared-workspace multi-agent run: workers leave `SKILL.md` untouched during active waves; the orchestrator runs `check_tools` and updates `SKILL.md` at the wave boundary before spawning the next wave.
