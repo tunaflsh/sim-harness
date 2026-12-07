@@ -6,7 +6,7 @@ description: Self-Improvement Memory (SIM) ledger of evaluated attempts plus too
 # /sim — evaluated SIM ledger & tool-skill gate
 
 `sim-harness` keeps a per-project ledger of **evaluated** attempts (`.sim/ledger.json`) and
-writes a 100% static pull-pointer block into the managed `<!-- SIM:START --> ... <!-- SIM:END -->`
+writes a static pull-pointer block into the managed `<!-- SIM:START --> ... <!-- SIM:END -->`
 section of your configured instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`), so ledger
 writes never edit instruction files or invalidate the LLM prompt cache. Only log attempts that
 were actually tested.
@@ -33,8 +33,8 @@ aggregate tokens).
 **Prefer the `sim` MCP tool when available:**
 - Single compact tool `sim` supporting 12 actions: `init`, `summary`, `log`, `show`, `find`,
   `archive`, `unarchive`, `merge`, `import`, `check_tools`, `install_git_hook`, `sync`.
-- Always pass the target project root in `cwd` (an MCP server's own process cwd is usually the
-  plugin directory, not the user's workspace).
+- Pass `cwd` explicitly on MCP calls (an MCP server's own process cwd is usually the plugin
+  directory, not the user's workspace; in DSH it defaults to the active session workspace).
 
 **CLI surface (humans, Git `pre-commit`, or harnesses without MCP):**
 - Use `sim <command>` if `sim` is on `PATH` (via `pnpm add -g` / `pnpm link --global`).
@@ -196,7 +196,7 @@ sim log --name "Connection pool deadlocks under concurrent reconnects" \
 
 - Required fields: `what`, `observed`, `verdict` (`falsified` | `partial` | `fixed` | `regressed`).
   `predicted` is optional.
-- `reverted` ergonomics: `falsified` defaults `reverted: true` (pass `reverted: false` /
+- `reverted` defaults: `falsified` defaults to `reverted: true` (pass `reverted: false` /
   `--no-reverted` when a diagnostic change or test was intentionally kept); `partial`, `fixed`,
   and `regressed` default `reverted: false` (pass `reverted: true` / `--reverted` to opt in).
 - Use `id` / `--id P#` for an existing problem (aliases are followed); `name` / `--name` reuses
@@ -211,7 +211,7 @@ sim log --name "Connection pool deadlocks under concurrent reconnects" \
   `id: "P1,P3"`, optional `json`), `find` (`query`, `tags`, `verdicts`, `include_archived`,
   `json`).
 - `sync` / `sim sync` re-renders the static managed pointer blocks into configured `sync_targets`
-  (useful after editing `.sim/config.json` or adding a new peer target) and reports size warnings.
+  (useful after editing `.sim/config.json` or adding a new sync target) and reports size warnings.
 
 ## /sim check — tools must have skills
 
