@@ -43,6 +43,7 @@ import {
   VERDICTS,
 } from "./ledger.js";
 import {
+  applyQueueRemap,
   canonicalQueueId,
   enqueueAttempt,
   getQueueItem,
@@ -872,19 +873,20 @@ async function cmdPromote(args: string[], globalProject: string | undefined, io:
       await withProjectLock(simRoot, () => {
         const queue = loadQueue(simRoot);
         const item = getQueueItem(queue, canonicalQid);
-        const gitNotes = useGit
+        const gitRes = useGit
           ? applyPromoteGitAction({
               simRoot,
               qid: item.id,
               provenance: item,
               mode: "drop",
               otherPending: queue.items.filter((x) => x.id !== item.id),
-            }).notes
-          : [];
+            })
+          : { notes: [] };
+        applyQueueRemap(queue, gitRes.remappedCommits);
         removeQueueItem(queue, canonicalQid);
         saveQueue(simRoot, queue);
         printLine(io, `Dismissed ${item.id}`);
-        for (const n of gitNotes) {
+        for (const n of gitRes.notes) {
           printLine(io, `  git: ${n}`);
         }
       });
@@ -947,15 +949,16 @@ async function cmdPromote(args: string[], globalProject: string | undefined, io:
         timestamp:
           parsed.flags.timestamp !== undefined ? (parsed.flags.timestamp as string) : item.timestamp || undefined,
       });
-      const gitNotes = useGit
+      const gitRes = useGit
         ? applyPromoteGitAction({
             simRoot,
             qid: item.id,
             provenance: item,
             mode: res.attempt.reverted ? "drop" : "land",
             otherPending: queue.items.filter((x) => x.id !== item.id),
-          }).notes
-        : [];
+          })
+        : { notes: [] };
+      applyQueueRemap(queue, gitRes.remappedCommits);
       saveLedger(simRoot, ledger);
       removeQueueItem(queue, canonicalQid);
       saveQueue(simRoot, queue);
@@ -970,7 +973,7 @@ async function cmdPromote(args: string[], globalProject: string | undefined, io:
         io,
         `Promoted ${item.id} -> ${verb} ${res.problem.id}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`,
       );
-      for (const n of gitNotes) {
+      for (const n of gitRes.notes) {
         printLine(io, `  git: ${n}`);
       }
     });

@@ -1305,60 +1305,131 @@ test("promote handles Git state: merge, conflicts, falsified/dismiss drop, share
   assert.equal(fs.existsSync(wt4), false);
   assert.equal(JSON.parse(fs.readFileSync(path.join(primary, ".sim", "ledger.json"), "utf8")).problems.length, 3);
 
-  // 5. Shared worktree preservation: worktree kept until the last referencing Q# is resolved
+  // 5. Shared linked worktree: dismissing older stacked Q1 rebases Q2 on the worktree branch so promoting Q2 lands ONLY Q2!
   const wt5 = path.join(base, "wt-shared");
   git(primary, "worktree", "add", "-q", "-b", "feat/shared", wt5);
+  const wt5Base = git(wt5, "rev-parse", "HEAD");
   fs.writeFileSync(path.join(wt5, "part1.txt"), "p1\n", "utf8");
   git(wt5, "add", "part1.txt");
   git(wt5, "commit", "-q", "-m", "part 1");
-  await executeSimTool("queue", { cwd: wt5, name: "Shared part 1", what: "Part 1", observed: "ok", verdict: "partial" });
+  const wt5C1 = git(wt5, "rev-parse", "HEAD");
+  await executeSimTool("queue", {
+    cwd: wt5,
+    name: "Shared part 1 (to drop)",
+    what: "Part 1",
+    base_commit: wt5Base,
+    tip_commit: wt5C1,
+  });
 
   fs.writeFileSync(path.join(wt5, "part2.txt"), "p2\n", "utf8");
   git(wt5, "add", "part2.txt");
   git(wt5, "commit", "-q", "-m", "part 2");
-  await executeSimTool("queue", { cwd: wt5, name: "Shared part 2", what: "Part 2", observed: "done", verdict: "fixed" });
+  const wt5C2 = git(wt5, "rev-parse", "HEAD");
+  await executeSimTool("queue", {
+    cwd: wt5,
+    name: "Shared part 2 (to keep)",
+    what: "Part 2",
+    observed: "done",
+    verdict: "fixed",
+    base_commit: wt5C1,
+    tip_commit: wt5C2,
+  });
 
-  const pShared1 = await executeSimTool("promote", { cwd: primary, id: "Q1" });
-  assert.equal(Boolean(pShared1.isError), false, pShared1.text);
-  assert.ok(pShared1.text.includes("still referenced by Q2"));
+  const dropShared1 = await executeSimTool("promote", { cwd: primary, id: "Q1", dismiss: true });
+  assert.equal(Boolean(dropShared1.isError), false, dropShared1.text);
+  assert.ok(dropShared1.text.includes("remapped Q2"), dropShared1.text);
+  assert.ok(dropShared1.text.includes("still referenced by Q2"), dropShared1.text);
   assert.equal(fs.existsSync(wt5), true);
+  assert.equal(fs.existsSync(path.join(wt5, "part1.txt")), false);
+  assert.equal(fs.existsSync(path.join(wt5, "part2.txt")), true);
+
+  const q2AfterRemap = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q2", json: true })).text);
+  const wt5NewHead = git(wt5, "rev-parse", "HEAD");
+  assert.equal(q2AfterRemap.base_commit, wt5Base);
+  assert.equal(q2AfterRemap.tip_commit, wt5NewHead);
 
   const pShared2 = await executeSimTool("promote", { cwd: primary, id: "Q2" });
   assert.equal(Boolean(pShared2.isError), false, pShared2.text);
   assert.ok(pShared2.text.includes(`git: removed worktree ${wt5}`));
   assert.equal(fs.existsSync(wt5), false);
-  assert.equal(fs.existsSync(path.join(primary, "part1.txt")), true);
+  assert.equal(fs.existsSync(path.join(primary, "part1.txt")), false, "dismissed Q1 commit must NOT leak into primary");
   assert.equal(fs.existsSync(path.join(primary, "part2.txt")), true);
 
-  // 6. Primary worktree multi-commit revert on dismiss + revert conflict recovery via git: false
-  const revBase = git(primary, "rev-parse", "HEAD");
-  fs.writeFileSync(path.join(primary, "direct-1.txt"), "d1\n", "utf8");
-  git(primary, "add", "direct-1.txt");
-  git(primary, "commit", "-q", "-m", "direct commit 1");
-  fs.writeFileSync(path.join(primary, "direct-2.txt"), "d2\n", "utf8");
-  git(primary, "add", "direct-2.txt");
-  git(primary, "commit", "-q", "-m", "direct commit 2");
-
+  // 6. Primary stacked entries: dismissing older Q1 rebases Q2 & Q3 and remaps their SHAs; dropping HEAD resets to base!
+  const stackBase = git(primary, "rev-parse", "HEAD");
+  fs.writeFileSync(path.join(primary, "stack-1.txt"), "s1\n", "utf8");
+  git(primary, "add", "stack-1.txt");
+  git(primary, "commit", "-q", "-m", "stack commit 1");
+  const stackC1 = git(primary, "rev-parse", "HEAD");
   await executeSimTool("queue", {
     cwd: primary,
-    name: "Direct primary experiment",
-    what: "Added direct-1 and direct-2 on main",
-    base_commit: revBase,
+    name: "Stack 1",
+    what: "Added stack-1.txt",
+    base_commit: stackBase,
+    tip_commit: stackC1,
   });
-  const revDismiss = await executeSimTool("promote", { cwd: primary, id: "Q1", dismiss: true });
-  assert.equal(Boolean(revDismiss.isError), false, revDismiss.text);
-  assert.ok(revDismiss.text.includes("git: reverted "));
-  assert.equal(fs.existsSync(path.join(primary, "direct-1.txt")), false);
-  assert.equal(fs.existsSync(path.join(primary, "direct-2.txt")), false);
 
-  // Revert conflict on primary -> reports conflicted files, keeps Q# queued; agent resolves + finishes with git: false
+  fs.writeFileSync(path.join(primary, "stack-2.txt"), "s2\n", "utf8");
+  git(primary, "add", "stack-2.txt");
+  git(primary, "commit", "-q", "-m", "stack commit 2");
+  const stackC2 = git(primary, "rev-parse", "HEAD");
+  await executeSimTool("queue", {
+    cwd: primary,
+    name: "Stack 2",
+    what: "Added stack-2.txt",
+    base_commit: stackC1,
+    tip_commit: stackC2,
+  });
+
+  fs.writeFileSync(path.join(primary, "stack-3.txt"), "s3\n", "utf8");
+  git(primary, "add", "stack-3.txt");
+  git(primary, "commit", "-q", "-m", "stack commit 3");
+  const stackC3 = git(primary, "rev-parse", "HEAD");
+  await executeSimTool("queue", {
+    cwd: primary,
+    name: "Stack 3",
+    what: "Added stack-3.txt",
+    base_commit: stackC2,
+    tip_commit: stackC3,
+  });
+
+  // Dismiss Q1 (oldest): rebases Q2 & Q3 onto stackBase, removes stack-1.txt commit for real, remaps Q2 & Q3, preserves uncommitted .sim/ledger.json!
+  const ledgerBeforeRebase = fs.readFileSync(path.join(primary, ".sim", "ledger.json"), "utf8");
+  const dropStack1 = await executeSimTool("promote", { cwd: primary, id: "Q1", dismiss: true });
+  assert.equal(Boolean(dropStack1.isError), false, dropStack1.text);
+  assert.ok(dropStack1.text.includes("rebased 2 commit(s); remapped Q2, Q3"), dropStack1.text);
+  assert.equal(fs.existsSync(path.join(primary, "stack-1.txt")), false);
+  assert.equal(fs.existsSync(path.join(primary, "stack-2.txt")), true);
+  assert.equal(fs.existsSync(path.join(primary, "stack-3.txt")), true);
+  assert.equal(git(primary, "log", "--format=%s").includes("stack commit 1"), false, "stack commit 1 must be excised from history");
+  assert.equal(fs.readFileSync(path.join(primary, ".sim", "ledger.json"), "utf8"), ledgerBeforeRebase);
+
+  const q2Stack = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q2", json: true })).text);
+  const q3Stack = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q3", json: true })).text);
+  assert.equal(q2Stack.base_commit, stackBase);
+  assert.equal(q3Stack.base_commit, q2Stack.tip_commit);
+  assert.equal(q3Stack.tip_commit, git(primary, "rev-parse", "HEAD"));
+
+  // Dismiss Q3 (now at HEAD): resets cleanly back to Q2's tip commit!
+  const dropStack3 = await executeSimTool("promote", { cwd: primary, id: "Q3", dismiss: true });
+  assert.equal(Boolean(dropStack3.isError), false, dropStack3.text);
+  assert.ok(dropStack3.text.includes(`reset to ${q2Stack.tip_commit.slice(0, 7)}`), dropStack3.text);
+  assert.equal(git(primary, "rev-parse", "HEAD"), q2Stack.tip_commit);
+  assert.equal(fs.existsSync(path.join(primary, "stack-3.txt")), false);
+  assert.equal(fs.existsSync(path.join(primary, "stack-2.txt")), true);
+
+  // Clean up Q2 (promote as fixed)
+  const keepStack2 = await executeSimTool("promote", { cwd: primary, id: "Q2", observed: "Kept stack-2", verdict: "fixed" });
+  assert.equal(Boolean(keepStack2.isError), false, keepStack2.text);
+
+  // 7. Rebase conflict on primary -> reports conflicted files, keeps Q# queued; agent resolves + finishes with git: false
   const confBase = git(primary, "rev-parse", "HEAD");
   fs.writeFileSync(path.join(primary, "shared.txt"), "v2 from experiment\n", "utf8");
   git(primary, "add", "shared.txt");
   git(primary, "commit", "-q", "-m", "experiment edit shared");
   await executeSimTool("queue", {
     cwd: primary,
-    name: "Primary revert conflict test",
+    name: "Primary rebase conflict test",
     what: "Edited shared.txt to v2",
     base_commit: confBase,
   });
@@ -1366,21 +1437,36 @@ test("promote handles Git state: merge, conflicts, falsified/dismiss drop, share
   git(primary, "add", "shared.txt");
   git(primary, "commit", "-q", "-m", "later edit on same line");
 
-  const revConf = await executeSimTool("promote", {
+  const rebConf = await executeSimTool("promote", {
     cwd: primary,
     id: "Q1",
     observed: "Falsified after later edit",
     verdict: "falsified",
   });
-  assert.equal(revConf.isError, true);
-  assert.match(revConf.text, /revert conflict while reverting Q1/);
-  assert.ok(revConf.text.includes("shared.txt"));
+  assert.equal(rebConf.isError, true);
+  assert.match(rebConf.text, /rebase conflict while removing Q1/);
+  assert.ok(rebConf.text.includes("shared.txt"));
   assert.equal(fs.existsSync(path.join(primary, ".sim", "queue.json")), true);
 
-  // Agent resolves revert conflict, continues revert, and finishes ledger promotion with git: false
+  // Re-running while unfinished rebase exists reports unfinished rebase cleanly
+  const midRebase = await executeSimTool("promote", {
+    cwd: primary,
+    id: "Q1",
+    observed: "Still mid-rebase",
+    verdict: "falsified",
+  });
+  assert.equal(midRebase.isError, true);
+  assert.match(midRebase.text, /unfinished rebase/);
+
+  // Agent resolves rebase conflict, continues rebase, and finishes ledger promotion with git: false
   fs.writeFileSync(path.join(primary, "shared.txt"), "v3 without v2\n", "utf8");
   git(primary, "add", "shared.txt");
-  git(primary, "-c", "commit.gpgsign=false", "revert", "--continue");
+  const contRes = spawnSync("git", ["-c", "commit.gpgsign=false", "rebase", "--continue"], {
+    cwd: primary,
+    encoding: "utf8",
+    env: { ...process.env, GIT_EDITOR: "true" },
+  });
+  assert.equal(contRes.status, 0, contRes.stdout + contRes.stderr);
 
   const finishNoGit = await executeSimTool("promote", {
     cwd: primary,

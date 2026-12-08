@@ -284,6 +284,19 @@ export function removeQueueItem(queue: Queue, qid: unknown): QueueItem {
   return removed;
 }
 
+export function applyQueueRemap(
+  queue: Queue,
+  remapped?: Map<string, { base_commit?: string; tip_commit?: string }>,
+): void {
+  if (!remapped || remapped.size === 0) return;
+  for (const item of queue.items) {
+    const upd = remapped.get(item.id);
+    if (!upd) continue;
+    if (upd.base_commit !== undefined) item.base_commit = upd.base_commit;
+    if (upd.tip_commit !== undefined) item.tip_commit = upd.tip_commit;
+  }
+}
+
 export function enqueueAttempt(queue: Queue, input: EnqueueInput): EnqueueResult {
   const hasPid = input.pid !== undefined && input.pid.trim() !== "";
   const hasName = input.name !== undefined && input.name.trim() !== "";

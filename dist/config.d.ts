@@ -76,25 +76,33 @@ export interface PromoteGitActionOptions {
     qid: string;
     /** Recorded git provenance on the queued entry. */
     provenance: QueueGitProvenance;
-    /** `"land"` merges unmerged commits into primary; `"drop"` removes linked worktree/branch or reverts primary commits. */
+    /** `"land"` merges unmerged commits into primary; `"drop"` removes linked worktree/branch or removes commits via reset/rebase. */
     mode: "land" | "drop";
-    /** Other pending queue items (excluding this one) to avoid removing shared worktrees/branches. */
+    /** Other pending queue items (excluding this one) to avoid removing shared worktrees/branches and to remap commits after rebase. */
     otherPending: Array<{
         id: string;
         worktree?: string;
         branch?: string;
+        base_commit?: string;
+        tip_commit?: string;
     }>;
 }
 export interface PromoteGitActionResult {
     notes: string[];
+    /** Updated `base_commit` / `tip_commit` for remaining pending queue items remapped by a rebase. */
+    remappedCommits?: Map<string, {
+        base_commit?: string;
+        tip_commit?: string;
+    }>;
 }
 /**
  * Execute Git state management for `promote` (accepting or dismissing a queued `Q#` entry):
  * - `"land"`: merges unmerged `tip_commit` into the primary worktree (`git merge --no-edit`),
  *   reporting merge conflicts cleanly (leaving `Q#` queued and the conflict state intact for the agent),
  *   then cleans up unshared linked worktrees and merged branches.
- * - `"drop"`: removes unshared linked worktrees/branches without merging, or runs
- *   `git revert --no-edit <base>..<tip>` when commits were made directly on primary.
+ * - `"drop"`: removes unshared linked worktrees/branches without merging, or removes commits for real
+ *   via `git reset --hard <base>` (if at `HEAD`) / `git rebase --onto <base> <tip>` (remapping later
+ *   pending `Q#` entries, and reporting rebase conflicts if any).
  */
 export declare function applyPromoteGitAction(options: PromoteGitActionOptions): PromoteGitActionResult;
 /**

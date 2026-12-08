@@ -41,6 +41,7 @@ import {
   VERDICTS,
 } from "./ledger.js";
 import {
+  applyQueueRemap,
   canonicalQueueId,
   enqueueAttempt,
   getQueueItem,
@@ -214,7 +215,7 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     description:
       "Coordinator (or solo agent) selector tool: accept or dismiss queued SIM attempts (Q#) and finalized tool skill drafts in .sim/skill-drafts/<stem>.md. " +
       "Pass id (Q#) to promote a queued attempt into .sim/ledger.json (supplying or overriding observed/verdict as needed) or dismiss it with dismiss=true; " +
-      "by default (git=true), promotes merge unmerged branch/worktree commits into primary and clean up unshared linked worktrees/branches, while dismiss or reverted=true drops unshared linked worktrees/branches or runs git revert on primary commits (reporting any merge/revert conflicts for the agent to resolve while leaving Q# queued; pass git=false for ledger-only ops). " +
+      "by default (git=true), promotes merge unmerged branch/worktree commits into primary and clean up unshared linked worktrees/branches, while dismiss or reverted=true drops unshared linked worktrees/branches or excises unpushed commits via git reset --hard / git rebase --onto (remapping later pending Q# commits and reporting any merge/rebase conflicts for the agent to resolve while leaving Q# queued; pass git=false for ledger-only ops). " +
       "Pass skills=true or skill=<stem> to validate and atomically publish drafts to <skills_dir>/<stem>/SKILL.md (or skill=<stem> with dismiss=true to delete a draft).",
     inputSchema: {
       type: "object",
@@ -228,7 +229,7 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         git: {
           type: "boolean",
           description:
-            "For Q# entries: manage Git state (default true — merge/cleanup on accept, drop worktree or revert primary commits on dismiss/reverted=true; pass false for ledger-only ops such as historical backfill).",
+            "For Q# entries: manage Git state (default true — merge/cleanup on accept, drop worktree or excise commits via reset/rebase on dismiss/reverted=true; pass false for ledger-only ops such as historical backfill).",
         },
         problem_id: { type: "string", description: "Override target problem ID (P#) when promoting a Q# entry." },
         name: { type: "string", description: "Override problem title when promoting a Q# entry." },
@@ -671,18 +672,19 @@ export async function executeSimTool(
             const lines = await withProjectLock(simRoot, () => {
               const queue = loadQueue(simRoot);
               const item = getQueueItem(queue, canonicalQid);
-              const gitNotes = useGit
+              const gitRes = useGit
                 ? applyPromoteGitAction({
                     simRoot,
                     qid: item.id,
                     provenance: item,
                     mode: "drop",
                     otherPending: queue.items.filter((x) => x.id !== item.id),
-                  }).notes
-                : [];
+                  })
+                : { notes: [] };
+              applyQueueRemap(queue, gitRes.remappedCommits);
               removeQueueItem(queue, canonicalQid);
               saveQueue(simRoot, queue);
-              return [`Dismissed ${item.id}`, ...gitNotes.map((n) => `  git: ${n}`)];
+              return [`Dismissed ${item.id}`, ...gitRes.notes.map((n) => `  git: ${n}`)];
             });
             return { text: lines.join("\n") };
           }
@@ -744,15 +746,16 @@ export async function executeSimTool(
               model: overrideModel !== undefined ? overrideModel : item.model || env.SIM_MODEL || "",
               timestamp: overrideTimestamp !== undefined ? overrideTimestamp : item.timestamp || undefined,
             });
-            const gitNotes = useGit
+            const gitRes = useGit
               ? applyPromoteGitAction({
                   simRoot,
                   qid: item.id,
                   provenance: item,
                   mode: res.attempt.reverted ? "drop" : "land",
                   otherPending: queue.items.filter((x) => x.id !== item.id),
-                }).notes
-              : [];
+                })
+              : { notes: [] };
+            applyQueueRemap(queue, gitRes.remappedCommits);
             saveLedger(simRoot, ledger);
             removeQueueItem(queue, canonicalQid);
             saveQueue(simRoot, queue);
@@ -762,7 +765,7 @@ export async function executeSimTool(
             const verb = res.created ? "Created" : "Updated";
             const out = [
               `Promoted ${item.id} -> ${verb} ${res.problem.id}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`,
-              ...gitNotes.map((n) => `  git: ${n}`),
+              ...gitRes.notes.map((n) => `  git: ${n}`),
             ];
             for (const w of res.warnings) {
               out.push(`warning: ${w}`);

@@ -200,6 +200,19 @@ export function removeQueueItem(queue, qid) {
     const [removed] = queue.items.splice(idx, 1);
     return removed;
 }
+export function applyQueueRemap(queue, remapped) {
+    if (!remapped || remapped.size === 0)
+        return;
+    for (const item of queue.items) {
+        const upd = remapped.get(item.id);
+        if (!upd)
+            continue;
+        if (upd.base_commit !== undefined)
+            item.base_commit = upd.base_commit;
+        if (upd.tip_commit !== undefined)
+            item.tip_commit = upd.tip_commit;
+    }
+}
 export function enqueueAttempt(queue, input) {
     const hasPid = input.pid !== undefined && input.pid.trim() !== "";
     const hasName = input.name !== undefined && input.name.trim() !== "";

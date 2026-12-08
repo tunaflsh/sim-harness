@@ -852,12 +852,12 @@ test("CLI queue captures and verifies base_commit and tip_commit across multi-co
   assert.equal(fs.existsSync(path.join(p, "step1.txt")), true);
   assert.equal(fs.existsSync(path.join(p, "step2.txt")), true);
 
-  // sim promote --dismiss (with default git enabled) reverts multi-commit range on primary
+  // sim promote --dismiss (with default git enabled) removes multi-commit range for real (reset to c1)
   assertOk(
     runCliSync(p, [
       "queue",
       "--name",
-      "Revert me via CLI",
+      "Drop me via CLI",
       "--what",
       "Steps 1 and 2",
       "--base-commit",
@@ -868,7 +868,8 @@ test("CLI queue captures and verifies base_commit and tip_commit across multi-co
   );
   const dismissedGit = assertOk(runCliSync(p, ["promote", "Q1", "--dismiss"]));
   assert.ok(dismissedGit.stdout.includes("Dismissed Q1"));
-  assert.ok(dismissedGit.stdout.includes(`git: reverted ${c1.slice(0, 7)}..${c3.slice(0, 7)}`));
+  assert.ok(dismissedGit.stdout.includes(`git: removed ${c1.slice(0, 7)}..${c3.slice(0, 7)}`));
+  assert.equal(git("rev-parse", "HEAD"), c1);
   assert.equal(fs.existsSync(path.join(p, "step1.txt")), false);
   assert.equal(fs.existsSync(path.join(p, "step2.txt")), false);
 });
