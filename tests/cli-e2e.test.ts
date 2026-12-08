@@ -872,4 +872,7 @@ test("CLI queue captures and verifies base_commit and tip_commit across multi-co
   assert.equal(git("rev-parse", "HEAD"), c1);
   assert.equal(fs.existsSync(path.join(p, "step1.txt")), false);
   assert.equal(fs.existsSync(path.join(p, "step2.txt")), false);
+
+  // CLI --continue fails cleanly when no conflict is pending, or when combined with --no-git
+  assert.equal(runCliSync(p, ["promote", "Q1", "--continue", "--no-git"]).status, 2);
 });

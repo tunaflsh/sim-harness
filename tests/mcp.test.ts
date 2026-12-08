@@ -1235,7 +1235,12 @@ test("promote handles Git state: merge, conflicts, falsified/dismiss drop, share
   assert.equal(fs.existsSync(path.join(primary, ".sim", "queue.json")), true);
   assert.equal(JSON.parse(fs.readFileSync(path.join(primary, ".sim", "ledger.json"), "utf8")).problems.length, 1);
 
-  // Re-running while unfinished cherry-pick exists reports unfinished cherry-pick cleanly
+  // Summary & find show conflict state; re-running without continue reports unfinished cherry-pick
+  const sumConflict = await executeSimTool("summary", { cwd: primary, include_queue: true });
+  assert.ok(sumConflict.text.includes("conflict pending: cherry-pick"), sumConflict.text);
+  const findConflict = await executeSimTool("find", { cwd: primary, id: "Q1" });
+  assert.ok(findConflict.text.includes("pending_git_op: cherry-pick"), findConflict.text);
+
   const midPick = await executeSimTool("promote", {
     cwd: primary,
     id: "Q1",
@@ -1245,28 +1250,21 @@ test("promote handles Git state: merge, conflicts, falsified/dismiss drop, share
   assert.equal(midPick.isError, true);
   assert.match(midPick.text, /unfinished cherry-pick/);
 
-  // Agent resolves conflict, continues cherry-pick, and finishes ledger promotion with git: false
+  // Agent resolves conflict and stages with git add, then calls promote(continue: true) — auto-continues cherry-pick, cleans up wt2 & feat/conflict, and finishes ledger!
   fs.writeFileSync(path.join(primary, "shared.txt"), "resolved both\n", "utf8");
   git(primary, "add", "shared.txt");
-  const cpCont = spawnSync("git", ["-c", "commit.gpgsign=false", "cherry-pick", "--continue"], {
-    cwd: primary,
-    encoding: "utf8",
-    env: { ...process.env, GIT_EDITOR: "true" },
-  });
-  assert.equal(cpCont.status, 0, cpCont.stdout + cpCont.stderr);
 
   const resolvedPromote = await executeSimTool("promote", {
     cwd: primary,
     id: "Q1",
-    observed: "Resolved cherry-pick conflict and verified",
-    verdict: "fixed",
-    git: false,
+    continue: true,
   });
   assert.equal(Boolean(resolvedPromote.isError), false, resolvedPromote.text);
   assert.ok(resolvedPromote.text.includes("Promoted Q1 -> Created P2: attempt 1 fixed"));
+  assert.ok(resolvedPromote.text.includes(`git: removed worktree ${wt2}`), resolvedPromote.text);
+  assert.ok(resolvedPromote.text.includes("git: deleted branch feat/conflict"), resolvedPromote.text);
+  assert.equal(fs.existsSync(wt2), false);
   assert.equal(fs.existsSync(path.join(primary, ".sim", "queue.json")), false);
-  git(primary, "worktree", "remove", "--force", wt2);
-  git(primary, "branch", "-D", "feat/conflict");
 
   // 3. Falsified (reverted: true) from linked worktree -> records P3 in ledger, does NOT merge, removes worktree & branch
   const wt3 = path.join(base, "wt-falsified");
@@ -1363,7 +1361,7 @@ test("promote handles Git state: merge, conflicts, falsified/dismiss drop, share
   assert.equal(fs.existsSync(path.join(primary, "part1.txt")), false, "dismissed Q1 commit must NOT leak into primary");
   assert.equal(fs.existsSync(path.join(primary, "part2.txt")), true);
 
-  // 5b. Out-of-order cherry-pick on a shared linked worktree: promoting Q2 BEFORE deciding on Q1 lands ONLY Q2!
+  // 5b. Auto-chaining + out-of-order cherry-pick on a shared linked worktree (NO manual base_commit/tip_commit needed!):
   const wt5b = path.join(base, "wt-out-of-order");
   git(primary, "worktree", "add", "-q", "-b", "feat/ooo", wt5b);
   const oooBase = git(wt5b, "rev-parse", "HEAD");
@@ -1375,8 +1373,6 @@ test("promote handles Git state: merge, conflicts, falsified/dismiss drop, share
     cwd: wt5b,
     name: "OOO part 1",
     what: "First stacked commit",
-    base_commit: oooBase,
-    tip_commit: oooC1,
   });
 
   fs.writeFileSync(path.join(wt5b, "ooo-2.txt"), "o2\n", "utf8");
@@ -1389,9 +1385,15 @@ test("promote handles Git state: merge, conflicts, falsified/dismiss drop, share
     what: "Second stacked commit",
     observed: "Independently verified",
     verdict: "fixed",
-    base_commit: oooC1,
-    tip_commit: oooC2,
   });
+
+  // Verify Q2 auto-chained base_commit = oooC1 (from Q1's tip_commit) and tip_commit = oooC2!
+  const oooQ1 = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q1", json: true })).text);
+  const oooQ2 = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q2", json: true })).text);
+  assert.equal(oooQ1.base_commit, oooBase);
+  assert.equal(oooQ1.tip_commit, oooC1);
+  assert.equal(oooQ2.base_commit, oooC1);
+  assert.equal(oooQ2.tip_commit, oooC2);
 
   // Promote Q2 first: lands ONLY ooo-2.txt (never leaks ooo-1.txt!) and keeps wt5b for Q1
   const pOoo2 = await executeSimTool("promote", { cwd: primary, id: "Q2" });
@@ -1476,7 +1478,7 @@ test("promote handles Git state: merge, conflicts, falsified/dismiss drop, share
   const keepStack2 = await executeSimTool("promote", { cwd: primary, id: "Q2", observed: "Kept stack-2", verdict: "fixed" });
   assert.equal(Boolean(keepStack2.isError), false, keepStack2.text);
 
-  // 7. Rebase conflict on primary -> reports conflicted files, keeps Q# queued; agent resolves + finishes with git: false
+  // 7. Rebase conflict on primary with stacked Q2 & Q3 -> promote(continue: true) finishes rebase AND remaps Q2 & Q3!
   const confBase = git(primary, "rev-parse", "HEAD");
   fs.writeFileSync(path.join(primary, "shared.txt"), "v2 from experiment\n", "utf8");
   git(primary, "add", "shared.txt");
@@ -1490,6 +1492,21 @@ test("promote handles Git state: merge, conflicts, falsified/dismiss drop, share
   fs.writeFileSync(path.join(primary, "shared.txt"), "v3 later change on same line\n", "utf8");
   git(primary, "add", "shared.txt");
   git(primary, "commit", "-q", "-m", "later edit on same line");
+  // Q2 auto-chains base_commit from Q1's tip_commit
+  await executeSimTool("queue", {
+    cwd: primary,
+    name: "Stacked Q2 over conflict",
+    what: "Edited shared.txt to v3",
+  });
+  fs.writeFileSync(path.join(primary, "after-conflict.txt"), "after\n", "utf8");
+  git(primary, "add", "after-conflict.txt");
+  git(primary, "commit", "-q", "-m", "commit after conflict");
+  // Q3 auto-chains base_commit from Q2's tip_commit
+  await executeSimTool("queue", {
+    cwd: primary,
+    name: "Stacked Q3 over Q2",
+    what: "Added after-conflict.txt",
+  });
 
   const rebConf = await executeSimTool("promote", {
     cwd: primary,
@@ -1502,7 +1519,7 @@ test("promote handles Git state: merge, conflicts, falsified/dismiss drop, share
   assert.ok(rebConf.text.includes("shared.txt"));
   assert.equal(fs.existsSync(path.join(primary, ".sim", "queue.json")), true);
 
-  // Re-running while unfinished rebase exists reports unfinished rebase cleanly
+  // Re-running without continue while unfinished rebase exists reports unfinished rebase cleanly
   const midRebase = await executeSimTool("promote", {
     cwd: primary,
     id: "Q1",
@@ -1512,24 +1529,53 @@ test("promote handles Git state: merge, conflicts, falsified/dismiss drop, share
   assert.equal(midRebase.isError, true);
   assert.match(midRebase.text, /unfinished rebase/);
 
-  // Agent resolves rebase conflict, continues rebase, and finishes ledger promotion with git: false
+  // Agent resolves conflict and runs git add, then calls promote(continue: true) — finishes rebase AND remaps Q2 & Q3!
   fs.writeFileSync(path.join(primary, "shared.txt"), "v3 without v2\n", "utf8");
   git(primary, "add", "shared.txt");
-  const contRes = spawnSync("git", ["-c", "commit.gpgsign=false", "rebase", "--continue"], {
-    cwd: primary,
-    encoding: "utf8",
-    env: { ...process.env, GIT_EDITOR: "true" },
-  });
-  assert.equal(contRes.status, 0, contRes.stdout + contRes.stderr);
 
-  const finishNoGit = await executeSimTool("promote", {
+  const finishContinue = await executeSimTool("promote", {
     cwd: primary,
     id: "Q1",
-    observed: "Falsified after later edit",
-    verdict: "falsified",
-    git: false,
+    continue: true,
   });
-  assert.equal(Boolean(finishNoGit.isError), false, finishNoGit.text);
-  assert.ok(finishNoGit.text.includes("Promoted Q1 -> Created P7: attempt 1 falsified (reverted)"));
-  assert.equal(fs.existsSync(path.join(primary, ".sim", "queue.json")), false);
+  assert.equal(Boolean(finishContinue.isError), false, finishContinue.text);
+  assert.ok(finishContinue.text.includes("Promoted Q1 -> Created P7: attempt 1 falsified (reverted)"));
+  assert.ok(finishContinue.text.includes("remapped Q2, Q3"), finishContinue.text);
+
+  const q2Remapped = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q2", json: true })).text);
+  const q3Remapped = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q3", json: true })).text);
+  assert.equal(q2Remapped.base_commit, confBase);
+  assert.equal(q3Remapped.base_commit, q2Remapped.tip_commit);
+  assert.equal(q3Remapped.tip_commit, git(primary, "rev-parse", "HEAD"));
+
+  // Clean up Q2 and Q3
+  assert.equal(Boolean((await executeSimTool("promote", { cwd: primary, id: "Q2", observed: "ok", verdict: "fixed" })).isError), false);
+  assert.equal(Boolean((await executeSimTool("promote", { cwd: primary, id: "Q3", observed: "ok", verdict: "fixed" })).isError), false);
+
+  // 8. queue rejects merge commits inside base..tip with squash/rebase/cherry-pick instructions
+  const wtMerge = path.join(base, "wt-merge-reject");
+  git(primary, "worktree", "add", "-q", "-b", "feat/has-merge", wtMerge);
+  fs.writeFileSync(path.join(wtMerge, "branch-work.txt"), "b\n", "utf8");
+  git(wtMerge, "add", "branch-work.txt");
+  git(wtMerge, "commit", "-q", "-m", "branch work");
+
+  fs.writeFileSync(path.join(primary, "main-parallel.txt"), "m\n", "utf8");
+  git(primary, "add", "main-parallel.txt");
+  git(primary, "commit", "-q", "-m", "main parallel commit");
+
+  // Merge main into wtMerge creating a merge commit in base..tip
+  const primaryBranch = git(primary, "symbolic-ref", "--short", "HEAD");
+  git(wtMerge, "-c", "commit.gpgsign=false", "merge", "--no-edit", primaryBranch);
+  const badMergeQueue = await executeSimTool("queue", {
+    cwd: wtMerge,
+    name: "Branch with merge commit",
+    what: "Merged main into feature branch",
+  });
+  assert.equal(badMergeQueue.isError, true);
+  assert.match(badMergeQueue.text, /contains merge commit\(s\)/);
+  assert.match(badMergeQueue.text, /squash/);
+  assert.match(badMergeQueue.text, /cherry-pick/);
+
+  git(primary, "worktree", "remove", "--force", wtMerge);
+  git(primary, "branch", "-D", "feat/has-merge");
 });

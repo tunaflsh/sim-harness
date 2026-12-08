@@ -61,14 +61,52 @@ export interface QueueGitProvenance {
 }
 /**
  * Capture read-only git provenance (`worktree`, `branch`, `base_commit`, `tip_commit`)
- * for a queued attempt from the caller's working directory. Explicit `baseCommit` /
- * `tipCommit` values are verified against git, and when both are present `base_commit`
- * is verified to be an ancestor of `tip_commit`.
+ * for a queued attempt from the caller's working directory.
+ * - Explicit `baseCommit` / `tipCommit` values are verified against git.
+ * - When `baseCommit` is omitted, auto-chains from the closest ancestor pending `Q#` in the
+ *   same worktree (falling back to worktree fork point / upstream / default branch / `HEAD~1`).
+ * - Verifies `base_commit` is an ancestor of `tip_commit` and rejects merge commits in `base..tip`.
  */
 export declare function resolveQueueGitProvenance(callingDir: string, explicit?: {
     baseCommit?: string;
     tipCommit?: string;
-}): QueueGitProvenance;
+}, existingPending?: Array<{
+    id: string;
+    worktree?: string;
+    tip_commit?: string;
+}>): QueueGitProvenance;
+export interface PendingPromoteOverrides {
+    problem_id?: string;
+    name?: string;
+    what?: string;
+    predicted?: string;
+    observed?: string;
+    verdict?: string;
+    reverted?: boolean;
+    reopen?: boolean;
+    files?: string[];
+    evidence?: string[];
+    tags?: string[];
+    harness?: string;
+    model?: string;
+    timestamp?: string;
+}
+export interface PendingGitOp {
+    kind: "cherry-pick" | "rebase";
+    target_dir: string;
+    head_before: string;
+    base_commit?: string;
+    tip_commit: string;
+    dropped_commits?: string[];
+    old_after?: string[];
+    mode: "land" | "drop";
+    dismiss: boolean;
+    overrides?: PendingPromoteOverrides;
+}
+export declare class PromoteConflictError extends SimError {
+    readonly pendingGitOp: PendingGitOp;
+    constructor(message: string, pendingGitOp: PendingGitOp);
+}
 export interface PromoteGitActionOptions {
     /** Primary project root owning `.sim/`. */
     simRoot: string;
@@ -105,6 +143,26 @@ export interface PromoteGitActionResult {
  *   pending `Q#` entries, and reporting rebase conflicts if any).
  */
 export declare function applyPromoteGitAction(options: PromoteGitActionOptions): PromoteGitActionResult;
+export interface ContinuePromoteGitOptions {
+    simRoot: string;
+    qid: string;
+    provenance: QueueGitProvenance;
+    pendingOp: PendingGitOp;
+    otherPending: PromoteGitActionOptions["otherPending"];
+}
+export interface ContinuePromoteGitResult extends PromoteGitActionResult {
+    aborted?: boolean;
+}
+/**
+ * Resume an interrupted cherry-pick or rebase conflict for `promote --continue` (`continue: true`):
+ * - If git is still paused on the conflict, runs `git cherry-pick --continue` / `git rebase --continue`
+ *   (throwing `PromoteConflictError` again if a subsequent commit in a multi-commit range also conflicts).
+ * - If the user aborted (`git cherry-pick --abort` / `git rebase --abort`), returns `{ aborted: true }`
+ *   so callers can clear `pending_git_op` and report cleanly.
+ * - Once complete, finishes linked worktree/branch cleanup (for cherry-pick) or remaps stacked `Q#`
+ *   commits (for rebase).
+ */
+export declare function continuePromoteGitAction(options: ContinuePromoteGitOptions): ContinuePromoteGitResult;
 /**
  * Resolve symlinks for the deepest existing ancestor of `targetPath` and join
  * the remaining segments, even when the target file does not exist yet.

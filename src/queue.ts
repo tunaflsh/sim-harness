@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 
-import { queuePath, readJson, SimError, writeJson } from "./config.js";
+import { queuePath, readJson, SimError, writeJson, type PendingGitOp } from "./config.js";
 import {
   BRIEFING_FIELD_LIMIT,
   canonicalId,
@@ -38,6 +38,7 @@ export interface QueueItem {
   branch?: string;
   base_commit?: string;
   tip_commit?: string;
+  pending_git_op?: PendingGitOp;
 }
 
 export interface Queue {
@@ -66,6 +67,7 @@ export interface EnqueueInput {
   branch?: string;
   base_commit?: string;
   tip_commit?: string;
+  pending_git_op?: PendingGitOp;
 }
 
 export interface EnqueueResult {
@@ -225,6 +227,30 @@ export function normalizeQueue(data: unknown): Queue {
         throw new SimError(`${id}: 'tip_commit' must be a valid hex commit hash, got ${JSON.stringify(raw.tip_commit)}`);
       }
       item.tip_commit = sha.toLowerCase();
+    }
+    if (isPlainObject(raw.pending_git_op)) {
+      const op = raw.pending_git_op;
+      if (
+        (op.kind === "cherry-pick" || op.kind === "rebase") &&
+        typeof op.target_dir === "string" &&
+        typeof op.head_before === "string" &&
+        typeof op.tip_commit === "string" &&
+        (op.mode === "land" || op.mode === "drop") &&
+        typeof op.dismiss === "boolean"
+      ) {
+        item.pending_git_op = {
+          kind: op.kind,
+          target_dir: op.target_dir,
+          head_before: op.head_before,
+          ...(typeof op.base_commit === "string" ? { base_commit: op.base_commit } : {}),
+          tip_commit: op.tip_commit,
+          ...(Array.isArray(op.dropped_commits) ? { dropped_commits: op.dropped_commits.map((s) => String(s)) } : {}),
+          ...(Array.isArray(op.old_after) ? { old_after: op.old_after.map((s) => String(s)) } : {}),
+          mode: op.mode,
+          dismiss: op.dismiss,
+          ...(isPlainObject(op.overrides) ? { overrides: op.overrides as PendingGitOp["overrides"] } : {}),
+        };
+      }
     }
     items.push(item);
   }
@@ -425,7 +451,8 @@ export function renderQueueSummary(queue: Queue): string[] {
     const range = formatCommitRange(item);
     const gitBits = [item.branch ? brief(item.branch, 60) : "", range].filter(Boolean).join(" ");
     const gitSuffix = gitBits ? ` | git: ${gitBits}` : "";
-    lines.push(`- **${item.id}** [${target} | ${state}${flags}]: ${brief(item.what)}${detail}${gitSuffix}`);
+    const conflictSuffix = item.pending_git_op ? ` | conflict pending: ${item.pending_git_op.kind}` : "";
+    lines.push(`- **${item.id}** [${target} | ${state}${flags}]: ${brief(item.what)}${detail}${gitSuffix}${conflictSuffix}`);
   }
   return lines;
 }
@@ -452,6 +479,11 @@ export function renderQueueShow(item: QueueItem): string {
   }
   if (item.worktree) {
     lines.push(`worktree: ${item.worktree}`);
+  }
+  if (item.pending_git_op) {
+    lines.push(
+      `pending_git_op: ${item.pending_git_op.kind} (resolve conflicts, git add, then run promote ${item.id} --continue)`,
+    );
   }
   if (item.reopen) {
     lines.push("reopen: true");

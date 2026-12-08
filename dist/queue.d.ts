@@ -1,3 +1,4 @@
+import { type PendingGitOp } from "./config.js";
 import { type Verdict } from "./ledger.js";
 export declare const QUEUE_VERSION = 1;
 export interface QueueItem {
@@ -20,6 +21,7 @@ export interface QueueItem {
     branch?: string;
     base_commit?: string;
     tip_commit?: string;
+    pending_git_op?: PendingGitOp;
 }
 export interface Queue {
     version: number;
@@ -46,6 +48,7 @@ export interface EnqueueInput {
     branch?: string;
     base_commit?: string;
     tip_commit?: string;
+    pending_git_op?: PendingGitOp;
 }
 export interface EnqueueResult {
     item: QueueItem;

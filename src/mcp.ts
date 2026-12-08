@@ -6,12 +6,14 @@ import { fileURLToPath } from "node:url";
 import {
   applyPromoteGitAction,
   CONFIG_FILE,
+  continuePromoteGitAction,
   defaultConfig,
   detectGitWorktree,
   isInitialized,
   LEDGER_FILE,
   ledgerPath,
   loadConfig,
+  PromoteConflictError,
   resolveQueueGitProvenance,
   resolveSimRoots,
   SIM_DIR,
@@ -22,6 +24,7 @@ import {
   VERSION,
   withProjectLock,
   writeConfig,
+  type PendingPromoteOverrides,
   type SimConfig,
   type SimRoots,
 } from "./config.js";
@@ -199,7 +202,7 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         base_commit: {
           type: "string",
           description:
-            "Optional base commit hash or ref for the change range (auto-detected in Git repos and verified as an ancestor of tip_commit).",
+            "Optional base commit hash or ref for the change range (auto-chained from the latest pending Q# in the same worktree or worktree fork point, verified as an ancestor of tip_commit with linear non-merge history).",
         },
         tip_commit: {
           type: "string",
@@ -215,7 +218,8 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     description:
       "Coordinator (or solo agent) selector tool: accept or dismiss queued SIM attempts (Q#) and finalized tool skill drafts in .sim/skill-drafts/<stem>.md. " +
       "Pass id (Q#) to promote a queued attempt into .sim/ledger.json (supplying or overriding observed/verdict as needed) or dismiss it with dismiss=true; " +
-      "by default (git=true), promotes cherry-pick unlanded base_commit..tip_commit commits onto primary and clean up unshared linked worktrees/branches, while dismiss or reverted=true drops unshared linked worktrees/branches or excises unpushed commits via git reset --hard / git rebase --onto (remapping later pending Q# commits and reporting any cherry-pick/rebase conflicts for the agent to resolve while leaving Q# queued; pass git=false for ledger-only ops). " +
+      "by default (git=true), promotes cherry-pick unlanded base_commit..tip_commit commits onto primary and clean up unshared linked worktrees/branches, while dismiss or reverted=true drops unshared linked worktrees/branches or excises unpushed commits via git reset --hard / git rebase --onto (remapping later pending Q# commits). " +
+      "On cherry-pick or rebase conflict, Q# stays queued with conflict state; resolve conflicts, stage with git add, and call promote with continue=true to finish Git continuation, worktree cleanup, stacked Q# SHA remapping, and ledger update (pass git=false for ledger-only ops). " +
       "Pass skills=true or skill=<stem> to validate and atomically publish drafts to <skills_dir>/<stem>/SKILL.md (or skill=<stem> with dismiss=true to delete a draft).",
     inputSchema: {
       type: "object",
@@ -226,6 +230,11 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         skills: { type: "boolean", description: "Promote all valid finalized drafts in .sim/skill-drafts/<stem>.md." },
         skill: { type: "string", description: "Single skill draft stem to promote (or delete when dismiss=true)." },
         dismiss: { type: "boolean", description: "Dismiss the specified Q# entry or skill draft instead of promoting." },
+        continue: {
+          type: "boolean",
+          description:
+            "For Q# entries: resume an in-progress cherry-pick or rebase conflict after resolving and staging files with git add (finishes git continue, worktree cleanup, stacked Q# SHA remapping, and ledger/queue update).",
+        },
         git: {
           type: "boolean",
           description:
@@ -607,7 +616,6 @@ export async function executeSimTool(
         const timestamp = asOptionalString(rawArgs, "timestamp");
         const baseCommit = asOptionalString(rawArgs, "base_commit");
         const tipCommit = asOptionalString(rawArgs, "tip_commit");
-        const gitProv = resolveQueueGitProvenance(worktreeRoot, { baseCommit, tipCommit });
 
         const lines = await withProjectLock(root, () => {
           if (pid !== undefined) {
@@ -615,6 +623,7 @@ export async function executeSimTool(
             resolveId(ledger, pid);
           }
           const queue = loadQueue(root);
+          const gitProv = resolveQueueGitProvenance(worktreeRoot, { baseCommit, tipCommit }, queue.items);
           const res = enqueueAttempt(queue, {
             pid,
             name,
@@ -652,6 +661,7 @@ export async function executeSimTool(
         const rawSkill = asOptionalString(rawArgs, "skill");
         const skill = rawSkill && rawSkill.trim() ? rawSkill : undefined;
         const dismiss = asOptionalBoolean(rawArgs, "dismiss") ?? false;
+        const continueOp = asOptionalBoolean(rawArgs, "continue") ?? false;
         const useGit = asOptionalBoolean(rawArgs, "git") ?? true;
 
         const hasQueueTarget = qid !== undefined;
@@ -665,22 +675,183 @@ export async function executeSimTool(
         if (skillsAll && skill !== undefined) {
           throw new SimError("pass either 'skills: true' or 'skill', not both");
         }
+        if (continueOp && hasSkillTarget) {
+          throw new SimError("cannot combine 'continue: true' with 'skills'/'skill'");
+        }
+        if (continueOp && !useGit) {
+          throw new SimError("cannot combine 'continue: true' with 'git: false'");
+        }
 
         if (hasQueueTarget) {
           const canonicalQid = canonicalQueueId(qid);
+          const rawOverridePid = asOptionalString(rawArgs, "problem_id");
+          const rawOverrideName = asOptionalString(rawArgs, "name");
+          const overridePid = rawOverridePid && rawOverridePid.trim() ? rawOverridePid : undefined;
+          const overrideName = rawOverrideName && rawOverrideName.trim() ? rawOverrideName : undefined;
+          if (overridePid && overrideName) {
+            throw new SimError("pass either 'problem_id' or 'name', not both");
+          }
+          const explicitOverrides: PendingPromoteOverrides = {
+            ...(overridePid !== undefined ? { problem_id: overridePid } : {}),
+            ...(overrideName !== undefined ? { name: overrideName } : {}),
+            ...(asOptionalString(rawArgs, "what") !== undefined ? { what: asOptionalString(rawArgs, "what") } : {}),
+            ...(asOptionalString(rawArgs, "predicted") !== undefined
+              ? { predicted: asOptionalString(rawArgs, "predicted") }
+              : {}),
+            ...(asOptionalString(rawArgs, "observed") !== undefined
+              ? { observed: asOptionalString(rawArgs, "observed") }
+              : {}),
+            ...(asOptionalString(rawArgs, "verdict") !== undefined
+              ? { verdict: asOptionalString(rawArgs, "verdict") }
+              : {}),
+            ...(asOptionalBoolean(rawArgs, "reverted") !== undefined
+              ? { reverted: asOptionalBoolean(rawArgs, "reverted") }
+              : {}),
+            ...(asOptionalBoolean(rawArgs, "reopen") !== undefined
+              ? { reopen: asOptionalBoolean(rawArgs, "reopen") }
+              : {}),
+            ...(asOptionalStringArray(rawArgs, "files") !== undefined
+              ? { files: asOptionalStringArray(rawArgs, "files") }
+              : {}),
+            ...(asOptionalStringArray(rawArgs, "evidence") !== undefined
+              ? { evidence: asOptionalStringArray(rawArgs, "evidence") }
+              : {}),
+            ...(asOptionalStringArray(rawArgs, "tags") !== undefined
+              ? { tags: asOptionalStringArray(rawArgs, "tags") }
+              : {}),
+            ...(asOptionalString(rawArgs, "harness") !== undefined
+              ? { harness: asOptionalString(rawArgs, "harness") }
+              : {}),
+            ...(asOptionalString(rawArgs, "model") !== undefined ? { model: asOptionalString(rawArgs, "model") } : {}),
+            ...(asOptionalString(rawArgs, "timestamp") !== undefined
+              ? { timestamp: asOptionalString(rawArgs, "timestamp") }
+              : {}),
+          };
+
+          const buildLogInput = (item: ReturnType<typeof getQueueItem>, ov: PendingPromoteOverrides) => {
+            const targetPid = ov.problem_id ?? (ov.name ? undefined : item.problem_id);
+            const targetName = ov.name ?? (ov.problem_id ? undefined : item.name);
+            const what = ov.what !== undefined ? ov.what : item.what;
+            const predicted = ov.predicted !== undefined ? ov.predicted : item.predicted;
+            const observed = ov.observed !== undefined ? ov.observed : item.observed ?? "";
+            const verdict = ov.verdict !== undefined ? ov.verdict : item.verdict ?? "";
+            if (!observed.trim()) {
+              throw new SimError(`'observed' is required to promote ${item.id} (currently awaiting feedback)`);
+            }
+            if (!verdict.trim()) {
+              throw new SimError(`'verdict' is required to promote ${item.id} (currently awaiting feedback)`);
+            }
+            return {
+              pid: targetPid,
+              name: targetName,
+              what,
+              predicted,
+              observed,
+              verdict,
+              reverted: ov.reverted !== undefined ? ov.reverted : item.reverted,
+              reopen: ov.reopen !== undefined ? ov.reopen : Boolean(item.reopen),
+              files: ov.files ? [...item.files, ...ov.files] : item.files,
+              evidence: ov.evidence ? [...item.evidence, ...ov.evidence] : item.evidence,
+              tags: ov.tags ? [...item.tags, ...ov.tags] : item.tags,
+              harness: ov.harness !== undefined ? ov.harness : item.harness || env.SIM_HARNESS || "",
+              model: ov.model !== undefined ? ov.model : item.model || env.SIM_MODEL || "",
+              timestamp: ov.timestamp !== undefined ? ov.timestamp : item.timestamp || undefined,
+            };
+          };
+
+          if (continueOp) {
+            const lines = await withProjectLock(simRoot, () => {
+              const queue = loadQueue(simRoot);
+              const item = getQueueItem(queue, canonicalQid);
+              const pendingOp = item.pending_git_op;
+              if (!pendingOp) {
+                throw new SimError(
+                  `${item.id} has no pending git conflict to continue; run \`promote\` for ${item.id} without \`continue: true\``,
+                );
+              }
+              const effectiveDismiss = dismiss || pendingOp.dismiss;
+              const mergedOv: PendingPromoteOverrides = { ...(pendingOp.overrides ?? {}), ...explicitOverrides };
+              // Validate required inputs before continuing git, then load the fresh ledger AFTER git finishes
+              // (so any rebase --autostash of tracked .sim/ledger.json has been popped before we append to it).
+              const logInput = effectiveDismiss ? null : buildLogInput(item, mergedOv);
+
+              let gitRes;
+              try {
+                gitRes = continuePromoteGitAction({
+                  simRoot,
+                  qid: item.id,
+                  provenance: item,
+                  pendingOp,
+                  otherPending: queue.items.filter((x) => x.id !== item.id),
+                });
+              } catch (err) {
+                if (err instanceof PromoteConflictError) {
+                  item.pending_git_op = {
+                    ...err.pendingGitOp,
+                    dismiss: effectiveDismiss,
+                    ...(Object.keys(mergedOv).length > 0 ? { overrides: mergedOv } : {}),
+                  };
+                  saveQueue(simRoot, queue);
+                }
+                throw err;
+              }
+              if (gitRes.aborted) {
+                delete item.pending_git_op;
+                saveQueue(simRoot, queue);
+                throw new SimError(
+                  `${pendingOp.kind} for ${item.id} appears to have been aborted; re-run \`promote\` for ${item.id} without \`continue: true\``,
+                );
+              }
+
+              applyQueueRemap(queue, gitRes.remappedCommits);
+              if (effectiveDismiss) {
+                removeQueueItem(queue, canonicalQid);
+                saveQueue(simRoot, queue);
+                return [`Dismissed ${item.id}`, ...gitRes.notes.map((n) => `  git: ${n}`)];
+              }
+              const ledger = loadLedger(simRoot);
+              const res = logAttempt(ledger, logInput!);
+              saveLedger(simRoot, ledger);
+              removeQueueItem(queue, canonicalQid);
+              saveQueue(simRoot, queue);
+              const reopenedNote = res.reopened ? " (reopened)" : "";
+              const revertedNote = res.attempt.reverted ? " (reverted)" : "";
+              const verb = res.created ? "Created" : "Updated";
+              const out = [
+                `Promoted ${item.id} -> ${verb} ${res.problem.id}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`,
+                ...gitRes.notes.map((n) => `  git: ${n}`),
+              ];
+              for (const w of res.warnings) {
+                out.push(`warning: ${w}`);
+              }
+              return out;
+            });
+            return { text: lines.join("\n") };
+          }
+
           if (dismiss) {
             const lines = await withProjectLock(simRoot, () => {
               const queue = loadQueue(simRoot);
               const item = getQueueItem(queue, canonicalQid);
-              const gitRes = useGit
-                ? applyPromoteGitAction({
-                    simRoot,
-                    qid: item.id,
-                    provenance: item,
-                    mode: "drop",
-                    otherPending: queue.items.filter((x) => x.id !== item.id),
-                  })
-                : { notes: [] };
+              delete item.pending_git_op;
+              let gitRes;
+              try {
+                gitRes = useGit
+                  ? applyPromoteGitAction({
+                      simRoot,
+                      qid: item.id,
+                      provenance: item,
+                      mode: "drop",
+                      otherPending: queue.items.filter((x) => x.id !== item.id),
+                    })
+                  : { notes: [] };
+              } catch (err) {
+                if (err instanceof PromoteConflictError) {
+                  item.pending_git_op = { ...err.pendingGitOp, dismiss: true };
+                  saveQueue(simRoot, queue);
+                }
+                throw err;
+              }
               applyQueueRemap(queue, gitRes.remappedCommits);
               removeQueueItem(queue, canonicalQid);
               saveQueue(simRoot, queue);
@@ -689,72 +860,34 @@ export async function executeSimTool(
             return { text: lines.join("\n") };
           }
 
-          const rawOverridePid = asOptionalString(rawArgs, "problem_id");
-          const rawOverrideName = asOptionalString(rawArgs, "name");
-          const overridePid = rawOverridePid && rawOverridePid.trim() ? rawOverridePid : undefined;
-          const overrideName = rawOverrideName && rawOverrideName.trim() ? rawOverrideName : undefined;
-          if (overridePid && overrideName) {
-            throw new SimError("pass either 'problem_id' or 'name', not both");
-          }
-          const overrideWhat = asOptionalString(rawArgs, "what");
-          const overridePredicted = asOptionalString(rawArgs, "predicted");
-          const overrideObserved = asOptionalString(rawArgs, "observed");
-          const overrideVerdict = asOptionalString(rawArgs, "verdict");
-          const overrideReverted = asOptionalBoolean(rawArgs, "reverted");
-          const overrideReopen = asOptionalBoolean(rawArgs, "reopen");
-          const overrideFiles = asOptionalStringArray(rawArgs, "files");
-          const overrideEvidence = asOptionalStringArray(rawArgs, "evidence");
-          const overrideTags = asOptionalStringArray(rawArgs, "tags");
-          const overrideHarness = asOptionalString(rawArgs, "harness");
-          const overrideModel = asOptionalString(rawArgs, "model");
-          const overrideTimestamp = asOptionalString(rawArgs, "timestamp");
-
           const lines = await withProjectLock(simRoot, () => {
             const queue = loadQueue(simRoot);
             const item = getQueueItem(queue, canonicalQid);
+            delete item.pending_git_op;
             const ledger = loadLedger(simRoot);
-
-            const targetPid = overridePid ?? (overrideName ? undefined : item.problem_id);
-            const targetName = overrideName ?? (overridePid ? undefined : item.name);
-            const what = overrideWhat !== undefined ? overrideWhat : item.what;
-            const predicted = overridePredicted !== undefined ? overridePredicted : item.predicted;
-            const observed = overrideObserved !== undefined ? overrideObserved : item.observed ?? "";
-            const verdict = overrideVerdict !== undefined ? overrideVerdict : item.verdict ?? "";
-            if (!observed.trim()) {
-              throw new SimError(`'observed' is required to promote ${item.id} (currently awaiting feedback)`);
+            const res = logAttempt(ledger, buildLogInput(item, explicitOverrides));
+            let gitRes;
+            try {
+              gitRes = useGit
+                ? applyPromoteGitAction({
+                    simRoot,
+                    qid: item.id,
+                    provenance: item,
+                    mode: res.attempt.reverted ? "drop" : "land",
+                    otherPending: queue.items.filter((x) => x.id !== item.id),
+                  })
+                : { notes: [] };
+            } catch (err) {
+              if (err instanceof PromoteConflictError) {
+                item.pending_git_op = {
+                  ...err.pendingGitOp,
+                  dismiss: false,
+                  ...(Object.keys(explicitOverrides).length > 0 ? { overrides: explicitOverrides } : {}),
+                };
+                saveQueue(simRoot, queue);
+              }
+              throw err;
             }
-            if (!verdict.trim()) {
-              throw new SimError(`'verdict' is required to promote ${item.id} (currently awaiting feedback)`);
-            }
-            const files = overrideFiles ? [...item.files, ...overrideFiles] : item.files;
-            const evidence = overrideEvidence ? [...item.evidence, ...overrideEvidence] : item.evidence;
-            const tags = overrideTags ? [...item.tags, ...overrideTags] : item.tags;
-
-            const res = logAttempt(ledger, {
-              pid: targetPid,
-              name: targetName,
-              what,
-              predicted,
-              observed,
-              verdict,
-              reverted: overrideReverted !== undefined ? overrideReverted : item.reverted,
-              reopen: overrideReopen !== undefined ? overrideReopen : Boolean(item.reopen),
-              files,
-              evidence,
-              tags,
-              harness: overrideHarness !== undefined ? overrideHarness : item.harness || env.SIM_HARNESS || "",
-              model: overrideModel !== undefined ? overrideModel : item.model || env.SIM_MODEL || "",
-              timestamp: overrideTimestamp !== undefined ? overrideTimestamp : item.timestamp || undefined,
-            });
-            const gitRes = useGit
-              ? applyPromoteGitAction({
-                  simRoot,
-                  qid: item.id,
-                  provenance: item,
-                  mode: res.attempt.reverted ? "drop" : "land",
-                  otherPending: queue.items.filter((x) => x.id !== item.id),
-                })
-              : { notes: [] };
             applyQueueRemap(queue, gitRes.remappedCommits);
             saveLedger(simRoot, ledger);
             removeQueueItem(queue, canonicalQid);

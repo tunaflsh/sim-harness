@@ -147,6 +147,28 @@ export function normalizeQueue(data) {
             }
             item.tip_commit = sha.toLowerCase();
         }
+        if (isPlainObject(raw.pending_git_op)) {
+            const op = raw.pending_git_op;
+            if ((op.kind === "cherry-pick" || op.kind === "rebase") &&
+                typeof op.target_dir === "string" &&
+                typeof op.head_before === "string" &&
+                typeof op.tip_commit === "string" &&
+                (op.mode === "land" || op.mode === "drop") &&
+                typeof op.dismiss === "boolean") {
+                item.pending_git_op = {
+                    kind: op.kind,
+                    target_dir: op.target_dir,
+                    head_before: op.head_before,
+                    ...(typeof op.base_commit === "string" ? { base_commit: op.base_commit } : {}),
+                    tip_commit: op.tip_commit,
+                    ...(Array.isArray(op.dropped_commits) ? { dropped_commits: op.dropped_commits.map((s) => String(s)) } : {}),
+                    ...(Array.isArray(op.old_after) ? { old_after: op.old_after.map((s) => String(s)) } : {}),
+                    mode: op.mode,
+                    dismiss: op.dismiss,
+                    ...(isPlainObject(op.overrides) ? { overrides: op.overrides } : {}),
+                };
+            }
+        }
         items.push(item);
     }
     const ids = items.map((x) => x.id);
@@ -330,7 +352,8 @@ export function renderQueueSummary(queue) {
         const range = formatCommitRange(item);
         const gitBits = [item.branch ? brief(item.branch, 60) : "", range].filter(Boolean).join(" ");
         const gitSuffix = gitBits ? ` | git: ${gitBits}` : "";
-        lines.push(`- **${item.id}** [${target} | ${state}${flags}]: ${brief(item.what)}${detail}${gitSuffix}`);
+        const conflictSuffix = item.pending_git_op ? ` | conflict pending: ${item.pending_git_op.kind}` : "";
+        lines.push(`- **${item.id}** [${target} | ${state}${flags}]: ${brief(item.what)}${detail}${gitSuffix}${conflictSuffix}`);
     }
     return lines;
 }
@@ -361,6 +384,9 @@ export function renderQueueShow(item) {
     }
     if (item.worktree) {
         lines.push(`worktree: ${item.worktree}`);
+    }
+    if (item.pending_git_op) {
+        lines.push(`pending_git_op: ${item.pending_git_op.kind} (resolve conflicts, git add, then run promote ${item.id} --continue)`);
     }
     if (item.reopen) {
         lines.push("reopen: true");

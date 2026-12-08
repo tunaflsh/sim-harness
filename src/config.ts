@@ -200,11 +200,12 @@ const COMMIT_HASH_RE = /^[0-9a-f]{40,64}$/i;
 function runGit(
   cwd: string,
   args: string[],
+  extraEnv?: Record<string, string>,
 ): { ok: boolean; missingGit: boolean; stdout: string; stderr: string } {
   const res = spawnSync("git", args, {
     cwd,
     encoding: "utf8",
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...(extraEnv ?? {}) },
   });
   if (res.error) {
     return { ok: false, missingGit: true, stdout: "", stderr: res.error.message };
@@ -239,13 +240,16 @@ function verifyGitCommit(gitDir: string, ref: string, fieldName: string): string
 
 /**
  * Capture read-only git provenance (`worktree`, `branch`, `base_commit`, `tip_commit`)
- * for a queued attempt from the caller's working directory. Explicit `baseCommit` /
- * `tipCommit` values are verified against git, and when both are present `base_commit`
- * is verified to be an ancestor of `tip_commit`.
+ * for a queued attempt from the caller's working directory.
+ * - Explicit `baseCommit` / `tipCommit` values are verified against git.
+ * - When `baseCommit` is omitted, auto-chains from the closest ancestor pending `Q#` in the
+ *   same worktree (falling back to worktree fork point / upstream / default branch / `HEAD~1`).
+ * - Verifies `base_commit` is an ancestor of `tip_commit` and rejects merge commits in `base..tip`.
  */
 export function resolveQueueGitProvenance(
   callingDir: string,
   explicit: { baseCommit?: string; tipCommit?: string } = {},
+  existingPending: Array<{ id: string; worktree?: string; tip_commit?: string }> = [],
 ): QueueGitProvenance {
   const rawBase = explicit.baseCommit !== undefined && explicit.baseCommit.trim() !== "" ? explicit.baseCommit.trim() : undefined;
   const rawTip = explicit.tipCommit !== undefined && explicit.tipCommit.trim() !== "" ? explicit.tipCommit.trim() : undefined;
@@ -286,7 +290,27 @@ export function resolveQueueGitProvenance(
   if (rawBase !== undefined) {
     baseCommit = verifyGitCommit(wt.worktreeTop, rawBase, "base_commit");
   } else if (tipCommit !== undefined) {
-    if (wt.isLinked) {
+    // 1. Auto-chain from the closest pending Q# in the same worktree whose tip_commit is an ancestor of tipCommit.
+    const wtCanon = realpathSafe(wt.worktreeTop);
+    let bestChainTip: string | undefined;
+    let bestChainDist = Number.POSITIVE_INFINITY;
+    for (const prev of existingPending) {
+      if (!prev.worktree || !prev.tip_commit) continue;
+      if (realpathSafe(prev.worktree) !== wtCanon) continue;
+      const prevTip = prev.tip_commit.trim().toLowerCase();
+      if (!COMMIT_HASH_RE.test(prevTip)) continue;
+      if (!runGitReadOnly(wt.worktreeTop, ["merge-base", "--is-ancestor", prevTip, tipCommit]).ok) continue;
+      const distRes = runGitReadOnly(wt.worktreeTop, ["rev-list", "--count", `${prevTip}..${tipCommit}`]);
+      if (!distRes.ok) continue;
+      const dist = Number(distRes.stdout);
+      if (Number.isFinite(dist) && dist <= bestChainDist) {
+        bestChainDist = dist;
+        bestChainTip = prevTip;
+      }
+    }
+    if (bestChainTip !== undefined) {
+      baseCommit = bestChainTip;
+    } else if (wt.isLinked) {
       const primaryHead = runGitReadOnly(wt.primaryTop, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
       if (primaryHead.ok && COMMIT_HASH_RE.test(primaryHead.stdout)) {
         const mb = runGitReadOnly(wt.worktreeTop, ["merge-base", primaryHead.stdout, tipCommit]);
@@ -323,6 +347,22 @@ export function resolveQueueGitProvenance(
         `base_commit (${baseCommit.slice(0, 7)}) is not an ancestor of tip_commit (${tipCommit.slice(0, 7)})`,
       );
     }
+    if (baseCommit !== tipCommit) {
+      const mergesRes = runGitReadOnly(wt.worktreeTop, ["rev-list", "--merges", `${baseCommit}..${tipCommit}`]);
+      if (mergesRes.ok && mergesRes.stdout) {
+        const mergeShas = mergesRes.stdout
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((s) => s.slice(0, 7));
+        const baseShort = baseCommit.slice(0, 7);
+        const tipShort = tipCommit.slice(0, 7);
+        throw new SimError(
+          `commit range ${baseShort}..${tipShort} contains merge commit(s) (${mergeShas.join(", ")}); \`promote\` requires linear history for cherry-pick/rebase. ` +
+            `Linearize before queueing: squash (\`git reset --soft ${baseShort} && git commit\`), rebase onto ${baseShort} (\`git rebase ${baseShort}\`), ` +
+            `or cherry-pick the non-merge commits onto a clean branch from ${baseShort}.`,
+        );
+      }
+    }
   }
 
   return {
@@ -331,6 +371,45 @@ export function resolveQueueGitProvenance(
     ...(baseCommit ? { base_commit: baseCommit } : {}),
     ...(tipCommit ? { tip_commit: tipCommit } : {}),
   };
+}
+
+export interface PendingPromoteOverrides {
+  problem_id?: string;
+  name?: string;
+  what?: string;
+  predicted?: string;
+  observed?: string;
+  verdict?: string;
+  reverted?: boolean;
+  reopen?: boolean;
+  files?: string[];
+  evidence?: string[];
+  tags?: string[];
+  harness?: string;
+  model?: string;
+  timestamp?: string;
+}
+
+export interface PendingGitOp {
+  kind: "cherry-pick" | "rebase";
+  target_dir: string;
+  head_before: string;
+  base_commit?: string;
+  tip_commit: string;
+  dropped_commits?: string[];
+  old_after?: string[];
+  mode: "land" | "drop";
+  dismiss: boolean;
+  overrides?: PendingPromoteOverrides;
+}
+
+export class PromoteConflictError extends SimError {
+  readonly pendingGitOp: PendingGitOp;
+  constructor(message: string, pendingGitOp: PendingGitOp) {
+    super(message);
+    this.name = "PromoteConflictError";
+    this.pendingGitOp = pendingGitOp;
+  }
 }
 
 export interface PromoteGitActionOptions {
@@ -514,6 +593,124 @@ function formatRangeShort(prov: QueueGitProvenance): string {
   return "";
 }
 
+function computeRebaseRemap(params: {
+  targetDir: string;
+  baseCommit: string;
+  droppedCommits: string[];
+  oldAfter: string[];
+  otherPending: PromoteGitActionOptions["otherPending"];
+}): { newCount: number; remappedIds: string[]; remappedCommits: Map<string, { base_commit?: string; tip_commit?: string }> } {
+  const { targetDir, baseCommit, droppedCommits, oldAfter, otherPending } = params;
+  const remappedCommits = new Map<string, { base_commit?: string; tip_commit?: string }>();
+  const commitMap = new Map<string, string>();
+  for (const d of droppedCommits) {
+    commitMap.set(d.toLowerCase(), baseCommit.toLowerCase());
+  }
+
+  const newAfterRes = runGit(targetDir, ["rev-list", "--reverse", `${baseCommit}..HEAD`]);
+  const newAfter =
+    newAfterRes.ok && newAfterRes.stdout
+      ? newAfterRes.stdout
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((s) => s.toLowerCase())
+      : [];
+  if (newAfter.length === oldAfter.length) {
+    for (let i = 0; i < oldAfter.length; i++) {
+      commitMap.set(oldAfter[i].toLowerCase(), newAfter[i]);
+    }
+  } else {
+    const newPatchIds = newAfter.map((sha) => ({ sha, pid: commitPatchId(targetDir, sha) }));
+    let cursor = 0;
+    let lastMapped = baseCommit.toLowerCase();
+    for (const oldSha of oldAfter) {
+      const oldPid = commitPatchId(targetDir, oldSha);
+      let matchedIdx = -1;
+      if (oldPid) {
+        for (let j = cursor; j < newPatchIds.length; j++) {
+          if (newPatchIds[j].pid === oldPid) {
+            matchedIdx = j;
+            break;
+          }
+        }
+      }
+      if (matchedIdx !== -1) {
+        lastMapped = newPatchIds[matchedIdx].sha;
+        commitMap.set(oldSha.toLowerCase(), lastMapped);
+        cursor = matchedIdx + 1;
+      } else {
+        commitMap.set(oldSha.toLowerCase(), lastMapped);
+      }
+    }
+  }
+
+  const targetCanon = realpathSafe(targetDir);
+  const remappedIds: string[] = [];
+  for (const other of otherPending) {
+    if (!other.worktree || realpathSafe(other.worktree) !== targetCanon) continue;
+    const nextBase =
+      other.base_commit && commitMap.has(other.base_commit.toLowerCase())
+        ? commitMap.get(other.base_commit.toLowerCase())!
+        : other.base_commit;
+    const nextTip =
+      other.tip_commit && commitMap.has(other.tip_commit.toLowerCase())
+        ? commitMap.get(other.tip_commit.toLowerCase())!
+        : other.tip_commit;
+    if (nextBase !== other.base_commit || nextTip !== other.tip_commit) {
+      remappedCommits.set(other.id, { base_commit: nextBase, tip_commit: nextTip });
+      remappedIds.push(other.id);
+    }
+  }
+
+  return { newCount: newAfter.length, remappedIds, remappedCommits };
+}
+
+function cleanupLandedLinkedWorktree(params: {
+  primaryTop: string;
+  primaryBranch?: string;
+  itemWorktree?: string;
+  branch?: string;
+  verifiedTip?: string;
+  rangeLabel: string;
+  sharedWtIds: string[];
+  sharedBranchIds: string[];
+}): string[] {
+  const { primaryTop, primaryBranch, itemWorktree, branch, verifiedTip, rangeLabel, sharedWtIds, sharedBranchIds } = params;
+  const notes: string[] = [];
+  if (itemWorktree) {
+    if (sharedWtIds.length > 0) {
+      notes.push(`kept worktree ${itemWorktree} (still referenced by ${sharedWtIds.join(", ")})`);
+    } else if (fs.existsSync(itemWorktree)) {
+      const rmRes = runGit(primaryTop, ["worktree", "remove", "--force", itemWorktree]);
+      if (!rmRes.ok) {
+        throw new SimError(`failed to remove worktree ${itemWorktree}: ${rmRes.stderr || rmRes.stdout}`);
+      }
+      notes.push(`removed worktree ${itemWorktree}`);
+    }
+  }
+
+  if (branch && branch !== primaryBranch) {
+    if (sharedBranchIds.length > 0) {
+      notes.push(`kept branch ${branch} (still referenced by ${sharedBranchIds.join(", ")})`);
+    } else if (runGit(primaryTop, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).ok) {
+      const extraRes = verifiedTip
+        ? runGit(primaryTop, ["rev-list", "--count", `${verifiedTip}..refs/heads/${branch}`])
+        : null;
+      if (!extraRes || (extraRes.ok && Number(extraRes.stdout) === 0)) {
+        const delRes = runGit(primaryTop, ["branch", "-D", branch]);
+        if (delRes.ok) {
+          notes.push(`deleted branch ${branch}`);
+        } else {
+          throw new SimError(`failed to delete branch ${branch}: ${delRes.stderr || delRes.stdout}`);
+        }
+      } else {
+        notes.push(`kept branch ${branch} (has unlanded commits beyond ${rangeLabel || "tip"})`);
+      }
+    }
+  }
+  return notes;
+}
+
 function dropCommitsFromWorktree(params: {
   targetDir: string;
   simRelPrefix: string;
@@ -554,14 +751,21 @@ function dropCommitsFromWorktree(params: {
   const branchLabel = branchRes.ok && branchRes.stdout ? branchRes.stdout : "HEAD";
   const currentHead = runGit(targetDir, ["rev-parse", "HEAD"]).stdout.toLowerCase();
   const droppedRes = runGit(targetDir, ["rev-list", `${baseCommit}..${tipCommit}`]);
-  const droppedCommits = droppedRes.ok && droppedRes.stdout ? droppedRes.stdout.split(/\r?\n/).filter(Boolean).map((s) => s.toLowerCase()) : [];
+  const droppedCommits =
+    droppedRes.ok && droppedRes.stdout
+      ? droppedRes.stdout
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((s) => s.toLowerCase())
+      : [];
   const oldAfterRes = runGit(targetDir, ["rev-list", "--reverse", `${tipCommit}..HEAD`]);
-  const oldAfter = oldAfterRes.ok && oldAfterRes.stdout ? oldAfterRes.stdout.split(/\r?\n/).filter(Boolean).map((s) => s.toLowerCase()) : [];
-
-  const commitMap = new Map<string, string>();
-  for (const d of droppedCommits) {
-    commitMap.set(d, baseCommit);
-  }
+  const oldAfter =
+    oldAfterRes.ok && oldAfterRes.stdout
+      ? oldAfterRes.stdout
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((s) => s.toLowerCase())
+      : [];
 
   if (tipCommit === currentHead || oldAfter.length === 0) {
     const savedSim = snapshotAndCleanTrackedSim(targetDir, simRelPrefix);
@@ -591,10 +795,21 @@ function dropCommitsFromWorktree(params: {
   if (!rebaseRes.ok) {
     const conflicts = listConflictedFiles(targetDir);
     if (conflicts.length > 0) {
-      throw new SimError(
+      throw new PromoteConflictError(
         `rebase conflict while removing ${qid} (${rangeLabel}) from ${targetDir}:\n` +
           `  conflicted files:\n${conflicts.map((f) => `    - ${f}`).join("\n")}\n` +
-          `Resolve the conflicts, run \`git add <files> && git rebase --continue\`, then finish with \`promote\` for ${qid} passing \`git: false\` (\`--no-git\`) — or abort with \`git rebase --abort\`.`,
+          `Resolve the conflicts and run \`git add <files>\`, then call \`promote\` for ${qid} with \`continue: true\` (\`sim promote ${qid} --continue\`) — or abort with \`git rebase --abort\`.`,
+        {
+          kind: "rebase",
+          target_dir: realpathSafe(targetDir),
+          head_before: currentHead,
+          base_commit: baseCommit,
+          tip_commit: tipCommit,
+          dropped_commits: droppedCommits,
+          old_after: oldAfter,
+          mode: "drop",
+          dismiss: false,
+        },
       );
     }
     throw new SimError(
@@ -602,65 +817,11 @@ function dropCommitsFromWorktree(params: {
     );
   }
 
-  const newAfterRes = runGit(targetDir, ["rev-list", "--reverse", `${baseCommit}..HEAD`]);
-  const newAfter =
-    newAfterRes.ok && newAfterRes.stdout
-      ? newAfterRes.stdout
-          .split(/\r?\n/)
-          .filter(Boolean)
-          .map((s) => s.toLowerCase())
-      : [];
-  if (newAfter.length === oldAfter.length) {
-    for (let i = 0; i < oldAfter.length; i++) {
-      commitMap.set(oldAfter[i], newAfter[i]);
-    }
-  } else {
-    const newPatchIds = newAfter.map((sha) => ({ sha, pid: commitPatchId(targetDir, sha) }));
-    let cursor = 0;
-    let lastMapped = baseCommit;
-    for (const oldSha of oldAfter) {
-      const oldPid = commitPatchId(targetDir, oldSha);
-      let matchedIdx = -1;
-      if (oldPid) {
-        for (let j = cursor; j < newPatchIds.length; j++) {
-          if (newPatchIds[j].pid === oldPid) {
-            matchedIdx = j;
-            break;
-          }
-        }
-      }
-      if (matchedIdx !== -1) {
-        lastMapped = newPatchIds[matchedIdx].sha;
-        commitMap.set(oldSha, lastMapped);
-        cursor = matchedIdx + 1;
-      } else {
-        commitMap.set(oldSha, lastMapped);
-      }
-    }
-  }
+  const remap = computeRebaseRemap({ targetDir, baseCommit, droppedCommits, oldAfter, otherPending });
+  const remapSuffix = remap.remappedIds.length > 0 ? `; remapped ${remap.remappedIds.join(", ")}` : "";
+  notes.push(`removed ${rangeLabel} from ${branchLabel} (rebased ${remap.newCount} commit(s)${remapSuffix})`);
 
-  const targetCanon = realpathSafe(targetDir);
-  const remappedIds: string[] = [];
-  for (const other of otherPending) {
-    if (!other.worktree || realpathSafe(other.worktree) !== targetCanon) continue;
-    const nextBase =
-      other.base_commit && commitMap.has(other.base_commit.toLowerCase())
-        ? commitMap.get(other.base_commit.toLowerCase())!
-        : other.base_commit;
-    const nextTip =
-      other.tip_commit && commitMap.has(other.tip_commit.toLowerCase())
-        ? commitMap.get(other.tip_commit.toLowerCase())!
-        : other.tip_commit;
-    if (nextBase !== other.base_commit || nextTip !== other.tip_commit) {
-      remappedCommits.set(other.id, { base_commit: nextBase, tip_commit: nextTip });
-      remappedIds.push(other.id);
-    }
-  }
-
-  const remapSuffix = remappedIds.length > 0 ? `; remapped ${remappedIds.join(", ")}` : "";
-  notes.push(`removed ${rangeLabel} from ${branchLabel} (rebased ${newAfter.length} commit(s)${remapSuffix})`);
-
-  return { notes, remappedCommits };
+  return { notes, remappedCommits: remap.remappedCommits };
 }
 
 /**
@@ -742,14 +903,24 @@ export function applyPromoteGitAction(options: PromoteGitActionOptions): Promote
               `primary worktree (${primaryTop}) has uncommitted changes (${preview}); commit or stash them before landing ${qid} (or pass git: false / --no-git)`,
             );
           }
+          const headBefore = runGit(primaryTop, ["rev-parse", "HEAD"]).stdout.toLowerCase();
           const cpRes = runGit(primaryTop, ["-c", "commit.gpgsign=false", "cherry-pick", pickTarget]);
           if (!cpRes.ok) {
             const conflicts = listConflictedFiles(primaryTop);
             if (conflicts.length > 0) {
-              throw new SimError(
+              throw new PromoteConflictError(
                 `cherry-pick conflict while landing ${qid} (${rangeLabel || tipCommit.slice(0, 7)}) into ${primaryTop}:\n` +
                   `  conflicted files:\n${conflicts.map((f) => `    - ${f}`).join("\n")}\n` +
-                  `Resolve the conflicts, run \`git add <files> && git cherry-pick --continue\`, then finish with \`promote\` for ${qid} passing \`git: false\` (\`--no-git\`) — or abort with \`git cherry-pick --abort\`.`,
+                  `Resolve the conflicts and run \`git add <files>\`, then call \`promote\` for ${qid} with \`continue: true\` (\`sim promote ${qid} --continue\`) — or abort with \`git cherry-pick --abort\`.`,
+                {
+                  kind: "cherry-pick",
+                  target_dir: primaryTop,
+                  head_before: headBefore,
+                  ...(provenance.base_commit ? { base_commit: verifyGitCommit(primaryTop, provenance.base_commit, "base_commit") } : {}),
+                  tip_commit: tipCommit,
+                  mode: "land",
+                  dismiss: false,
+                },
               );
             }
             throw new SimError(
@@ -761,36 +932,19 @@ export function applyPromoteGitAction(options: PromoteGitActionOptions): Promote
       }
     }
 
-    if (isLinkedSource && itemWorktree) {
-      if (sharedWtIds.length > 0) {
-        notes.push(`kept worktree ${itemWorktree} (still referenced by ${sharedWtIds.join(", ")})`);
-      } else if (fs.existsSync(itemWorktree)) {
-        const rmRes = runGit(primaryTop, ["worktree", "remove", "--force", itemWorktree]);
-        if (!rmRes.ok) {
-          throw new SimError(`failed to remove worktree ${itemWorktree}: ${rmRes.stderr || rmRes.stdout}`);
-        }
-        notes.push(`removed worktree ${itemWorktree}`);
-      }
-    }
-
-    if (isLinkedSource && provenance.branch && provenance.branch !== primaryBranch) {
-      if (sharedBranchIds.length > 0) {
-        notes.push(`kept branch ${provenance.branch} (still referenced by ${sharedBranchIds.join(", ")})`);
-      } else if (runGit(primaryTop, ["show-ref", "--verify", "--quiet", `refs/heads/${provenance.branch}`]).ok) {
-        const extraRes = verifiedTip
-          ? runGit(primaryTop, ["rev-list", "--count", `${verifiedTip}..refs/heads/${provenance.branch}`])
-          : null;
-        if (!extraRes || (extraRes.ok && Number(extraRes.stdout) === 0)) {
-          const delRes = runGit(primaryTop, ["branch", "-D", provenance.branch]);
-          if (delRes.ok) {
-            notes.push(`deleted branch ${provenance.branch}`);
-          } else {
-            throw new SimError(`failed to delete branch ${provenance.branch}: ${delRes.stderr || delRes.stdout}`);
-          }
-        } else {
-          notes.push(`kept branch ${provenance.branch} (has unlanded commits beyond ${rangeLabel || "tip"})`);
-        }
-      }
+    if (isLinkedSource) {
+      notes.push(
+        ...cleanupLandedLinkedWorktree({
+          primaryTop,
+          primaryBranch,
+          itemWorktree,
+          branch: provenance.branch,
+          verifiedTip,
+          rangeLabel,
+          sharedWtIds,
+          sharedBranchIds,
+        }),
+      );
     }
 
     return { notes };
@@ -881,6 +1035,166 @@ export function applyPromoteGitAction(options: PromoteGitActionOptions): Promote
   }
 
   return { notes };
+}
+
+export interface ContinuePromoteGitOptions {
+  simRoot: string;
+  qid: string;
+  provenance: QueueGitProvenance;
+  pendingOp: PendingGitOp;
+  otherPending: PromoteGitActionOptions["otherPending"];
+}
+
+export interface ContinuePromoteGitResult extends PromoteGitActionResult {
+  aborted?: boolean;
+}
+
+/**
+ * Resume an interrupted cherry-pick or rebase conflict for `promote --continue` (`continue: true`):
+ * - If git is still paused on the conflict, runs `git cherry-pick --continue` / `git rebase --continue`
+ *   (throwing `PromoteConflictError` again if a subsequent commit in a multi-commit range also conflicts).
+ * - If the user aborted (`git cherry-pick --abort` / `git rebase --abort`), returns `{ aborted: true }`
+ *   so callers can clear `pending_git_op` and report cleanly.
+ * - Once complete, finishes linked worktree/branch cleanup (for cherry-pick) or remaps stacked `Q#`
+ *   commits (for rebase).
+ */
+export function continuePromoteGitAction(options: ContinuePromoteGitOptions): ContinuePromoteGitResult {
+  const { simRoot, qid, provenance, pendingOp, otherPending } = options;
+  const wt = detectGitWorktree(simRoot);
+  if (!wt) {
+    throw new SimError(`cannot continue git operation for ${qid} outside a git repository`);
+  }
+  const primaryTop = realpathSafe(wt.primaryTop);
+  const targetDir = realpathSafe(pendingOp.target_dir);
+  const gitDirRes = runGit(targetDir, ["rev-parse", "--git-dir"]);
+  const gitDirAbs = gitDirRes.ok ? path.resolve(targetDir, gitDirRes.stdout) : path.join(targetDir, ".git");
+  const primaryBranchRes = runGit(primaryTop, ["symbolic-ref", "--short", "HEAD"]);
+  const primaryBranch = primaryBranchRes.ok && primaryBranchRes.stdout ? primaryBranchRes.stdout : undefined;
+  const itemWorktree = provenance.worktree ? realpathSafe(provenance.worktree) : undefined;
+  const isLinkedSource = Boolean(itemWorktree && itemWorktree !== primaryTop);
+  const sharedWtIds = itemWorktree
+    ? otherPending.filter((o) => o.worktree && realpathSafe(o.worktree) === itemWorktree).map((o) => o.id)
+    : [];
+  const sharedBranchIds = provenance.branch
+    ? otherPending.filter((o) => o.branch === provenance.branch).map((o) => o.id)
+    : [];
+  const rangeLabel = formatRangeShort({
+    base_commit: pendingOp.base_commit ?? provenance.base_commit,
+    tip_commit: pendingOp.tip_commit,
+  });
+  const notes: string[] = [];
+
+  if (pendingOp.kind === "cherry-pick") {
+    const inProgress = fs.existsSync(path.join(gitDirAbs, "CHERRY_PICK_HEAD"));
+    if (inProgress) {
+      const unresolved = listConflictedFiles(targetDir);
+      if (unresolved.length > 0) {
+        throw new SimError(
+          `unresolved cherry-pick conflict(s) remain for ${qid}:\n` +
+            `  conflicted files:\n${unresolved.map((f) => `    - ${f}`).join("\n")}\n` +
+            `Resolve and stage them with \`git add <files>\`, then re-run \`promote\` for ${qid} with \`continue: true\` (\`sim promote ${qid} --continue\`).`,
+        );
+      }
+      const contRes = runGit(targetDir, ["-c", "commit.gpgsign=false", "cherry-pick", "--continue"], {
+        GIT_EDITOR: "true",
+      });
+      if (!contRes.ok) {
+        const nextConflicts = listConflictedFiles(targetDir);
+        if (nextConflicts.length > 0) {
+          throw new PromoteConflictError(
+            `cherry-pick conflict while continuing ${qid} (${rangeLabel}) into ${targetDir}:\n` +
+              `  conflicted files:\n${nextConflicts.map((f) => `    - ${f}`).join("\n")}\n` +
+              `Resolve the conflicts and run \`git add <files>\`, then call \`promote\` for ${qid} with \`continue: true\` (\`sim promote ${qid} --continue\`) — or abort with \`git cherry-pick --abort\`.`,
+            pendingOp,
+          );
+        }
+        throw new SimError(
+          `git cherry-pick --continue failed for ${qid}: ${contRes.stderr || contRes.stdout || "unknown error"}`,
+        );
+      }
+    } else {
+      const curHead = runGit(targetDir, ["rev-parse", "HEAD"]).stdout.toLowerCase();
+      if (curHead === pendingOp.head_before.toLowerCase()) {
+        return { notes: [], aborted: true };
+      }
+    }
+
+    notes.push(`cherry-picked ${rangeLabel || pendingOp.tip_commit.slice(0, 7)} onto ${primaryBranch ?? "HEAD"}`);
+    if (isLinkedSource) {
+      notes.push(
+        ...cleanupLandedLinkedWorktree({
+          primaryTop,
+          primaryBranch,
+          itemWorktree,
+          branch: provenance.branch,
+          verifiedTip: pendingOp.tip_commit,
+          rangeLabel,
+          sharedWtIds,
+          sharedBranchIds,
+        }),
+      );
+    }
+    return { notes };
+  }
+
+  // pendingOp.kind === "rebase"
+  const inProgress =
+    fs.existsSync(path.join(gitDirAbs, "rebase-merge")) || fs.existsSync(path.join(gitDirAbs, "rebase-apply"));
+  if (inProgress) {
+    const unresolved = listConflictedFiles(targetDir);
+    if (unresolved.length > 0) {
+      throw new SimError(
+        `unresolved rebase conflict(s) remain for ${qid}:\n` +
+          `  conflicted files:\n${unresolved.map((f) => `    - ${f}`).join("\n")}\n` +
+          `Resolve and stage them with \`git add <files>\`, then re-run \`promote\` for ${qid} with \`continue: true\` (\`sim promote ${qid} --continue\`).`,
+      );
+    }
+    const contRes = runGit(targetDir, ["-c", "commit.gpgsign=false", "rebase", "--continue"], {
+      GIT_EDITOR: "true",
+    });
+    if (!contRes.ok) {
+      const nextConflicts = listConflictedFiles(targetDir);
+      if (nextConflicts.length > 0) {
+        throw new PromoteConflictError(
+          `rebase conflict while continuing removal of ${qid} (${rangeLabel}) from ${targetDir}:\n` +
+            `  conflicted files:\n${nextConflicts.map((f) => `    - ${f}`).join("\n")}\n` +
+            `Resolve the conflicts and run \`git add <files>\`, then call \`promote\` for ${qid} with \`continue: true\` (\`sim promote ${qid} --continue\`) — or abort with \`git rebase --abort\`.`,
+          pendingOp,
+        );
+      }
+      throw new SimError(
+        `git rebase --continue failed for ${qid}: ${contRes.stderr || contRes.stdout || "unknown error"}`,
+      );
+    }
+  } else {
+    // If tip_commit is still an ancestor of HEAD, the rebase was aborted!
+    if (runGit(targetDir, ["merge-base", "--is-ancestor", pendingOp.tip_commit, "HEAD"]).ok) {
+      return { notes: [], aborted: true };
+    }
+  }
+
+  const branchRes = runGit(targetDir, ["symbolic-ref", "--short", "HEAD"]);
+  const branchLabel = branchRes.ok && branchRes.stdout ? branchRes.stdout : "HEAD";
+  const baseCommit = pendingOp.base_commit ?? provenance.base_commit;
+  let remappedCommits: Map<string, { base_commit?: string; tip_commit?: string }> | undefined;
+  if (baseCommit) {
+    const remap = computeRebaseRemap({
+      targetDir,
+      baseCommit,
+      droppedCommits: pendingOp.dropped_commits ?? [],
+      oldAfter: pendingOp.old_after ?? [],
+      otherPending,
+    });
+    remappedCommits = remap.remappedCommits;
+    const remapSuffix = remap.remappedIds.length > 0 ? `; remapped ${remap.remappedIds.join(", ")}` : "";
+    notes.push(`removed ${rangeLabel} from ${branchLabel} (rebased ${remap.newCount} commit(s)${remapSuffix})`);
+  } else {
+    notes.push(`removed ${rangeLabel} from ${branchLabel}`);
+  }
+  if (isLinkedSource && itemWorktree && sharedWtIds.length > 0) {
+    notes.push(`kept worktree ${itemWorktree} (still referenced by ${sharedWtIds.join(", ")})`);
+  }
+  return { notes, remappedCommits };
 }
 
 /**
