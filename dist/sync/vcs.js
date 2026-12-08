@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { SIM_DIR, VCS_MODES } from "../config/constants.js";
+import { SIM_DIR, VCS_MODES } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { atomicWrite, readOptional } from "../core/fs.js";
 import { resolveGitDirFromDotGit, runGit } from "../core/git.js";

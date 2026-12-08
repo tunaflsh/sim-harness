@@ -1,7 +1,6 @@
 import * as path from "node:path";
 
-import { CONFIG_FILE, SIM_DIR } from "../config/constants.js";
-import { resolveSimRoots, type SimRoots } from "../config/roots.js";
+import { CONFIG_FILE, resolveSimRoots, SIM_DIR, type SimRoots } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { isStrictInt } from "../core/utils.js";
 import type { McpToolDefinition } from "./schemas.js";

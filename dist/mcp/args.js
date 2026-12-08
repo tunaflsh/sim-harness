@@ -1,6 +1,5 @@
 import * as path from "node:path";
-import { CONFIG_FILE, SIM_DIR } from "../config/constants.js";
-import { resolveSimRoots } from "../config/roots.js";
+import { CONFIG_FILE, resolveSimRoots, SIM_DIR } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { isStrictInt } from "../core/utils.js";
 export function optString(obj, key) {

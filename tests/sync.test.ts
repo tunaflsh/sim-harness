@@ -4,8 +4,21 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 
-import { DEFAULT_SYNC_TARGETS, defaultConfig, loadConfig, SimError, validateConfig, writeConfig } from "../src/config.js";
-import * as sync from "../src/sync.js";
+import { DEFAULT_SYNC_TARGETS, defaultConfig, loadConfig, validateConfig, writeConfig } from "../src/config.js";
+import { SimError, SyncError } from "../src/core/errors.js";
+import {
+  applyFenced,
+  CHARS_PER_TOKEN,
+  CONTEXT_TOKEN_LIMIT,
+  contextWarnings,
+  extractBlock,
+  renderBlock,
+  syncAll,
+  syncTarget,
+  TRUNCATE_BYTES,
+} from "../src/sync/fenced-sync.js";
+import { applyPreCommitHook, HOOK_END, HOOK_START, installGitHook, renderPreCommitBlock } from "../src/sync/hook.js";
+import { configureVcs } from "../src/sync/vcs.js";
 import {
   assertOk,
   CLI_DIST,
@@ -30,40 +43,40 @@ function body(text = "hello"): string {
 
 test("applyFenced appends, replaces in-place, preserves CRLF, ignores code fences, and collapses duplicates", () => {
   assert.equal(
-    sync.applyFenced("# Notes\n\nkeep me\n", body()),
+    applyFenced("# Notes\n\nkeep me\n", body()),
     "# Notes\n\nkeep me\n\n<!-- SIM:START -->\n## Title\n\n- hello\n<!-- SIM:END -->\n",
   );
-  assert.equal(sync.applyFenced("", body()), "<!-- SIM:START -->\n## Title\n\n- hello\n<!-- SIM:END -->\n");
+  assert.equal(applyFenced("", body()), "<!-- SIM:START -->\n## Title\n\n- hello\n<!-- SIM:END -->\n");
 
-  const original = PROSE_BEFORE + sync.renderBlock(body("old")) + "\n" + PROSE_AFTER;
-  const once = sync.applyFenced(original, body("new"));
+  const original = PROSE_BEFORE + renderBlock(body("old")) + "\n" + PROSE_AFTER;
+  const once = applyFenced(original, body("new"));
   assert.ok(once.startsWith(PROSE_BEFORE) && once.endsWith("\n" + PROSE_AFTER));
-  assert.equal(sync.applyFenced(once, body("new")), once);
-  assert.equal(sync.extractBlock(once), "## Title\n\n- new");
+  assert.equal(applyFenced(once, body("new")), once);
+  assert.equal(extractBlock(once), "## Title\n\n- new");
 
   // CRLF preservation
   const crlf = "# Win\r\n\r\n<!-- SIM:START -->\r\nold\r\n<!-- SIM:END -->\r\ntail\r\n";
-  assert.equal(sync.applyFenced(crlf, "a\nb"), "# Win\r\n\r\n<!-- SIM:START -->\r\na\r\nb\r\n<!-- SIM:END -->\r\ntail\r\n");
+  assert.equal(applyFenced(crlf, "a\nb"), "# Win\r\n\r\n<!-- SIM:START -->\r\na\r\nb\r\n<!-- SIM:END -->\r\ntail\r\n");
 
   // Inline mentions & code fences untouched
   const example = "# Doc\n\n```markdown\n<!-- SIM:START -->\nexample\n<!-- SIM:END -->\n```\n\n~~~\n<!-- SIM:START -->\n~~~\n";
-  const fencedOut = sync.applyFenced(example, body());
+  const fencedOut = applyFenced(example, body());
   assert.ok(fencedOut.startsWith(example));
-  assert.equal(sync.applyFenced(fencedOut, body()), fencedOut);
+  assert.equal(applyFenced(fencedOut, body()), fencedOut);
 
   // Unclosed code fence does not hide the real block
-  const unclosed = "```\nstray fence\n" + sync.renderBlock("old") + "\n";
-  assert.equal(sync.applyFenced(unclosed, "new"), "```\nstray fence\n" + sync.renderBlock("new") + "\n");
+  const unclosed = "```\nstray fence\n" + renderBlock("old") + "\n";
+  assert.equal(applyFenced(unclosed, "new"), "```\nstray fence\n" + renderBlock("new") + "\n");
 
   // Duplicates collapse to one
-  const blk = sync.renderBlock("old");
+  const blk = renderBlock("old");
   assert.equal(
-    sync.applyFenced(`top\n${blk}\nmiddle\n${blk}\nbottom\n`, "new"),
+    applyFenced(`top\n${blk}\nmiddle\n${blk}\nbottom\n`, "new"),
     "top\n<!-- SIM:START -->\nnew\n<!-- SIM:END -->\nmiddle\nbottom\n",
   );
 
   // Unterminated block throws
-  assert.throws(() => sync.applyFenced("x\n<!-- SIM:START -->\nstuff\n", body()), sync.SyncError);
+  assert.throws(() => applyFenced("x\n<!-- SIM:START -->\nstuff\n", body()), SyncError);
 });
 
 // --------------------------------------------------------------------------- targets on disk
@@ -74,14 +87,14 @@ test("sync creates, updates, preserves prose byte-for-byte, writes through symli
   assert.deepEqual(DEFAULT_SYNC_TARGETS, ["AGENTS.md"]);
   writeConfig(dir, defaultConfig("demo"));
 
-  assert.deepEqual(sync.syncAll(dir), [["AGENTS.md", "created"]]);
-  assert.deepEqual(sync.syncAll(dir), [["AGENTS.md", "unchanged"]]);
+  assert.deepEqual(syncAll(dir), [["AGENTS.md", "created"]]);
+  assert.deepEqual(syncAll(dir), [["AGENTS.md", "unchanged"]]);
 
   const agents = path.join(dir, "AGENTS.md");
-  fs.writeFileSync(agents, PROSE_BEFORE + sync.renderBlock("stale") + "\n" + PROSE_AFTER, "utf8");
-  assert.deepEqual(sync.syncAll(dir), [["AGENTS.md", "updated"]]);
+  fs.writeFileSync(agents, PROSE_BEFORE + renderBlock("stale") + "\n" + PROSE_AFTER, "utf8");
+  assert.deepEqual(syncAll(dir), [["AGENTS.md", "updated"]]);
   const bytes = fs.readFileSync(agents);
-  assert.deepEqual(sync.syncAll(dir), [["AGENTS.md", "unchanged"]]);
+  assert.deepEqual(syncAll(dir), [["AGENTS.md", "unchanged"]]);
   assert.deepEqual(fs.readFileSync(agents), bytes);
 
   // Multiple plain-string targets + canonical normalization & deduplication regardless of order
@@ -92,7 +105,7 @@ test("sync creates, updates, preserves prose byte-for-byte, writes through symli
   assert.deepEqual(validateConfig({ sync_targets: ["docs//AGENTS.md", "docs/./AGENTS.md"] }).sync_targets, [
     "docs/AGENTS.md",
   ]);
-  const res = Object.fromEntries(sync.syncAll(dir, saved));
+  const res = Object.fromEntries(syncAll(dir, saved));
   assert.deepEqual(res, {
     "AGENTS.md": "unchanged",
     "CLAUDE.md": "created",
@@ -102,8 +115,8 @@ test("sync creates, updates, preserves prose byte-for-byte, writes through symli
   // Symlink write-through: actually updates target through symlink while preserving the symlink itself
   fs.unlinkSync(path.join(dir, "CLAUDE.md"));
   fs.symlinkSync("AGENTS.md", path.join(dir, "CLAUDE.md"));
-  fs.writeFileSync(agents, PROSE_BEFORE + sync.renderBlock("stale-via-symlink") + "\n" + PROSE_AFTER, "utf8");
-  const symlinkRes = sync.syncAll(dir, {
+  fs.writeFileSync(agents, PROSE_BEFORE + renderBlock("stale-via-symlink") + "\n" + PROSE_AFTER, "utf8");
+  const symlinkRes = syncAll(dir, {
     ...saved,
     sync_targets: ["CLAUDE.md", "AGENTS.md"],
   });
@@ -112,7 +125,7 @@ test("sync creates, updates, preserves prose byte-for-byte, writes through symli
     ["AGENTS.md", "unchanged"],
   ]);
   assert.equal(fs.lstatSync(path.join(dir, "CLAUDE.md")).isSymbolicLink(), true);
-  assert.equal(sync.extractBlock(fs.readFileSync(agents, "utf8"))?.includes("stale-via-symlink"), false);
+  assert.equal(extractBlock(fs.readFileSync(agents, "utf8"))?.includes("stale-via-symlink"), false);
 });
 
 test("broken target does not block other targets and invalid sync_targets are rejected", (t) => {
@@ -124,14 +137,14 @@ test("broken target does not block other targets and invalid sync_targets are re
   });
   fs.writeFileSync(path.join(dir, "CLAUDE.md"), "<!-- SIM:START -->\nhalf\n", "utf8");
   assert.throws(
-    () => sync.syncAll(dir, cfg),
+    () => syncAll(dir, cfg),
     (err: unknown) =>
-      err instanceof sync.SyncError &&
+      err instanceof SyncError &&
       err.results?.[1]?.[0] === "AGENTS.md" &&
       err.results?.[1]?.[1] === "created" &&
       err.results?.[0]?.[1]?.startsWith("error:") === true,
   );
-  assert.ok(sync.extractBlock(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8")) !== null);
+  assert.ok(extractBlock(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8")) !== null);
 
   for (const bad of [
     "/etc/passwd",
@@ -147,7 +160,7 @@ test("broken target does not block other targets and invalid sync_targets are re
     "   ",
   ]) {
     assert.throws(() => validateConfig({ sync_targets: [bad] }), SimError, `validateConfig must reject ${bad}`);
-    assert.throws(() => sync.syncTarget(dir, bad, body()), SimError, `syncTarget must reject ${bad}`);
+    assert.throws(() => syncTarget(dir, bad, body()), SimError, `syncTarget must reject ${bad}`);
   }
   assert.equal(fs.existsSync(path.join(dir, "docs")), false, "rejected directory targets must not create files");
   assert.throws(() => validateConfig({ sync_targets: [{ path: "AGENTS.md", mode: "fenced" }] }), SimError);
@@ -162,12 +175,12 @@ test("contextWarnings checks UTF-8 bytes, peer instruction files + configured ta
 
   // Exact 24,000-byte boundary
   const agents = path.join(dir, "AGENTS.md");
-  fs.writeFileSync(agents, Buffer.alloc(sync.TRUNCATE_BYTES, "a"));
-  assert.deepEqual(sync.contextWarnings(dir, cfg), []);
+  fs.writeFileSync(agents, Buffer.alloc(TRUNCATE_BYTES, "a"));
+  assert.deepEqual(contextWarnings(dir, cfg), []);
 
   // UTF-8 multibyte: 9,000 * 3 bytes = 27,000 bytes > 24,000 bytes
   fs.writeFileSync(agents, "中".repeat(9000), "utf8");
-  let msgs = sync.contextWarnings(dir, cfg);
+  let msgs = contextWarnings(dir, cfg);
   assert.equal(msgs.length, 1);
   assert.ok(msgs[0].includes("AGENTS.md is 27.0 KB (> 24 KB / 24,000 bytes)"));
   assert.equal(msgs[0].includes("Antigravity"), false);
@@ -175,16 +188,16 @@ test("contextWarnings checks UTF-8 bytes, peer instruction files + configured ta
 
   // Symlinks between peer files (AGENTS.md / CLAUDE.md / GEMINI.md) are not double-counted
   const noTargetsCfg = { ...cfg, sync_targets: [] };
-  const half = Math.floor((sync.CONTEXT_TOKEN_LIMIT * sync.CHARS_PER_TOKEN) / 2) + 100;
+  const half = Math.floor((CONTEXT_TOKEN_LIMIT * CHARS_PER_TOKEN) / 2) + 100;
   fs.writeFileSync(agents, "a".repeat(half), "utf8");
   fs.symlinkSync("AGENTS.md", path.join(dir, "CLAUDE.md"));
   fs.symlinkSync("AGENTS.md", path.join(dir, "GEMINI.md"));
-  assert.deepEqual(sync.contextWarnings(dir, noTargetsCfg), []);
+  assert.deepEqual(contextWarnings(dir, noTargetsCfg), []);
 
   // Distinct CLAUDE.md pushes aggregate over 20k tokens
   fs.unlinkSync(path.join(dir, "CLAUDE.md"));
   fs.writeFileSync(path.join(dir, "CLAUDE.md"), "c".repeat(half), "utf8");
-  msgs = sync.contextWarnings(dir, noTargetsCfg);
+  msgs = contextWarnings(dir, noTargetsCfg);
   assert.equal(msgs.length, 1);
   assert.ok(msgs[0].includes("Instruction files (AGENTS.md, CLAUDE.md) total ~"));
   assert.equal(msgs[0].includes("rules"), false);
@@ -197,7 +210,7 @@ test("contextWarnings checks UTF-8 bytes, peer instruction files + configured ta
   fs.mkdirSync(path.dirname(customFile), { recursive: true });
   fs.writeFileSync(customFile, "b".repeat(half), "utf8");
   const customCfg = { ...cfg, sync_targets: ["docs/INSTRUCTIONS.md"] };
-  msgs = sync.contextWarnings(dir, customCfg);
+  msgs = contextWarnings(dir, customCfg);
   assert.ok(
     msgs.some((m) => m.includes("Instruction files (AGENTS.md, docs/INSTRUCTIONS.md) total ~") && m.includes("20000")),
   );
@@ -207,9 +220,9 @@ test("contextWarnings checks UTF-8 bytes, peer instruction files + configured ta
   fs.unlinkSync(customFile);
   const strayRules = path.join(dir, ".agents", "rules");
   fs.mkdirSync(strayRules, { recursive: true });
-  const huge = "x".repeat(sync.CONTEXT_TOKEN_LIMIT * sync.CHARS_PER_TOKEN + 1000);
+  const huge = "x".repeat(CONTEXT_TOKEN_LIMIT * CHARS_PER_TOKEN + 1000);
   fs.writeFileSync(path.join(strayRules, "always.md"), `---\ntrigger: always_on\n---\n${huge}`);
-  assert.deepEqual(sync.contextWarnings(dir, noTargetsCfg), []);
+  assert.deepEqual(contextWarnings(dir, noTargetsCfg), []);
 });
 
 // --------------------------------------------------------------------------- VCS mode
@@ -224,9 +237,9 @@ test("local VCS mode excludes .sim/ idempotently without touching .gitignore, an
   initGitRepo(dir);
   fs.writeFileSync(path.join(dir, ".gitignore"), "build/\n", "utf8");
 
-  const msgs = sync.configureVcs(dir, "local");
+  const msgs = configureVcs(dir, "local");
   assert.ok(msgs.some((m) => m.includes("added .sim/")));
-  assert.deepEqual(sync.configureVcs(dir, "local"), []);
+  assert.deepEqual(configureVcs(dir, "local"), []);
   assert.equal(fs.readFileSync(path.join(dir, ".gitignore"), "utf8"), "build/\n");
 
   const excludePath = path.join(dir, ".git", "info", "exclude");
@@ -238,7 +251,7 @@ test("local VCS mode excludes .sim/ idempotently without touching .gitignore, an
     1,
   );
 
-  const rem = sync.configureVcs(dir, "tracked");
+  const rem = configureVcs(dir, "tracked");
   assert.ok(rem.some((m) => m.includes("removed")));
   assert.equal(fs.readFileSync(excludePath, "utf8").includes(".sim/"), false);
 });
@@ -268,15 +281,15 @@ test("install-git-hook preserves existing hook, is idempotent, and enforces stag
   const hookText1 = fs.readFileSync(hookPath, "utf8");
   assert.ok(hookText1.startsWith("#!/bin/sh\n"));
   assert.ok(hookText1.includes(`echo "existing-ok" > "${markerPath}"`));
-  assert.ok(hookText1.includes(sync.HOOK_START));
+  assert.ok(hookText1.includes(HOOK_START));
   assert.ok(hookText1.includes("check-tools --staged --strict"));
-  assert.ok(hookText1.includes(sync.HOOK_END));
+  assert.ok(hookText1.includes(HOOK_END));
 
   // Idempotent second run -> unchanged, only one block
   const r2 = assertOk(runCliSync(dir, ["init", "--install-git-hook"]));
   assert.match(r2.stdout, /\(unchanged\)/);
   assert.equal(fs.readFileSync(hookPath, "utf8"), hookText1);
-  assert.equal(hookText1.split(sync.HOOK_START).length - 1, 1);
+  assert.equal(hookText1.split(HOOK_START).length - 1, 1);
 
   const hookEnv = { ...process.env, SIM_CLI_PATH: CLI_DIST };
 
@@ -325,7 +338,7 @@ test("install-git-hook creates executable hook cleanly when none exists and supp
   fs.mkdirSync(sub, { recursive: true });
   writeConfig(sub, defaultConfig("app"));
 
-  const res = sync.installGitHook(sub);
+  const res = installGitHook(sub);
   assert.equal(res.status, "created");
   const st = fs.statSync(res.path);
   assert.ok((st.mode & 0o111) !== 0, "hook must be executable");
@@ -353,7 +366,7 @@ test("install-git-hook runs before exit 0 / exec hooks, rejects non-shell hooks,
   fs.writeFileSync(hookPath, `#!/bin/sh\necho "ran" > "${markerPath}"\nexit 0\n`, "utf8");
   fs.chmodSync(hookPath, 0o755);
 
-  const res = sync.installGitHook(app);
+  const res = installGitHook(app);
   assert.equal(res.status, "updated");
 
   const hookEnv = { ...process.env, SIM_CLI_PATH: CLI_DIST };
@@ -383,15 +396,15 @@ test("install-git-hook runs before exit 0 / exec hooks, rejects non-shell hooks,
   const pyHook = "#!/usr/bin/env python3\nprint('python hook')\n";
   fs.writeFileSync(hookPath, pyHook, "utf8");
   assert.throws(
-    () => sync.installGitHook(app),
+    () => installGitHook(app),
     (err: unknown) => err instanceof SimError && err.message.includes("non-shell interpreter"),
   );
   assert.equal(fs.readFileSync(hookPath, "utf8"), pyHook);
 
   // 3. Duplicate fenced blocks collapse cleanly to one
-  const blk = sync.renderPreCommitBlock({ projectRel: "packages/my app" });
+  const blk = renderPreCommitBlock({ projectRel: "packages/my app" });
   const dup = `#!/usr/bin/env bash\n\n${blk}\n\necho mid\n\n${blk}\n\necho end\n`;
-  const collapsed = sync.applyPreCommitHook(dup, blk);
-  assert.equal(collapsed.split(sync.HOOK_START).length - 1, 1);
+  const collapsed = applyPreCommitHook(dup, blk);
+  assert.equal(collapsed.split(HOOK_START).length - 1, 1);
   assert.ok(collapsed.includes("echo mid") && collapsed.includes("echo end"));
 });

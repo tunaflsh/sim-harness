@@ -1,4 +1,4 @@
-import { withProjectLock } from "../config/roots.js";
+import { withProjectLock } from "../config.js";
 import { archiveProblem, consolidateProblems, unarchiveProblem } from "../ledger/ops.js";
 import { loadLedger, saveLedger } from "../ledger/store.js";
 export async function executeArchive(options) {

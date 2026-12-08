@@ -1,13 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { defaultConfig, isInitialized, ledgerPath, } from "../config/constants.js";
-import { withProjectLock } from "../config/roots.js";
-import { loadConfig, validateConfig, writeConfig } from "../config/schema.js";
+import { defaultConfig, isInitialized, loadConfig, validateConfig, withProjectLock, writeConfig, } from "../config.js";
 import { SimError, SyncError } from "../core/errors.js";
 import { detectGitWorktree } from "../core/git.js";
-import { loadLedger, newLedger, saveLedger } from "../ledger/store.js";
-import { contextWarnings } from "../sync/context.js";
-import { syncAll } from "../sync/fenced-sync.js";
+import { ledgerPath, loadLedger, newLedger, saveLedger } from "../ledger/store.js";
+import { contextWarnings, syncAll } from "../sync/fenced-sync.js";
 import { installGitHook } from "../sync/hook.js";
 import { configureVcs } from "../sync/vcs.js";
 import { checkTools } from "../tool-gate/drafts.js";

@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { SIM_DIR } from "../config/constants.js";
+import { SIM_DIR } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { realpathSafe } from "../core/fs.js";
 import { commitPatchId, listConflictedFiles, parsePorcelainZPaths, resolveGitDir, runGit } from "../core/git.js";
@@ -78,6 +78,10 @@ export function checkNoUnfinishedGitOp(worktreeDir, qid, label) {
         throw new SimError(`${label} (${worktreeDir}) has an unfinished revert.${formatConflicts()}\nResolve and run \`git revert --continue\` (or \`git revert --abort\`) before running \`promote\` for ${qid}.`);
     }
 }
+export function currentBranchLabel(worktreeDir) {
+    const branchRes = runGit(worktreeDir, ["symbolic-ref", "--short", "HEAD"]);
+    return branchRes.ok && branchRes.stdout ? branchRes.stdout : "HEAD";
+}
 export function formatRangeShort(prov) {
     if (prov.base_commit && prov.tip_commit) {
         return `${prov.base_commit.slice(0, 7)}..${prov.tip_commit.slice(0, 7)}`;
@@ -149,6 +153,18 @@ export function computeRebaseRemap(params) {
     }
     return { newCount: newAfter.length, remappedIds, remappedCommits };
 }
+export function formatRebaseRemapNote(params) {
+    const { rangeLabel, branchLabel, newCount, remappedIds } = params;
+    const remapSuffix = remappedIds.length > 0 ? `; remapped ${remappedIds.join(", ")}` : "";
+    return `removed ${rangeLabel} from ${branchLabel} (rebased ${newCount} commit(s)${remapSuffix})`;
+}
+export function removeWorktreeDir(primaryTop, itemWorktree) {
+    const rmRes = runGit(primaryTop, ["worktree", "remove", "--force", itemWorktree]);
+    if (!rmRes.ok) {
+        throw new SimError(`failed to remove worktree ${itemWorktree}: ${rmRes.stderr || rmRes.stdout}`);
+    }
+    return `removed worktree ${itemWorktree}`;
+}
 export function removeUnsharedBranch(params) {
     const { primaryTop, primaryBranch, branch, sharedBranchIds, verifiedTip, rangeLabel } = params;
     const notes = [];
@@ -185,11 +201,7 @@ export function cleanupLandedLinkedWorktree(params) {
             notes.push(`kept worktree ${itemWorktree} (still referenced by ${sharedWtIds.join(", ")})`);
         }
         else if (fs.existsSync(itemWorktree)) {
-            const rmRes = runGit(primaryTop, ["worktree", "remove", "--force", itemWorktree]);
-            if (!rmRes.ok) {
-                throw new SimError(`failed to remove worktree ${itemWorktree}: ${rmRes.stderr || rmRes.stdout}`);
-            }
-            notes.push(`removed worktree ${itemWorktree}`);
+            notes.push(removeWorktreeDir(primaryTop, itemWorktree));
         }
     }
     notes.push(...removeUnsharedBranch({

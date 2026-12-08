@@ -1,4 +1,4 @@
-import { TOOL_GATE_MODES, VCS_MODES } from "../config/constants.js";
+import { TOOL_GATE_MODES, VCS_MODES } from "../config.js";
 import { VERDICTS } from "../ledger/types.js";
 export const SIM_TOOL_NAMES = [
     "summary",

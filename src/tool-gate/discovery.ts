@@ -1,11 +1,38 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { type SimConfig } from "../config/constants.js";
+import { type SimConfig } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { runGit } from "../core/git.js";
 import { normalizeSlashes } from "../core/utils.js";
-import { IGNORED_NAMES, IGNORED_SUFFIXES, SCRIPT_EXTENSIONS } from "./types.js";
+
+export const SCRIPT_EXTENSIONS = new Set([
+  ".py",
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".fish",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".ts",
+  ".mts",
+  ".cts",
+  ".rb",
+  ".pl",
+  ".ps1",
+  ".lua",
+  ".php",
+  ".r",
+  ".jl",
+  ".tcl",
+  ".awk",
+  ".bat",
+  ".cmd",
+]);
+
+export const IGNORED_NAMES = new Set(["__pycache__", "__init__.py", "node_modules", "LICENSE", "Makefile"]);
+export const IGNORED_SUFFIXES = [".md", ".pyc", ".pyo", ".swp", ".swo", ".bak", ".orig", ".tmp", "~"];
 
 function globToRegExp(pattern: string): RegExp {
   let regex = "^";

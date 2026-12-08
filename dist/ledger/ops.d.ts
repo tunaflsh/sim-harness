@@ -1,4 +1,6 @@
 import { type ConsolidateInput, type FindMatch, type FindOptions, type Ledger, type LogAttemptInput, type LogResult, type Problem } from "./types.js";
+export declare const REQUIRED_TEXT_FIELDS: readonly ["what", "observed"];
+export declare function collectFieldLengthWarnings(fields: Array<[string, string]>): string[];
 /**
  * Record one *evaluated* attempt. Problems are created only here (never unattempted).
  * Logging against an archived problem fails with a clear hint unless `reopen: true`.

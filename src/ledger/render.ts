@@ -1,4 +1,4 @@
-import { type SimConfig } from "../config/constants.js";
+import { type SimConfig } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { brief, cleanList, isStrictInt, oneLine } from "../core/utils.js";
 import { idNum } from "./store.js";

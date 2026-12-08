@@ -1,7 +1,18 @@
 import { SimError } from "../core/errors.js";
 import { cleanList, cleanPaths, nowIso, oneLine } from "../core/utils.js";
 import { findByName, getProblem, idNum, normalizeName, problemMatchesName, resolveId, } from "./store.js";
-import { isVerdict, REQUIRED_TEXT_FIELDS, SOFT_LIMIT_CHARS, VERDICTS, } from "./types.js";
+import { isVerdict, SOFT_LIMIT_CHARS, VERDICTS, } from "./types.js";
+export const REQUIRED_TEXT_FIELDS = ["what", "observed"];
+export function collectFieldLengthWarnings(fields) {
+    const warnings = [];
+    for (const [field, text] of fields) {
+        if (text.length > SOFT_LIMIT_CHARS) {
+            warnings.push(`'${field}' is ${text.length} chars (> ${SOFT_LIMIT_CHARS}); keep it to 1-2 sentences and ` +
+                "put raw logs/diffs in evidence files");
+        }
+    }
+    return warnings;
+}
 function touch(problem, now) {
     problem.updated_at = now;
 }
@@ -44,18 +55,11 @@ export function logAttempt(ledger, input) {
     if (input.pid === undefined && (input.name === undefined || !normalizeName(input.name))) {
         throw new SimError("pass 'id' (P#) for an existing problem or a non-empty 'name' (with letters/digits)");
     }
-    const warnings = [];
-    const checkLengths = [
+    const warnings = collectFieldLengthWarnings([
         ["what", requiredTexts.what.trim()],
         ...(predictedTrimmed ? [["predicted", predictedTrimmed]] : []),
         ["observed", requiredTexts.observed.trim()],
-    ];
-    for (const [k, text] of checkLengths) {
-        if (text.length > SOFT_LIMIT_CHARS) {
-            warnings.push(`'${k}' is ${text.length} chars (> ${SOFT_LIMIT_CHARS}); keep it to 1-2 sentences and ` +
-                "put raw logs/diffs in evidence files");
-        }
-    }
+    ]);
     let created = false;
     let reopened = false;
     let problem;

@@ -2,10 +2,18 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { SimError } from "../core/errors.js";
 import { realpathSafe } from "../core/fs.js";
-import { detectGitWorktree, listConflictedFiles, runGit, verifyGitCommit } from "../core/git.js";
-import { PromoteConflictError } from "./types.js";
-import { checkNoUnfinishedGitOp, cleanupLandedLinkedWorktree, computeRebaseRemap, dirtyNonSimFiles, formatRangeShort, removeUnsharedBranch, resolveWorktreeContext, restoreTrackedSimSnapshot, snapshotAndCleanTrackedSim, } from "./worktree-helpers.js";
-export function dropCommitsFromWorktree(params) {
+import { detectGitWorktree, listConflictedFiles, resolveGitDir, runGit, verifyGitCommit } from "../core/git.js";
+import { PromoteConflictError, } from "./types.js";
+import { checkNoUnfinishedGitOp, cleanupLandedLinkedWorktree, computeRebaseRemap, currentBranchLabel, dirtyNonSimFiles, formatRangeShort, formatRebaseRemapNote, removeUnsharedBranch, removeWorktreeDir, resolveWorktreeContext, restoreTrackedSimSnapshot, snapshotAndCleanTrackedSim, } from "./worktree-helpers.js";
+function formatConflictMessage(params) {
+    const { title, conflicts, qid, abortCmd, retryVerb = "call" } = params;
+    const filesBlock = `  conflicted files:\n${conflicts.map((f) => `    - ${f}`).join("\n")}`;
+    const action = abortCmd
+        ? `Resolve the conflicts and run \`git add <files>\`, then ${retryVerb} \`promote\` for ${qid} with \`continue: true\` (\`sim promote ${qid} --continue\`) — or abort with \`${abortCmd}\`.`
+        : `Resolve and stage them with \`git add <files>\`, then ${retryVerb} \`promote\` for ${qid} with \`continue: true\` (\`sim promote ${qid} --continue\`).`;
+    return `${title}:\n${filesBlock}\n${action}`;
+}
+function dropCommitsFromWorktree(params) {
     const { targetDir, simRelPrefix, qid, baseCommit, tipCommit, rangeLabel, otherPending } = params;
     const notes = [];
     const remappedCommits = new Map();
@@ -25,8 +33,7 @@ export function dropCommitsFromWorktree(params) {
         const preview = dirty.slice(0, 5).join(", ") + (dirty.length > 5 ? ", …" : "");
         throw new SimError(`worktree (${targetDir}) has uncommitted changes (${preview}); commit or stash them before removing ${qid} (or pass git: false / --no-git)`);
     }
-    const branchRes = runGit(targetDir, ["symbolic-ref", "--short", "HEAD"]);
-    const branchLabel = branchRes.ok && branchRes.stdout ? branchRes.stdout : "HEAD";
+    const branchLabel = currentBranchLabel(targetDir);
     const currentHead = runGit(targetDir, ["rev-parse", "HEAD"]).stdout.toLowerCase();
     const droppedRes = runGit(targetDir, ["rev-list", `${baseCommit}..${tipCommit}`]);
     const droppedCommits = droppedRes.ok && droppedRes.stdout
@@ -68,9 +75,12 @@ export function dropCommitsFromWorktree(params) {
     if (!rebaseRes.ok) {
         const conflicts = listConflictedFiles(targetDir);
         if (conflicts.length > 0) {
-            throw new PromoteConflictError(`rebase conflict while removing ${qid} (${rangeLabel}) from ${targetDir}:\n` +
-                `  conflicted files:\n${conflicts.map((f) => `    - ${f}`).join("\n")}\n` +
-                `Resolve the conflicts and run \`git add <files>\`, then call \`promote\` for ${qid} with \`continue: true\` (\`sim promote ${qid} --continue\`) — or abort with \`git rebase --abort\`.`, {
+            throw new PromoteConflictError(formatConflictMessage({
+                title: `rebase conflict while removing ${qid} (${rangeLabel}) from ${targetDir}`,
+                conflicts,
+                qid,
+                abortCmd: "git rebase --abort",
+            }), {
                 kind: "rebase",
                 target_dir: realpathSafe(targetDir),
                 head_before: currentHead,
@@ -84,9 +94,44 @@ export function dropCommitsFromWorktree(params) {
         throw new SimError(`git rebase failed while removing ${qid}: ${rebaseRes.stderr || rebaseRes.stdout || "unknown error"}`);
     }
     const remap = computeRebaseRemap({ targetDir, baseCommit, droppedCommits, oldAfter, otherPending });
-    const remapSuffix = remap.remappedIds.length > 0 ? `; remapped ${remap.remappedIds.join(", ")}` : "";
-    notes.push(`removed ${rangeLabel} from ${branchLabel} (rebased ${remap.newCount} commit(s)${remapSuffix})`);
+    notes.push(formatRebaseRemapNote({
+        rangeLabel,
+        branchLabel,
+        newCount: remap.newCount,
+        remappedIds: remap.remappedIds,
+    }));
     return { notes, remappedCommits: remap.remappedCommits };
+}
+function continueGitConflictOp(params) {
+    const { targetDir, qid, pendingOp, inProgress, gitSubcommand, conflictTitle, abortCmd, isAborted } = params;
+    if (inProgress) {
+        const unresolved = listConflictedFiles(targetDir);
+        if (unresolved.length > 0) {
+            throw new SimError(formatConflictMessage({
+                title: `unresolved ${gitSubcommand} conflict(s) remain for ${qid}`,
+                conflicts: unresolved,
+                qid,
+                retryVerb: "re-run",
+            }));
+        }
+        const contRes = runGit(targetDir, ["-c", "commit.gpgsign=false", gitSubcommand, "--continue"], {
+            GIT_EDITOR: "true",
+        });
+        if (!contRes.ok) {
+            const nextConflicts = listConflictedFiles(targetDir);
+            if (nextConflicts.length > 0) {
+                throw new PromoteConflictError(formatConflictMessage({
+                    title: conflictTitle,
+                    conflicts: nextConflicts,
+                    qid,
+                    abortCmd,
+                }), pendingOp);
+            }
+            throw new SimError(`git ${gitSubcommand} --continue failed for ${qid}: ${contRes.stderr || contRes.stdout || "unknown error"}`);
+        }
+        return { aborted: false };
+    }
+    return { aborted: isAborted() };
 }
 /**
  * Execute Git state management for `promote` (accepting or dismissing a queued `Q#` entry):
@@ -153,9 +198,12 @@ export function applyPromoteGitAction(options) {
                     if (!cpRes.ok) {
                         const conflicts = listConflictedFiles(primaryTop);
                         if (conflicts.length > 0) {
-                            throw new PromoteConflictError(`cherry-pick conflict while landing ${qid} (${rangeLabel || tipCommit.slice(0, 7)}) into ${primaryTop}:\n` +
-                                `  conflicted files:\n${conflicts.map((f) => `    - ${f}`).join("\n")}\n` +
-                                `Resolve the conflicts and run \`git add <files>\`, then call \`promote\` for ${qid} with \`continue: true\` (\`sim promote ${qid} --continue\`) — or abort with \`git cherry-pick --abort\`.`, {
+                            throw new PromoteConflictError(formatConflictMessage({
+                                title: `cherry-pick conflict while landing ${qid} (${rangeLabel || tipCommit.slice(0, 7)}) into ${primaryTop}`,
+                                conflicts,
+                                qid,
+                                abortCmd: "git cherry-pick --abort",
+                            }), {
                                 kind: "cherry-pick",
                                 target_dir: primaryTop,
                                 head_before: headBefore,
@@ -214,11 +262,7 @@ export function applyPromoteGitAction(options) {
             return { notes, remappedCommits };
         }
         if (itemWorktree && fs.existsSync(itemWorktree)) {
-            const rmRes = runGit(primaryTop, ["worktree", "remove", "--force", itemWorktree]);
-            if (!rmRes.ok) {
-                throw new SimError(`failed to remove worktree ${itemWorktree}: ${rmRes.stderr || rmRes.stdout}`);
-            }
-            notes.push(`removed worktree ${itemWorktree}`);
+            notes.push(removeWorktreeDir(primaryTop, itemWorktree));
         }
         notes.push(...removeUnsharedBranch({
             primaryTop,
@@ -255,4 +299,102 @@ export function applyPromoteGitAction(options) {
         }
     }
     return { notes };
+}
+/**
+ * Resume an interrupted cherry-pick or rebase conflict for `promote --continue` (`continue: true`):
+ * - If git is still paused on the conflict, runs `git cherry-pick --continue` / `git rebase --continue`
+ *   (throwing `PromoteConflictError` again if a subsequent commit in a multi-commit range also conflicts).
+ * - If the user aborted (`git cherry-pick --abort` / `git rebase --abort`), returns `{ aborted: true }`
+ *   so callers can clear `pending_git_op` and report cleanly.
+ * - Once complete, finishes linked worktree/branch cleanup (for cherry-pick) or remaps stacked `Q#`
+ *   commits (for rebase).
+ */
+export function continuePromoteGitAction(options) {
+    const { simRoot, qid, provenance, pendingOp, otherPending } = options;
+    const wt = detectGitWorktree(simRoot);
+    if (!wt) {
+        throw new SimError(`cannot continue git operation for ${qid} outside a git repository`);
+    }
+    const primaryTop = realpathSafe(wt.primaryTop);
+    const targetDir = realpathSafe(pendingOp.target_dir);
+    const gitDirAbs = resolveGitDir(targetDir);
+    const { primaryBranch, itemWorktree, isLinkedSource, sharedWtIds, sharedBranchIds } = resolveWorktreeContext(primaryTop, provenance, otherPending);
+    const rangeLabel = formatRangeShort({
+        base_commit: pendingOp.base_commit ?? provenance.base_commit,
+        tip_commit: pendingOp.tip_commit,
+    });
+    const notes = [];
+    if (pendingOp.kind === "cherry-pick") {
+        const { aborted } = continueGitConflictOp({
+            targetDir,
+            qid,
+            pendingOp,
+            inProgress: fs.existsSync(path.join(gitDirAbs, "CHERRY_PICK_HEAD")),
+            gitSubcommand: "cherry-pick",
+            conflictTitle: `cherry-pick conflict while continuing ${qid} (${rangeLabel}) into ${targetDir}`,
+            abortCmd: "git cherry-pick --abort",
+            isAborted: () => {
+                const curHead = runGit(targetDir, ["rev-parse", "HEAD"]).stdout.toLowerCase();
+                return curHead === pendingOp.head_before.toLowerCase();
+            },
+        });
+        if (aborted) {
+            return { notes: [], aborted: true };
+        }
+        notes.push(`cherry-picked ${rangeLabel || pendingOp.tip_commit.slice(0, 7)} onto ${primaryBranch ?? "HEAD"}`);
+        if (isLinkedSource) {
+            notes.push(...cleanupLandedLinkedWorktree({
+                primaryTop,
+                primaryBranch,
+                itemWorktree,
+                branch: provenance.branch,
+                verifiedTip: pendingOp.tip_commit,
+                rangeLabel,
+                sharedWtIds,
+                sharedBranchIds,
+            }));
+        }
+        return { notes };
+    }
+    // pendingOp.kind === "rebase"
+    const { aborted } = continueGitConflictOp({
+        targetDir,
+        qid,
+        pendingOp,
+        inProgress: fs.existsSync(path.join(gitDirAbs, "rebase-merge")) || fs.existsSync(path.join(gitDirAbs, "rebase-apply")),
+        gitSubcommand: "rebase",
+        conflictTitle: `rebase conflict while continuing removal of ${qid} (${rangeLabel}) from ${targetDir}`,
+        abortCmd: "git rebase --abort",
+        // If tip_commit is still an ancestor of HEAD, the rebase was aborted!
+        isAborted: () => runGit(targetDir, ["merge-base", "--is-ancestor", pendingOp.tip_commit, "HEAD"]).ok,
+    });
+    if (aborted) {
+        return { notes: [], aborted: true };
+    }
+    const branchLabel = currentBranchLabel(targetDir);
+    const baseCommit = pendingOp.base_commit ?? provenance.base_commit;
+    let remappedCommits;
+    if (baseCommit) {
+        const remap = computeRebaseRemap({
+            targetDir,
+            baseCommit,
+            droppedCommits: pendingOp.dropped_commits ?? [],
+            oldAfter: pendingOp.old_after ?? [],
+            otherPending,
+        });
+        remappedCommits = remap.remappedCommits;
+        notes.push(formatRebaseRemapNote({
+            rangeLabel,
+            branchLabel,
+            newCount: remap.newCount,
+            remappedIds: remap.remappedIds,
+        }));
+    }
+    else {
+        notes.push(`removed ${rangeLabel} from ${branchLabel}`);
+    }
+    if (isLinkedSource && itemWorktree && sharedWtIds.length > 0) {
+        notes.push(`kept worktree ${itemWorktree} (still referenced by ${sharedWtIds.join(", ")})`);
+    }
+    return { notes, remappedCommits };
 }

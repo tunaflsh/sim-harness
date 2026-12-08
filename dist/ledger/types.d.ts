@@ -1,7 +1,6 @@
 export declare const LEDGER_VERSION = 1;
 export declare const VERDICTS: readonly ["falsified", "partial", "fixed", "regressed"];
 export type Verdict = (typeof VERDICTS)[number];
-export declare const REQUIRED_TEXT_FIELDS: readonly ["what", "observed"];
 export declare const SOFT_LIMIT_CHARS = 280;
 export declare const BRIEFING_FIELD_LIMIT = 240;
 export declare const VERDICT_MARK: Record<Verdict, string>;

@@ -1,4 +1,4 @@
-import { VERSION } from "../config/constants.js";
+import { VERSION } from "../config.js";
 export const MAIN_HELP = `sim — sim-harness: evaluated SIM ledger + tool-skill gate (v${VERSION})
 
 Usage: sim [-C DIR] <command> [options]

@@ -4,10 +4,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 
-import { lockPath, SimError, withProjectLock } from "../src/config.js";
-import * as led from "../src/ledger.js";
-import * as q from "../src/queue.js";
-import { END, extractBlock, START } from "../src/sync.js";
+import { lockPath, withProjectLock } from "../src/config.js";
+import { SimError } from "../src/core/errors.js";
+import { PULL_RULE } from "../src/ledger/render.js";
+import { idNum, loadLedger } from "../src/ledger/store.js";
+import { loadQueue } from "../src/queue.js";
+import { END, extractBlock, START } from "../src/sync/fenced-sync.js";
 import { assertOk, copyToyProject, makeTempDir, rmDir, runCliAsync, runCliSync } from "./helpers.js";
 
 test("parallel sim queue and sim promote processes do not clobber next_id, queue.json, or ledger.json", async (t) => {
@@ -37,7 +39,7 @@ test("parallel sim queue and sim promote processes do not clobber next_id, queue
     assert.equal(r.status, 0, `parallel worker failed:\nstdout: ${r.stdout}\nstderr: ${r.stderr}`);
   }
 
-  const queue = q.loadQueue(dir);
+  const queue = loadQueue(dir);
   assert.equal(queue.items.length, N);
   assert.equal(queue.next_id, N + 1);
 
@@ -48,11 +50,11 @@ test("parallel sim queue and sim promote processes do not clobber next_id, queue
     assert.equal(r.status, 0, `parallel promote failed:\nstdout: ${r.stdout}\nstderr: ${r.stderr}`);
   }
 
-  const ledger = led.loadLedger(dir);
+  const ledger = loadLedger(dir);
   assert.equal(ledger.problems.length, N);
   assert.equal(ledger.next_id, N + 1);
   assert.deepEqual(
-    ledger.problems.map((p) => p.id).sort((a, b) => led.idNum(a) - led.idNum(b)),
+    ledger.problems.map((p) => p.id).sort((a, b) => idNum(a) - idNum(b)),
     Array.from({ length: N }, (_, i) => `P${i + 1}`),
   );
 
@@ -61,7 +63,7 @@ test("parallel sim queue and sim promote processes do not clobber next_id, queue
     assert.ok(summary.includes(`**P${i}**`), `sim summary missing P${i}`);
   }
   const blk = extractBlock(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8"))!;
-  assert.ok(blk.includes(led.PULL_RULE));
+  assert.ok(blk.includes(PULL_RULE));
 
   // Lockfile must be cleaned up after completion.
   assert.equal(fs.existsSync(lockPath(dir)), false);
@@ -115,7 +117,7 @@ test("parallel sim promote processes updating the same problem preserve every at
     assert.equal(r.status, 0, r.stderr);
   }
 
-  const ledger = led.loadLedger(dir);
+  const ledger = loadLedger(dir);
   assert.equal(ledger.problems.length, 1);
   assert.equal(ledger.problems[0].attempts.length, N + 1);
   assert.deepEqual(
@@ -216,6 +218,6 @@ test("parallel sim init reconfigurations serialize cleanly without clobbering co
   assert.equal(agentsText.split(START).length - 1, 1, "AGENTS.md must contain exactly one SIM:START fence");
   assert.equal(agentsText.split(END).length - 1, 1, "AGENTS.md must contain exactly one SIM:END fence");
   const blk = extractBlock(agentsText);
-  assert.ok(blk !== null && blk.includes(led.PULL_RULE));
+  assert.ok(blk !== null && blk.includes(PULL_RULE));
   assert.equal(fs.existsSync(lockPath(dir)), false);
 });

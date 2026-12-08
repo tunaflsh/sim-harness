@@ -1,4 +1,4 @@
-import { type SimConfig } from "../config/constants.js";
+import { type SimConfig } from "../config.js";
 import { type FindMatch, type Ledger, type Problem, type SummaryOptions } from "./types.js";
 export declare const BRIEFING_TITLE = "## SIM Memory & Project Tools (managed by sim-harness \u2014 do not hand-edit)";
 export declare const BRIEFING_TITLE_MEMORY_ONLY = "## SIM Memory (managed by sim-harness \u2014 do not hand-edit)";

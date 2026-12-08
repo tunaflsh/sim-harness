@@ -1,4 +1,6 @@
 import { type Ledger, type Problem } from "./types.js";
+export declare const LEDGER_FILE = "ledger.json";
+export declare function ledgerPath(root: string): string;
 /**
  * Deterministic dedup key: lowercase, strip non-alphanumeric punctuation,
  * collapse whitespace.

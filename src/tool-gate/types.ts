@@ -1,35 +1,3 @@
-import { SIM_DIR } from "../config/constants.js";
-
-export const SCRIPT_EXTENSIONS = new Set([
-  ".py",
-  ".sh",
-  ".bash",
-  ".zsh",
-  ".fish",
-  ".js",
-  ".mjs",
-  ".cjs",
-  ".ts",
-  ".mts",
-  ".cts",
-  ".rb",
-  ".pl",
-  ".ps1",
-  ".lua",
-  ".php",
-  ".r",
-  ".jl",
-  ".tcl",
-  ".awk",
-  ".bat",
-  ".cmd",
-]);
-
-export const IGNORED_NAMES = new Set(["__pycache__", "__init__.py", "node_modules", "LICENSE", "Makefile"]);
-export const IGNORED_SUFFIXES = [".md", ".pyc", ".pyo", ".swp", ".swo", ".bak", ".orig", ".tmp", "~"];
-export const SKILL_FILE = "SKILL.md";
-export const SKILL_DRAFTS_DIR = `${SIM_DIR}/skill-drafts`;
-
 export interface DraftStatus {
   path: string; // relative to project root, posix separators
   ok: boolean;

@@ -3,6 +3,7 @@ export declare function dirtyNonSimFiles(worktreeDir: string, simRelPrefix: stri
 export declare function snapshotAndCleanTrackedSim(worktreeDir: string, simRelPrefix: string): Map<string, Buffer | null>;
 export declare function restoreTrackedSimSnapshot(worktreeDir: string, saved: Map<string, Buffer | null>): void;
 export declare function checkNoUnfinishedGitOp(worktreeDir: string, qid: string, label: string): void;
+export declare function currentBranchLabel(worktreeDir: string): string;
 export declare function formatRangeShort(prov: QueueGitProvenance): string;
 export declare function computeRebaseRemap(params: {
     targetDir: string;
@@ -18,6 +19,13 @@ export declare function computeRebaseRemap(params: {
         tip_commit?: string;
     }>;
 };
+export declare function formatRebaseRemapNote(params: {
+    rangeLabel: string;
+    branchLabel: string;
+    newCount: number;
+    remappedIds: string[];
+}): string;
+export declare function removeWorktreeDir(primaryTop: string, itemWorktree: string): string;
 export declare function removeUnsharedBranch(params: {
     primaryTop: string;
     primaryBranch?: string;

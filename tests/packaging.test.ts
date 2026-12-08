@@ -14,7 +14,7 @@ import {
   type DshSkillProvider,
   type DshToolDefinition,
 } from "../src/index.js";
-import { validateSkill } from "../src/tool-gate.js";
+import { validateSkill } from "../src/tool-gate/frontmatter.js";
 import { CLI_DIST, copyToyProject, makeTempDir, MCP_DIST, REPO, rmDir } from "./helpers.js";
 
 const ALLOWED_MANIFEST_KEYS = new Set(["name", "displayName", "description", "version", "suggestedPrompts", "logo"]);

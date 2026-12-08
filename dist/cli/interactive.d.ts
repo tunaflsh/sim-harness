@@ -1,4 +1,4 @@
-import type { SimConfig } from "../config/constants.js";
+import type { SimConfig } from "../config.js";
 export interface InteractiveIO {
     stdout: (text: string) => void;
     ask?: (prompt: string) => Promise<string>;

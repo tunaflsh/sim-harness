@@ -1,7 +1,7 @@
-import type { SimConfig } from "../config/constants.js";
+import { type SimConfig } from "../config.js";
 import { type PendingPromoteOverrides } from "../git/types.js";
 import type { LogAttemptInput, LogResult } from "../ledger/types.js";
-import type { QueueItem } from "../queue/types.js";
+import { type QueueItem } from "../queue.js";
 import type { ToolReport, ToolReportDict } from "../tool-gate/types.js";
 export interface ExecuteQueueOptions {
     simRoot: string;

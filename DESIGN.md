@@ -39,33 +39,33 @@ sim-harness/
 │       └── SKILL.md          # Open-standard /sim onboarding skill
 ├── src/                      # TypeScript source (Node.js 20+ built-ins only, 4-layer acyclic modules)
 │   ├── core/                 # Layer 0: errors, utils, fs (atomicWrite/JSON), advisory lock, git & fenced helpers
-│   ├── config/               # Layer 1: .sim/config.json constants, schema validation, primary-worktree roots
-│   ├── git/                  # Layer 1: queue provenance, cherry-pick/reset/rebase land-drop, --continue recovery
+│   ├── config.ts             # Layer 1: .sim/config.json schema, primary-worktree roots, advisory project lock
+│   ├── queue.ts              # Layer 1: transient pending queue (.sim/queue.json) store, ops, and rendering
+│   ├── git/                  # Layer 1: queue provenance, worktree helpers, cherry-pick/reset/rebase/continue promote
 │   ├── ledger/               # Layer 1: evaluated-only ledger types, store, CRUD/consolidate/find, rendering
-│   ├── queue/                # Layer 1: transient pending queue (.sim/queue.json) types, store, rendering
 │   ├── tool-gate/            # Layer 1: tools_dir <-> skills_dir/<stem>/SKILL.md discovery, frontmatter, drafts
-│   ├── sync/                 # Layer 1: fenced sync, instruction-file size warnings, VCS mode, pre-commit hook
+│   ├── sync/                 # Layer 1: fenced sync & context warnings, VCS mode, pre-commit hook
 │   ├── app/                  # Layer 2: shared init, query, queue/promote, and ledger-ops workflows
 │   ├── cli/                  # Layer 3: argv parser, help text, interactive init, command handlers
 │   ├── mcp/                  # Layer 3: tool schemas, arg validation, tool execution, stdio JSON-RPC server
 │   ├── dsh.ts                # Layer 3: Cordis/DSH plugin apply() registering /sim skill and 8 sim_* tools
 │   ├── index.ts              # Public library facade + DSH entry point
-│   ├── config.ts             # Config & Git facade re-exports
-│   ├── ledger.ts             # Ledger facade re-exports
-│   ├── queue.ts              # Queue facade re-exports
-│   ├── tool-gate.ts          # Tool-gate facade re-exports
-│   ├── sync.ts               # Sync facade re-exports
 │   ├── cli.ts                # `sim` CLI entry point (8 commands, #!/usr/bin/env node)
 │   └── mcp.ts                # 8-tool stdio MCP server entry point (#!/usr/bin/env node)
 ├── dist/                     # Compiled zero-dependency ESM output (built by `prepare`)
 └── tests/
     ├── helpers.ts
+    ├── cli-helpers.ts
+    ├── mcp-helpers.ts
     ├── ledger.test.ts
     ├── lock.test.ts
     ├── tool-gate.test.ts
     ├── sync.test.ts
     ├── cli-e2e.test.ts
+    ├── cli-git.test.ts
     ├── mcp.test.ts
+    ├── mcp-init.test.ts
+    ├── mcp-git.test.ts
     ├── packaging.test.ts
     └── fixtures/
         └── toy_project/      # Minimal fixture for E2E CLI & MCP tests

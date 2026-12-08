@@ -1,20 +1,20 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { type SimConfig } from "../config/constants.js";
-import { loadConfig } from "../config/schema.js";
+import { loadConfig, SIM_DIR, type SimConfig } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { atomicWrite, isExistingFile } from "../core/fs.js";
 import { discoverTools, getStagedToolEntries } from "./discovery.js";
 import { validateSkill } from "./frontmatter.js";
 import {
-  SKILL_DRAFTS_DIR,
-  SKILL_FILE,
   ToolReport,
   type CheckToolsOptions,
   type DraftStatus,
   type PromotedSkill,
 } from "./types.js";
+
+export const SKILL_FILE = "SKILL.md";
+export const SKILL_DRAFTS_DIR = `${SIM_DIR}/skill-drafts`;
 
 export function normalizeDraftStem(raw: string): string {
   const trimmed = raw.trim().replace(/\.md$/i, "");

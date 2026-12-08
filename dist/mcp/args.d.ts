@@ -1,4 +1,4 @@
-import { type SimRoots } from "../config/roots.js";
+import { type SimRoots } from "../config.js";
 import type { McpToolDefinition } from "./schemas.js";
 export declare function optString(obj: Record<string, unknown>, key: string): string | undefined;
 export declare function optNonEmptyString(obj: Record<string, unknown>, key: string): string | undefined;

@@ -14,16 +14,17 @@ import {
 } from "../app/queue-promote.js";
 import {
   CONFIG_FILE,
-  LEDGER_FILE,
+  resolveSimRoots,
   SIM_DIR,
   TOOL_GATE_MODES,
   VCS_MODES,
   VERSION,
   type SimConfig,
-} from "../config/constants.js";
-import { resolveSimRoots, type SimRoots } from "../config/roots.js";
+  type SimRoots,
+} from "../config.js";
 import { SimError } from "../core/errors.js";
 import type { PendingPromoteOverrides } from "../git/types.js";
+import { LEDGER_FILE } from "../ledger/store.js";
 import { isVerdict, VERDICTS } from "../ledger/types.js";
 import {
   parseIntStrict,

@@ -3,8 +3,23 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 
-import { DEFAULT_CONFIG, defaultConfig, SimError, validateConfig, type SimConfig } from "../src/config.js";
-import * as led from "../src/ledger.js";
+import { DEFAULT_CONFIG, defaultConfig, validateConfig, type SimConfig } from "../src/config.js";
+import { SimError } from "../src/core/errors.js";
+import { archiveProblem, consolidateProblems, find, logAttempt, REQUIRED_TEXT_FIELDS } from "../src/ledger/ops.js";
+import {
+  BRIEFING_TITLE,
+  BRIEFING_TITLE_MEMORY_ONLY,
+  EXPANDED_HEADING,
+  INDEX_HEADING,
+  PULL_RULE,
+  renderShow,
+  renderStaticPointer,
+  renderSummary,
+  SUMMARY_TITLE,
+  verdictCounts,
+} from "../src/ledger/render.js";
+import { canonicalId, getProblem, loadLedger, newLedger, normalizeLedger, saveLedger } from "../src/ledger/store.js";
+import { type Ledger, type LogAttemptInput, type LogResult, type Verdict } from "../src/ledger/types.js";
 import { makeTempDir, rmDir, ts } from "./helpers.js";
 
 function makeCfg(): SimConfig {
@@ -14,14 +29,14 @@ function makeCfg(): SimConfig {
 }
 
 function log(
-  ledger: led.Ledger,
-  verdict: led.Verdict | string = "falsified",
+  ledger: Ledger,
+  verdict: Verdict | string = "falsified",
   n = 0,
-  opts: Partial<led.LogAttemptInput> = {},
-): led.LogResult {
+  opts: Partial<LogAttemptInput> = {},
+): LogResult {
   const pid = opts.pid;
   const name = pid === undefined && opts.name === undefined ? "Default problem" : opts.name;
-  return led.logAttempt(ledger, {
+  return logAttempt(ledger, {
     verdict,
     pid,
     name,
@@ -44,8 +59,8 @@ function idsIn(out: string): string[] {
   return Array.from(out.matchAll(/^- \*\*(P\d+)\*\*/gm), (m) => m[1]);
 }
 
-function bigLedger(nFalsified = 35, nFixed = 5, attempts = 3): led.Ledger {
-  const ledger = led.newLedger();
+function bigLedger(nFalsified = 35, nFixed = 5, attempts = 3): Ledger {
+  const ledger = newLedger();
   let k = 0;
   for (let i = 0; i < nFalsified; i++) {
     for (let j = 0; j < attempts; j++) {
@@ -68,14 +83,14 @@ function bigLedger(nFalsified = 35, nFixed = 5, attempts = 3): led.Ledger {
 // --------------------------------------------------------------------------- creation, verdicts & archive protection
 
 test("newLedger is empty and default config uses 16000 budget and AGENTS.md", () => {
-  const ledger = led.newLedger("demo");
+  const ledger = newLedger("demo");
   assert.deepEqual(ledger, { version: 1, project: "demo", next_id: 1, problems: [] });
   assert.equal(DEFAULT_CONFIG.summary_budget_chars, 16000);
   assert.deepEqual(DEFAULT_CONFIG.sync_targets, ["AGENTS.md"]);
 });
 
 test("logAttempt creates problem with required fields, optional predicted, and ergonomic reverted defaults", () => {
-  const ledger = led.newLedger("demo");
+  const ledger = newLedger("demo");
   // falsified defaults reverted: true even when reverted is omitted; predicted is optional
   const res = log(ledger, "falsified", 0, {
     name: "Reflection pass dark",
@@ -122,22 +137,22 @@ test("logAttempt creates problem with required fields, optional predicted, and e
 });
 
 test("verdicts accumulate without mutating archived flag; harness/model omitted from briefing and shown in show", () => {
-  const ledger = led.newLedger();
+  const ledger = newLedger();
   log(ledger, "falsified", 0, { name: "Cache race", what: "Tried atomic flag", harness: "dsh", model: "model-x" });
   log(ledger, "falsified", 1, { pid: "P1", predicted: "No race", reverted: false });
   log(ledger, "fixed", 2, { pid: "P1", harness: "codex", model: "model-y" });
   const p = ledger.problems[0];
   assert.equal(p.archived, false);
-  assert.equal(led.verdictCounts(p), "2 falsified, 1 fixed");
+  assert.equal(verdictCounts(p), "2 falsified, 1 fixed");
 
-  const summary = led.renderSummary(ledger, makeCfg());
+  const summary = renderSummary(ledger, makeCfg());
   assert.match(summary, /- \*\*P1\*\* \[2 falsified, 1 fixed\]: Cache race/);
   assert.ok(summary.includes("A1 ✗ falsified (reverted): Tried atomic flag | observed: observed 0"));
   assert.ok(summary.includes("A2 ✗ falsified: tried approach 1 | observed: observed 1"));
   assert.equal(summary.includes("model-x"), false);
   assert.equal(summary.includes("harness="), false);
 
-  const shown = led.renderShow(ledger, p);
+  const shown = renderShow(ledger, p);
   assert.match(shown, /harness=dsh model=model-x/);
   assert.match(shown, /harness=codex model=model-y/);
   assert.ok(shown.includes("what: Tried atomic flag"));
@@ -147,10 +162,10 @@ test("verdicts accumulate without mutating archived flag; harness/model omitted 
 });
 
 test("logging against an archived or superseded problem fails with clear hint unless --reopen is passed", () => {
-  const ledger = led.newLedger();
+  const ledger = newLedger();
   log(ledger, "fixed", 0, { name: "Old shader bug" });
   log(ledger, "falsified", 1, { name: "Shader dup" });
-  const consolidated = led.consolidateProblems(ledger, {
+  const consolidated = consolidateProblems(ledger, {
     sources: ["P1", "P2"],
     name: "Unified shader bug",
     now: ts(2),
@@ -173,9 +188,9 @@ test("logging against an archived or superseded problem fails with clear hint un
   assert.equal(viaOldName.created, false);
 
   // Archiving P3 directly and trying to log by id or name fails without --reopen
-  const { changed } = led.archiveProblem(ledger, "P3", ts(7));
+  const { changed } = archiveProblem(ledger, "P3", ts(7));
   assert.equal(changed, true);
-  assert.equal(led.archiveProblem(ledger, "P3", ts(8)).changed, false);
+  assert.equal(archiveProblem(ledger, "P3", ts(8)).changed, false);
   assert.throws(
     () => log(ledger, "regressed", 9, { pid: "P3" }),
     (err: unknown) => err instanceof SimError && err.message.includes("P3 is archived") && err.message.includes("--reopen"),
@@ -193,8 +208,8 @@ test("logging against an archived or superseded problem fails with clear hint un
 });
 
 test("logAttempt rejects unevaluated attempts, bad verdict, bad targets, and warns on long fields", () => {
-  const ledger = led.newLedger();
-  for (const field of led.REQUIRED_TEXT_FIELDS) {
+  const ledger = newLedger();
+  for (const field of REQUIRED_TEXT_FIELDS) {
     assert.throws(() => log(ledger, "falsified", 0, { [field]: "   " }), SimError);
   }
   assert.equal(ledger.problems.length, 0);
@@ -232,13 +247,13 @@ test("logAttempt rejects unevaluated attempts, bad verdict, bad targets, and war
 
 test("normalized name dedup, canonicalId, and non-destructive consolidate preserves archived sources", () => {
   for (const raw of ["P3", "p3", "3", " P3 "]) {
-    assert.equal(led.canonicalId(raw), "P3");
+    assert.equal(canonicalId(raw), "P3");
   }
   for (const bad of ["Q3", "P0", "0", "-1", ""]) {
-    assert.throws(() => led.canonicalId(bad), SimError);
+    assert.throws(() => canonicalId(bad), SimError);
   }
 
-  const ledger = led.newLedger();
+  const ledger = newLedger();
   const a = log(ledger, "falsified", 0, { name: "Reflection pass output inverted", tags: ["vulkan"] });
   const b = log(ledger, "partial", 1, { name: "  reflection PASS -- output, inverted!! " });
   const c = log(ledger, "falsified", 2, { name: "Shadow seams", tags: ["gpu"] });
@@ -247,7 +262,7 @@ test("normalized name dedup, canonicalId, and non-destructive consolidate preser
   assert.equal(c.created, true);
   assert.equal(c.problem.id, "P2");
 
-  const consolidated = led.consolidateProblems(ledger, {
+  const consolidated = consolidateProblems(ledger, {
     sources: ["P1", "P2"],
     name: "Render target coordinate & shadow alignment",
     tags: ["render"],
@@ -269,8 +284,8 @@ test("normalized name dedup, canonicalId, and non-destructive consolidate preser
   );
 
   // Originals remain intact on disk, archived with superseded_by pointing to P3
-  const origP1 = led.getProblem(ledger, "P1");
-  const origP2 = led.getProblem(ledger, "P2");
+  const origP1 = getProblem(ledger, "P1");
+  const origP2 = getProblem(ledger, "P2");
   assert.equal(origP1.archived, true);
   assert.equal(origP1.superseded_by, "P3");
   assert.equal(origP1.attempts.length, 2);
@@ -286,19 +301,19 @@ test("normalized name dedup, canonicalId, and non-destructive consolidate preser
 
   // Re-consolidating an already-superseded problem fails with clear hint; single-source re-scoping works
   assert.throws(
-    () => led.consolidateProblems(ledger, { sources: ["P1"], name: "Duplicate try" }),
+    () => consolidateProblems(ledger, { sources: ["P1"], name: "Duplicate try" }),
     /already superseded by P3/,
   );
   assert.throws(
-    () => led.consolidateProblems(ledger, { sources: ["P4", "P4"], name: "Dup source" }),
+    () => consolidateProblems(ledger, { sources: ["P4", "P4"], name: "Dup source" }),
     /duplicate source problem P4/,
   );
   assert.throws(
-    () => led.consolidateProblems(ledger, { sources: ["P4"], name: "Render target coordinate & shadow alignment" }),
+    () => consolidateProblems(ledger, { sources: ["P4"], name: "Render target coordinate & shadow alignment" }),
     /matches existing active problem P3/,
   );
 
-  const rescoped = led.consolidateProblems(ledger, {
+  const rescoped = consolidateProblems(ledger, {
     sources: ["P3"],
     name: "Generalized render target constraint",
     now: ts(7),
@@ -307,14 +322,14 @@ test("normalized name dedup, canonicalId, and non-destructive consolidate preser
   assert.deepEqual(rescoped.supersedes, ["P3"]);
   // Original P1#1 origin is preserved across chained consolidations
   assert.equal(rescoped.attempts[0].origin, "P1#1");
-  assert.equal(led.getProblem(ledger, "P3").superseded_by, "P5");
+  assert.equal(getProblem(ledger, "P3").superseded_by, "P5");
 });
 
 // --------------------------------------------------------------------------- deterministic summary, tag filtering & binary overflow
 
 test("summary sorts deterministically by updated_at desc then id desc, and tags act as a case-insensitive hard filter", () => {
   const cfg = makeCfg();
-  const ledger = led.newLedger();
+  const ledger = newLedger();
   log(ledger, "falsified", 1, { name: "Older falsified bug", tags: ["Net"] });
   log(ledger, "fixed", 10, { name: "Recent fixed bug", tags: ["render"] });
   log(ledger, "partial", 5, { name: "Middle partial bug", tags: ["net", "io"] });
@@ -322,52 +337,52 @@ test("summary sorts deterministically by updated_at desc then id desc, and tags 
   log(ledger, "falsified", 5, { name: "Tied timestamp bug", tags: ["gpu"] });
 
   // Default order: updated_at descending, then idNum descending -> P2 (t=10), P4 (t=5), P3 (t=5), P1 (t=1)
-  const out = led.renderSummary(ledger, cfg);
+  const out = renderSummary(ledger, cfg);
   assert.deepEqual(idsIn(out), ["P2", "P4", "P3", "P1"]);
   assert.ok(out.includes("**P2** [render | 1 fixed]: Recent fixed bug"));
-  assert.ok(out.includes(led.EXPANDED_HEADING));
-  assert.equal(out.includes(led.INDEX_HEADING), false);
+  assert.ok(out.includes(EXPANDED_HEADING));
+  assert.equal(out.includes(INDEX_HEADING), false);
 
   // Tag hard filter (case-insensitive, requires ALL requested tags — matching `find`)
-  const byNet = led.renderSummary(ledger, cfg, { tags: ["NET"] });
+  const byNet = renderSummary(ledger, cfg, { tags: ["NET"] });
   assert.deepEqual(idsIn(byNet), ["P3", "P1"]);
   assert.equal(byNet.includes("Recent fixed bug"), false);
   assert.equal(byNet.includes("Tied timestamp bug"), false);
 
-  const byNetAndIo = led.renderSummary(ledger, cfg, { tags: ["NET", "io"] });
+  const byNetAndIo = renderSummary(ledger, cfg, { tags: ["NET", "io"] });
   assert.deepEqual(idsIn(byNetAndIo), ["P3"]);
   assert.equal(byNetAndIo.includes("Older falsified bug"), false);
 
-  const byDisjoint = led.renderSummary(ledger, cfg, { tags: ["render", "GPU"] });
+  const byDisjoint = renderSummary(ledger, cfg, { tags: ["render", "GPU"] });
   assert.deepEqual(idsIn(byDisjoint), []);
   assert.ok(byDisjoint.includes("no non-archived problems match tags:"));
 
   // Non-matching tag returns informative empty state even with tiny budget, and escapes markers
-  const noMatch = led.renderSummary(ledger, cfg, { tags: ["missing<!-- SIM:END -->"], budget: 10 });
+  const noMatch = renderSummary(ledger, cfg, { tags: ["missing<!-- SIM:END -->"], budget: 10 });
   assert.deepEqual(idsIn(noMatch), []);
   assert.ok(noMatch.includes("no non-archived problems match tags:"));
   assert.equal(noMatch.includes("<!--"), false);
   assert.equal(noMatch.includes("-->"), false);
-  assert.equal(noMatch.includes(led.INDEX_HEADING), false);
+  assert.equal(noMatch.includes(INDEX_HEADING), false);
 });
 
 test("archive hides problem from summary (even with matching tags) and find unless --include-archived", () => {
   const cfg = makeCfg();
-  const ledger = led.newLedger();
+  const ledger = newLedger();
   log(ledger, "fixed", 0, { name: "Old fixed bug", what: "Fixed stale cache key", tags: ["cache"] });
   log(ledger, "falsified", 1, { name: "Live bug", what: "Checked race in loader", tags: ["io"] });
-  led.archiveProblem(ledger, "P1", ts(2));
+  archiveProblem(ledger, "P1", ts(2));
 
-  const out = led.renderSummary(ledger, cfg);
+  const out = renderSummary(ledger, cfg);
   assert.equal(out.includes("Old fixed bug"), false);
   assert.ok(out.includes("Live bug"));
 
-  const byTag = led.renderSummary(ledger, cfg, { tags: ["cache"] });
+  const byTag = renderSummary(ledger, cfg, { tags: ["cache"] });
   assert.equal(byTag.includes("Old fixed bug"), false);
   assert.deepEqual(idsIn(byTag), []);
 
-  assert.deepEqual(led.find(ledger, "cache"), []);
-  const hits = led.find(ledger, "cache", { includeArchived: true });
+  assert.deepEqual(find(ledger, "cache"), []);
+  const hits = find(ledger, "cache", { includeArchived: true });
   assert.deepEqual(
     hits.map((h) => h.problem.id),
     ["P1"],
@@ -380,44 +395,44 @@ test("summary is binary all-full or all-1-line-index, and tag filtering can brin
   // Add a distinct tag to one problem so we can filter back into full mode
   log(ledger, "partial", 200, { name: "Targeted shader issue", tags: ["rare-tag"] });
 
-  const fullLen = led.renderSummary(ledger, cfg, { budget: 1e9 }).length;
+  const fullLen = renderSummary(ledger, cfg, { budget: 1e9 }).length;
   assert.ok(fullLen > cfg.summary_budget_chars, `expected fullLen (${fullLen}) > ${cfg.summary_budget_chars}`);
 
   // Over budget -> ALL 41 visible problems rendered as 1-line index entries (none expanded)
-  const out = led.renderSummary(ledger, cfg);
+  const out = renderSummary(ledger, cfg);
   const ids = idsIn(out);
   assert.equal(ids.length, 41);
   assert.equal(new Set(ids).size, 41);
   assert.equal(ids[0], "P41");
-  assert.ok(out.includes(led.INDEX_HEADING));
-  assert.equal(out.includes(led.EXPANDED_HEADING + "\n"), false);
+  assert.ok(out.includes(INDEX_HEADING));
+  assert.equal(out.includes(EXPANDED_HEADING + "\n"), false);
   assert.equal(out.includes("  - A1 "), false, "index mode must not expand any problem attempts");
   assert.match(out, /exceeded budget \(16000 chars\)/);
   assert.ok(out.includes("sim find --id P1,P2"));
   assert.ok(out.includes("[area0 | 3 falsified]: Problem number 0 -> `sim find --id P1`"));
 
   // Filtering with a tag whose subset fits within budget switches back to full mode!
-  const filteredFull = led.renderSummary(ledger, cfg, { tags: ["rare-tag"] });
+  const filteredFull = renderSummary(ledger, cfg, { tags: ["rare-tag"] });
   assert.deepEqual(idsIn(filteredFull), ["P41"]);
-  assert.ok(filteredFull.includes(led.EXPANDED_HEADING));
-  assert.equal(filteredFull.includes(led.INDEX_HEADING), false);
+  assert.ok(filteredFull.includes(EXPANDED_HEADING));
+  assert.equal(filteredFull.includes(INDEX_HEADING), false);
   assert.ok(filteredFull.includes("  - A1 ◐ partial: tried approach 200"));
 
   // Exact budget boundary: budget === full.length stays full, budget === full.length - 1 switches to 1-line index
-  const atExact = led.renderSummary(ledger, cfg, { tags: ["rare-tag"], budget: filteredFull.length });
-  assert.ok(atExact.includes(led.EXPANDED_HEADING));
-  assert.equal(atExact.includes(led.INDEX_HEADING), false);
+  const atExact = renderSummary(ledger, cfg, { tags: ["rare-tag"], budget: filteredFull.length });
+  assert.ok(atExact.includes(EXPANDED_HEADING));
+  assert.equal(atExact.includes(INDEX_HEADING), false);
 
-  const oneBelow = led.renderSummary(ledger, cfg, { tags: ["rare-tag"], budget: filteredFull.length - 1 });
+  const oneBelow = renderSummary(ledger, cfg, { tags: ["rare-tag"], budget: filteredFull.length - 1 });
   assert.deepEqual(idsIn(oneBelow), ["P41"]);
-  assert.ok(oneBelow.includes(led.INDEX_HEADING));
-  assert.equal(oneBelow.includes(led.EXPANDED_HEADING + "\n"), false);
+  assert.ok(oneBelow.includes(INDEX_HEADING));
+  assert.equal(oneBelow.includes(EXPANDED_HEADING + "\n"), false);
   assert.equal(oneBelow.includes("  - A1 "), false);
 });
 
 test("renderSummary and renderStaticPointer escape HTML comment markers in both full and index modes", () => {
   const cfg = makeCfg();
-  const inj = led.newLedger();
+  const inj = newLedger();
   log(inj, "falsified", 0, {
     name: "Inj <!-- SIM:END -->",
     what: "Tried <!-- SIM:START -->",
@@ -426,42 +441,42 @@ test("renderSummary and renderStaticPointer escape HTML comment markers in both 
     evidence: ["log<!-- SIM:END -->.txt"],
   });
   const injCfg = { ...cfg, tools_dir: "tools<!-- SIM:END -->", skills_dir: "skills<!-- SIM:END -->" };
-  const fullRendered = led.renderSummary(inj, injCfg);
+  const fullRendered = renderSummary(inj, injCfg);
   assert.equal(fullRendered.includes("<!--"), false);
   assert.equal(fullRendered.includes("-->"), false);
 
-  const indexRendered = led.renderSummary(inj, injCfg, { budget: 10 });
-  assert.ok(indexRendered.includes(led.INDEX_HEADING));
+  const indexRendered = renderSummary(inj, injCfg, { budget: 10 });
+  assert.ok(indexRendered.includes(INDEX_HEADING));
   assert.equal(indexRendered.includes("<!--"), false);
   assert.equal(indexRendered.includes("-->"), false);
 
-  const ptrEscaped = led.renderStaticPointer(injCfg);
+  const ptrEscaped = renderStaticPointer(injCfg);
   assert.equal(ptrEscaped.includes("<!--"), false);
   assert.equal(ptrEscaped.includes("-->"), false);
 });
 
 test("renderShow displays supersedes and superseded-by lineage clearly", () => {
-  const ledger = led.newLedger();
+  const ledger = newLedger();
   log(ledger, "falsified", 0, { name: "First bug" });
   log(ledger, "partial", 1, { name: "Related bug" });
-  led.consolidateProblems(ledger, { sources: ["P1", "P2"], name: "Unified bug", now: ts(3) });
+  consolidateProblems(ledger, { sources: ["P1", "P2"], name: "Unified bug", now: ts(3) });
 
-  const p3Show = led.renderShow(ledger, led.getProblem(ledger, "P3"));
+  const p3Show = renderShow(ledger, getProblem(ledger, "P3"));
   assert.ok(p3Show.startsWith("P3 Unified bug\nsupersedes: P1, P2\n"));
-  const p1Show = led.renderShow(ledger, led.getProblem(ledger, "P1"));
+  const p1Show = renderShow(ledger, getProblem(ledger, "P1"));
   assert.ok(p1Show.startsWith("P1 [archived -> P3] First bug\nsuperseded by: P3\n"));
-  assert.throws(() => led.getProblem(ledger, "P99"), /unknown problem P99/);
+  assert.throws(() => getProblem(ledger, "P99"), /unknown problem P99/);
 });
 
 test("renderStaticPointer produces a concise static pull-pointer block and renderSummary uses Appendix D.2 rules", () => {
   const cfgWithTools = { ...makeCfg(), tools_dir: "tools" };
   const cfgNoTools = makeCfg();
 
-  const ptrWithTools = led.renderStaticPointer(cfgWithTools);
-  assert.ok(ptrWithTools.startsWith(led.BRIEFING_TITLE + "\n\n" + led.PULL_RULE));
+  const ptrWithTools = renderStaticPointer(cfgWithTools);
+  assert.ok(ptrWithTools.startsWith(BRIEFING_TITLE + "\n\n" + PULL_RULE));
   assert.deepEqual(idsIn(ptrWithTools), []);
-  assert.equal(ptrWithTools.includes(led.EXPANDED_HEADING), false);
-  assert.equal(ptrWithTools.includes(led.INDEX_HEADING), false);
+  assert.equal(ptrWithTools.includes(EXPANDED_HEADING), false);
+  assert.equal(ptrWithTools.includes(INDEX_HEADING), false);
   assert.ok(ptrWithTools.includes("Check available skills and `tools/`"));
   assert.ok(ptrWithTools.includes("`.sim/skill-drafts/<stem>.md`"));
   assert.ok(ptrWithTools.includes("`.agents/skills/`"));
@@ -470,25 +485,25 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.ok(ptrWithTools.includes("reviews pending entries via `summary` (`include_queue: true`) and accepts or dismisses queued entries and skill drafts via `promote` (`sim promote`)"));
 
   // Disabling tools_dir uses memory-only title and omits helper-script rules
-  const ptrNoTools = led.renderStaticPointer(cfgNoTools);
-  assert.ok(ptrNoTools.startsWith(led.BRIEFING_TITLE_MEMORY_ONLY + "\n\n" + led.PULL_RULE));
+  const ptrNoTools = renderStaticPointer(cfgNoTools);
+  assert.ok(ptrNoTools.startsWith(BRIEFING_TITLE_MEMORY_ONLY + "\n\n" + PULL_RULE));
   assert.equal(ptrNoTools.includes("`tools/`"), false);
   assert.equal(ptrNoTools.includes("skill-drafts"), false);
   assert.ok(ptrNoTools.includes("via `promote` (`sim promote`)"));
   assert.equal(ptrNoTools.includes("`log`"), false);
 
   // Marker comments in tools_dir are escaped
-  const escaped = led.renderStaticPointer({ ...cfgWithTools, tools_dir: "tools<!-- SIM:END -->" });
+  const escaped = renderStaticPointer({ ...cfgWithTools, tools_dir: "tools<!-- SIM:END -->" });
   assert.equal(escaped.includes("<!--"), false);
   assert.equal(escaped.includes("-->"), false);
 
   // Pulled briefing uses SUMMARY_TITLE + Appendix D.2 SUMMARY_RULES without repeating AGENTS.md pointer rules
-  const small = led.newLedger();
+  const small = newLedger();
   log(small, "falsified", 0, { name: "Small" });
-  const pulledSmall = led.renderSummary(small, cfgWithTools);
-  assert.ok(pulledSmall.startsWith(led.SUMMARY_TITLE + "\n\nHow to use these entries:\n"));
+  const pulledSmall = renderSummary(small, cfgWithTools);
+  assert.ok(pulledSmall.startsWith(SUMMARY_TITLE + "\n\nHow to use these entries:\n"));
   assert.equal(pulledSmall.includes("do not hand-edit"), false);
-  assert.equal(pulledSmall.includes(led.PULL_RULE), false);
+  assert.equal(pulledSmall.includes(PULL_RULE), false);
   assert.ok(pulledSmall.includes("1. Treat entries as prior experience, not rigid rules."));
   assert.ok(pulledSmall.includes("7. Consolidate entries via `consolidate` only when they share a verified root cause"));
   assert.equal(pulledSmall.includes("promote_skills"), false);
@@ -500,13 +515,13 @@ test("save/load roundtrip and normalizeLedger validation", (t) => {
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
 
-  const ledger = led.newLedger("demo");
+  const ledger = newLedger("demo");
   log(ledger, "partial", 0, { name: "Persist me" });
-  led.saveLedger(dir, ledger);
-  assert.deepEqual(led.loadLedger(dir), ledger);
+  saveLedger(dir, ledger);
+  assert.deepEqual(loadLedger(dir), ledger);
 
   // Unknown extra keys on problems/attempts/top-level are stripped cleanly and next_id advances past max problem ID
-  const norm = led.normalizeLedger({
+  const norm = normalizeLedger({
     version: 1,
     project: "x",
     next_id: 1,
@@ -545,13 +560,13 @@ test("save/load roundtrip and normalizeLedger validation", (t) => {
   assert.equal(norm.problems[0].attempts[0].what, "Tried lock rewrite");
   assert.equal(norm.problems[0].attempts[0].predicted, "Deadlock disappears");
 
-  assert.throws(() => led.normalizeLedger({ problems: [{ id: "P1" }, { id: "p1" }] }), SimError);
-  assert.throws(() => led.normalizeLedger({ problems: [{ id: "P1", archived: "yes" }] }), /boolean/);
+  assert.throws(() => normalizeLedger({ problems: [{ id: "P1" }, { id: "p1" }] }), SimError);
+  assert.throws(() => normalizeLedger({ problems: [{ id: "P1", archived: "yes" }] }), /boolean/);
   for (const badVer of [99, 0, true]) {
-    assert.throws(() => led.normalizeLedger({ version: badVer }), SimError);
+    assert.throws(() => normalizeLedger({ version: badVer }), SimError);
     assert.throws(() => validateConfig({ version: badVer }), SimError);
   }
 
   fs.writeFileSync(path.join(dir, ".sim", "ledger.json"), "{not json", "utf8");
-  assert.throws(() => led.loadLedger(dir), /not valid JSON/);
+  assert.throws(() => loadLedger(dir), /not valid JSON/);
 });

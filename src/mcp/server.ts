@@ -1,4 +1,4 @@
-import { VERSION } from "../config/constants.js";
+import { VERSION } from "../config.js";
 import { isPlainObject } from "../core/utils.js";
 import { executeSimTool } from "./execute.js";
 import { SIM_TOOL_DEFINITIONS, TOOL_BY_NAME } from "./schemas.js";

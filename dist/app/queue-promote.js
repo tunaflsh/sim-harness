@@ -1,14 +1,11 @@
-import { withProjectLock } from "../config/roots.js";
-import { loadConfig } from "../config/schema.js";
+import { loadConfig, withProjectLock } from "../config.js";
 import { SimError } from "../core/errors.js";
-import { continuePromoteGitAction } from "../git/continue.js";
-import { applyPromoteGitAction } from "../git/land-drop.js";
+import { applyPromoteGitAction, continuePromoteGitAction } from "../git/promote.js";
 import { resolveQueueGitProvenance } from "../git/provenance.js";
 import { PromoteConflictError } from "../git/types.js";
 import { logAttempt } from "../ledger/ops.js";
 import { loadLedger, resolveId, saveLedger } from "../ledger/store.js";
-import { enqueueAttempt } from "../queue/ops.js";
-import { applyQueueRemap, canonicalQueueId, getQueueItem, loadQueue, removeQueueItem, saveQueue } from "../queue/store.js";
+import { applyQueueRemap, canonicalQueueId, enqueueAttempt, getQueueItem, loadQueue, removeQueueItem, saveQueue, } from "../queue.js";
 import { checkTools, dismissSkillDraft, formatToolReport } from "../tool-gate/drafts.js";
 export async function executeQueue(options) {
     const env = options.env ?? process.env;

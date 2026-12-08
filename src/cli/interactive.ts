@@ -1,6 +1,6 @@
 import * as readline from "node:readline/promises";
 
-import type { SimConfig } from "../config/constants.js";
+import type { SimConfig } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { parseTargets } from "./argv.js";
 

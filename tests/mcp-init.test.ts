@@ -1,0 +1,239 @@
+import * as assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { test } from "node:test";
+
+import { executeSimTool } from "../src/mcp.js";
+import { copyToyProject, makeSkill, makeTempDir, makeTool, rmDir } from "./helpers.js";
+import { recordDirect } from "./mcp-helpers.js";
+
+test("MCP init flat options cover all keys and strict key validation rejects unknown arguments across tools", async (t) => {
+  const project = makeTempDir("sim-mcp-init-keys-");
+  t.after(() => rmDir(project));
+  copyToyProject(project, true);
+
+  // Unknown keys on init rejected
+  for (const val of [123, undefined, null]) {
+    const res = await executeSimTool("init", { cwd: project, bogus_key: val });
+    assert.equal(res.isError, true);
+    assert.match(res.text, /unknown argument\(s\) for tool 'init': bogus_key/);
+  }
+
+  // Non-string object entries in sync_targets are rejected
+  const objTargets = await executeSimTool("init", {
+    cwd: project,
+    sync_targets: [{ path: "AGENTS.md", mode: "fenced" }],
+  });
+  assert.equal(objTargets.isError, true);
+  assert.match(objTargets.text, /relative file path strings/);
+
+  // All flat init options applied accurately
+  const initAll = await executeSimTool("init", {
+    cwd: project,
+    project_name: "custom-proj",
+    tools_dir: "scripts",
+    skills_dir: "docs/skills",
+    tool_gate_mode: "warn",
+    tools_ignore: ["common_*", "*.tmp"],
+    summary_budget_chars: 8192,
+    vcs_mode: "local",
+    sync_targets: ["AGENTS.md", "CLAUDE.md"],
+    force: false,
+  });
+  assert.equal(Boolean(initAll.isError), false, initAll.text);
+  const cfg1 = JSON.parse(fs.readFileSync(path.join(project, ".sim", "config.json"), "utf8"));
+  assert.equal(cfg1.project, "custom-proj");
+  assert.equal(cfg1.tools_dir, "scripts");
+  assert.equal(cfg1.skills_dir, "docs/skills");
+  assert.equal(cfg1.tool_gate_mode, "warn");
+  assert.deepEqual(cfg1.tools_ignore, ["common_*", "*.tmp"]);
+  assert.equal(cfg1.summary_budget_chars, 8192);
+  assert.equal(cfg1.vcs_mode, "local");
+  assert.deepEqual(cfg1.sync_targets, ["AGENTS.md", "CLAUDE.md"]);
+
+  // Record an entry, then re-init with force: true resets config to defaults while keeping ledger
+  await recordDirect({
+    cwd: project,
+    name: "Survives force reinit",
+    what: "Tested reset",
+    observed: "Kept ledger",
+    verdict: "fixed",
+  });
+  const forced = await executeSimTool("init", {
+    cwd: project,
+    force: true,
+    project_name: "reset-proj",
+  });
+  assert.equal(Boolean(forced.isError), false, forced.text);
+  assert.ok(forced.text.includes("kept existing"));
+  const cfg2 = JSON.parse(fs.readFileSync(path.join(project, ".sim", "config.json"), "utf8"));
+  assert.equal(cfg2.project, "reset-proj");
+  assert.equal(cfg2.tools_dir, "tools");
+  assert.deepEqual(cfg2.tools_ignore, []);
+  assert.equal(cfg2.summary_budget_chars, 16000);
+  assert.equal(cfg2.vcs_mode, "tracked");
+
+  // Unknown arguments rejected on every tool
+  const unknownCheck = await executeSimTool("check_tools", { cwd: project, bogus: true });
+  assert.equal(unknownCheck.isError, true);
+  assert.match(unknownCheck.text, /unknown argument\(s\) for tool 'check_tools': bogus/);
+
+  const unknownSummary = await executeSimTool("summary", { cwd: project, query: "wrong-tool-key" });
+  assert.equal(unknownSummary.isError, true);
+  assert.match(unknownSummary.text, /unknown argument\(s\) for tool 'summary': query/);
+
+  const unknownToolName = await executeSimTool("nonexistent", { cwd: project });
+  assert.equal(unknownToolName.isError, true);
+  assert.match(unknownToolName.text, /unknown tool/);
+});
+
+test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across queue/promote/archive/consolidate/check_tools/init", async (t) => {
+  const project = makeTempDir("sim-mcp-invariance-");
+  t.after(() => rmDir(project));
+  copyToyProject(project, true);
+
+  const initRes = await executeSimTool("init", { cwd: project });
+  assert.equal(Boolean(initRes.isError), false, initRes.text);
+
+  const agentsPath = path.join(project, "AGENTS.md");
+  const fixedTime = new Date(Date.now() - 60_000);
+  fs.utimesSync(agentsPath, fixedTime, fixedTime);
+  const initialBytes = fs.readFileSync(agentsPath);
+  const initialStat = fs.statSync(agentsPath);
+
+  const assertAgentsUntouched = (step: string) => {
+    assert.deepEqual(fs.readFileSync(agentsPath), initialBytes, `AGENTS.md bytes changed after ${step}`);
+    const st = fs.statSync(agentsPath);
+    assert.equal(st.mtimeMs, initialStat.mtimeMs, `AGENTS.md mtime changed after ${step}`);
+    assert.equal(st.ino, initialStat.ino, `AGENTS.md inode changed after ${step}`);
+  };
+
+  // queue + promote (create + update)
+  const q1 = await executeSimTool("queue", {
+    cwd: project,
+    name: "MCP cache bug",
+    what: "Tried bypass",
+    observed: "Still broken",
+    verdict: "falsified",
+  });
+  assert.equal(Boolean(q1.isError), false, q1.text);
+  assertAgentsUntouched("queue (create)");
+  const p1 = await executeSimTool("promote", { cwd: project, id: "Q1" });
+  assert.equal(Boolean(p1.isError), false, p1.text);
+  assertAgentsUntouched("promote (create)");
+
+  const q2 = await executeSimTool("queue", {
+    cwd: project,
+    id: "P1",
+    what: "Tried key prefix",
+    observed: "Partially fixed",
+    verdict: "partial",
+  });
+  assert.equal(Boolean(q2.isError), false, q2.text);
+  assertAgentsUntouched("queue (update)");
+  const p2 = await executeSimTool("promote", { cwd: project, id: "Q1" });
+  assert.equal(Boolean(p2.isError), false, p2.text);
+  assertAgentsUntouched("promote (update)");
+
+  // archive & unarchive
+  assert.equal(Boolean((await executeSimTool("archive", { cwd: project, id: "P1" })).isError), false);
+  assertAgentsUntouched("archive");
+  assert.equal(Boolean((await executeSimTool("archive", { cwd: project, id: "P1", archived: false })).isError), false);
+  assertAgentsUntouched("unarchive");
+
+  // consolidate
+  await recordDirect({
+    cwd: project,
+    name: "Duplicate MCP cache bug",
+    what: "Another check",
+    observed: "Same root cause",
+    verdict: "falsified",
+  });
+  assert.equal(
+    Boolean(
+      (await executeSimTool("consolidate", { cwd: project, sources: ["P1", "P2"], name: "Unified MCP cache bug" }))
+        .isError,
+    ),
+    false,
+  );
+  assertAgentsUntouched("consolidate");
+
+  // check_tools + promote_skills
+  makeTool(project, "mcp-helper.sh", "#!/bin/sh\necho ok\n");
+  const badTools = await executeSimTool("check_tools", { cwd: project });
+  assert.equal(badTools.isError, true);
+  assertAgentsUntouched("check_tools (failing)");
+
+  const draftsDir = path.join(project, ".sim", "skill-drafts");
+  fs.mkdirSync(draftsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(draftsDir, "mcp-helper.md"),
+    "---\nname: mcp-helper\ndescription: MCP helper script\n---\n\n# mcp-helper\n",
+    "utf8",
+  );
+  const promoted = await executeSimTool("promote", { cwd: project, skills: true });
+  assert.equal(Boolean(promoted.isError), false, promoted.text);
+  assertAgentsUntouched("promote (skills)");
+
+  // re-init
+  const resynced = await executeSimTool("init", { cwd: project });
+  assert.equal(Boolean(resynced.isError), false, resynced.text);
+  assert.ok(resynced.text.includes("sync:   AGENTS.md (unchanged)"));
+  assertAgentsUntouched("init");
+});
+
+test("MCP init emits a non-fatal warning when tools_dir has undocumented scripts and no warning when clean", async (t) => {
+  const dirty = makeTempDir("sim-mcp-init-dirty-");
+  t.after(() => rmDir(dirty));
+  copyToyProject(dirty, false);
+  makeTool(dirty, "preexisting.sh", "#!/bin/sh\necho hi\n");
+
+  const firstDirtyInit = await executeSimTool("init", { cwd: dirty });
+  assert.equal(Boolean(firstDirtyInit.isError), false, firstDirtyInit.text);
+  assert.ok(firstDirtyInit.text.includes("Initialized sim-harness"));
+  assert.ok(firstDirtyInit.text.includes("warning: Undocumented tool(s) in tools/: preexisting."));
+
+  // Malformed SKILL.md frontmatter still produces a non-fatal warning naming the validation problem
+  const badSkillPath = path.join(dirty, ".agents", "skills", "preexisting", "SKILL.md");
+  fs.mkdirSync(path.dirname(badSkillPath), { recursive: true });
+  fs.writeFileSync(badSkillPath, "---\nname: wrong-name\ndescription: mismatch\n---\n", "utf8");
+  const malformedInit = await executeSimTool("init", { cwd: dirty });
+  assert.equal(Boolean(malformedInit.isError), false, malformedInit.text);
+  assert.ok(malformedInit.text.includes("warning: Undocumented tool(s) in tools/: preexisting (invalid SKILL.md:"));
+
+  // Combined sync failure + undocumented tool: isError is true and BOTH warning and sync error are emitted
+  fs.mkdirSync(path.join(dirty, "broken-target"), { recursive: true });
+  const combinedFail = await executeSimTool("init", {
+    cwd: dirty,
+    sync_targets: ["broken-target"],
+  });
+  assert.equal(combinedFail.isError, true);
+  assert.ok(combinedFail.text.includes("warning: Undocumented tool(s) in tools/: preexisting (invalid SKILL.md:"));
+  assert.ok(combinedFail.text.includes("error: sync failed for broken-target:"));
+
+  // Clean repo (no tools yet): no warning; then add tool -> warn; disable -> silent; document -> silent
+  const project = makeTempDir("sim-mcp-init-tools-");
+  t.after(() => rmDir(project));
+  copyToyProject(project, false);
+
+  const cleanInit = await executeSimTool("init", { cwd: project });
+  assert.equal(Boolean(cleanInit.isError), false, cleanInit.text);
+  assert.equal(cleanInit.text.includes("warning:"), false);
+
+  makeTool(project, "audit-helper.sh", "#!/bin/sh\necho hi\n");
+  const warnInit = await executeSimTool("init", { cwd: project });
+  assert.equal(Boolean(warnInit.isError), false, warnInit.text);
+  assert.ok(warnInit.text.includes("Reconfigured sim-harness"));
+  assert.ok(warnInit.text.includes("warning: Undocumented tool(s) in tools/: audit-helper."));
+
+  // Disabling tools_dir omits the tool warning
+  const disabledInit = await executeSimTool("init", { cwd: project, tools_dir: "" });
+  assert.equal(Boolean(disabledInit.isError), false, disabledInit.text);
+  assert.equal(disabledInit.text.includes("Undocumented tool"), false);
+
+  // Documenting the script and re-enabling tools_dir clears the warning
+  makeSkill(project, "audit-helper", "Audit helper");
+  const docInit = await executeSimTool("init", { cwd: project, tools_dir: "tools" });
+  assert.equal(Boolean(docInit.isError), false, docInit.text);
+  assert.equal(docInit.text.includes("warning:"), false);
+});

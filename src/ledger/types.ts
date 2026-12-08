@@ -2,7 +2,6 @@ export const LEDGER_VERSION = 1;
 export const VERDICTS = ["falsified", "partial", "fixed", "regressed"] as const;
 export type Verdict = (typeof VERDICTS)[number];
 
-export const REQUIRED_TEXT_FIELDS = ["what", "observed"] as const;
 export const SOFT_LIMIT_CHARS = 280;
 export const BRIEFING_FIELD_LIMIT = 240; // per-field truncation inside the briefing
 

@@ -1,11 +1,15 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { ledgerPath } from "../config/constants.js";
+import { SIM_DIR } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { readJson, writeJson } from "../core/fs.js";
 import { isPlainObject, isStrictInt } from "../core/utils.js";
 import { isVerdict, LEDGER_VERSION } from "./types.js";
+export const LEDGER_FILE = "ledger.json";
 const ID_RE = /^\s*[Pp]?\s*(\d+)\s*$/;
+export function ledgerPath(root) {
+    return path.join(root, SIM_DIR, LEDGER_FILE);
+}
 /**
  * Deterministic dedup key: lowercase, strip non-alphanumeric punctuation,
  * collapse whitespace.

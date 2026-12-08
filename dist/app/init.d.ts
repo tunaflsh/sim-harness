@@ -1,4 +1,4 @@
-import { type SimConfig, type ToolGateMode, type VcsMode } from "../config/constants.js";
+import { type SimConfig, type ToolGateMode, type VcsMode } from "../config.js";
 export interface InitPatch {
     projectName?: string;
     toolsDir?: string;

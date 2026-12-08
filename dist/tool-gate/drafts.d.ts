@@ -1,5 +1,7 @@
-import { type SimConfig } from "../config/constants.js";
+import { type SimConfig } from "../config.js";
 import { ToolReport, type CheckToolsOptions, type PromotedSkill } from "./types.js";
+export declare const SKILL_FILE = "SKILL.md";
+export declare const SKILL_DRAFTS_DIR = ".sim/skill-drafts";
 export declare function normalizeDraftStem(raw: string): string;
 export declare function dismissSkillDraft(root: string, rawStem: string): string;
 export declare function listDraftFiles(root: string): Map<string, string>;

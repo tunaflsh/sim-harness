@@ -4,17 +4,19 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 
-import { defaultConfig, loadConfig, SimError, validateConfig, writeConfig } from "../src/config.js";
-import * as tg from "../src/tool-gate.js";
+import { defaultConfig, loadConfig, validateConfig, writeConfig } from "../src/config.js";
+import { SimError } from "../src/core/errors.js";
+import { checkTools, formatToolReport, SKILL_DRAFTS_DIR } from "../src/tool-gate/drafts.js";
+import { ToolReport, type ToolReportDict, type ToolStatus } from "../src/tool-gate/types.js";
 import { assertOk, copyToyProject, gitAvailable, initGitRepo, makeSkill, makeTempDir, makeTool, rmDir, runCliSync } from "./helpers.js";
 
 function setupProj(dir: string): void {
   writeConfig(dir, defaultConfig("demo"));
 }
 
-function checkWith(dir: string, overrides: Record<string, unknown> = {}): tg.ToolReport {
+function checkWith(dir: string, overrides: Record<string, unknown> = {}): ToolReport {
   const cfg = validateConfig({ ...loadConfig(dir), ...overrides });
-  return tg.checkTools(dir, cfg);
+  return checkTools(dir, cfg);
 }
 
 test("no tools dir is ok", (t) => {
@@ -143,7 +145,7 @@ test("tools_ignore globs, disabled gate, custom dirs, and formatToolReport", (t)
   const disabled = checkWith(dir, { tools_dir: "" });
   assert.equal(disabled.ok, true);
   assert.equal(disabled.enabled, false);
-  assert.ok(tg.formatToolReport(disabled).includes("disabled"));
+  assert.ok(formatToolReport(disabled).includes("disabled"));
 
   makeTool(dir, "x.sh", "#!/bin/sh\n", { toolsDir: "scripts" });
   makeSkill(dir, "x", "Custom tool", { skillsDir: "docs/skills" });
@@ -153,9 +155,9 @@ test("tools_ignore globs, disabled gate, custom dirs, and formatToolReport", (t)
 
   makeSkill(dir, "real", "Real tool");
   const cfg = loadConfig(dir);
-  const report = tg.checkTools(dir, cfg);
+  const report = checkTools(dir, cfg);
   assert.equal(report.ok, false);
-  const formatted = tg.formatToolReport(report);
+  const formatted = formatToolReport(report);
   assert.equal(formatted.includes("tools/real.sh"), false);
   assert.ok(formatted.includes("[FAIL] tools/common_lib.py: missing .agents/skills/common_lib/SKILL.md"));
   assert.ok(formatted.includes("Add missing .agents/skills/<stem>/SKILL.md"));
@@ -190,7 +192,7 @@ test("check-tools --staged ignores unstaged WIP tools and checks only staged too
   spawnSync("git", ["add", "tools/new-tool.sh"], { cwd: dir, encoding: "utf8" });
   const stagedFail = runCliSync(dir, ["check-tools", "--staged", "--strict", "--json"]);
   assert.equal(stagedFail.status, 1);
-  const report = JSON.parse(stagedFail.stdout) as tg.ToolReportDict;
+  const report = JSON.parse(stagedFail.stdout) as ToolReportDict;
   assert.equal(report.ok, false);
   assert.equal(report.staged, true);
   assert.deepEqual(
@@ -210,7 +212,7 @@ test("check-tools --staged ignores unstaged WIP tools and checks only staged too
   spawnSync("git", ["add", "tools/pkgtool/__main__.py"], { cwd: dir, encoding: "utf8" });
   const pkgFail = runCliSync(dir, ["check-tools", "--staged", "--strict", "--json"]);
   assert.equal(pkgFail.status, 1);
-  assert.ok(JSON.parse(pkgFail.stdout).tools.some((x: tg.ToolStatus) => x.name === "pkgtool" && !x.ok));
+  assert.ok(JSON.parse(pkgFail.stdout).tools.some((x: ToolStatus) => x.name === "pkgtool" && !x.ok));
 
   // Staging deletion of an already-committed tool does NOT fail --staged
   makeSkill(dir, "pkgtool", "Pkg tool");
@@ -226,7 +228,7 @@ test("check-tools --staged outside git repository fails cleanly", (t) => {
   t.after(() => rmDir(dir));
   setupProj(dir);
   assert.throws(
-    () => tg.checkTools(dir, loadConfig(dir), { staged: true }),
+    () => checkTools(dir, loadConfig(dir), { staged: true }),
     (err: unknown) => err instanceof SimError && err.message.includes("staged tool check requires a git repository"),
   );
 });
@@ -242,7 +244,7 @@ test("check-tools --staged works on an unborn git repo with zero commits", (t) =
   setupProj(dir);
   makeTool(dir, "first.py", "print(1)\n");
   spawnSync("git", ["add", "tools/first.py"], { cwd: dir, encoding: "utf8" });
-  const report = tg.checkTools(dir, loadConfig(dir), { staged: true });
+  const report = checkTools(dir, loadConfig(dir), { staged: true });
   assert.equal(report.ok, false);
   assert.deepEqual(
     report.tools.map((x) => x.name),
@@ -257,7 +259,7 @@ test("check-tools reports drafts in .sim/skill-drafts/ and promote --skills / --
 
   makeTool(dir, "capture.py", "print('cap')\n");
   makeTool(dir, "broken.py", "print('bad')\n");
-  const draftsDir = path.join(dir, tg.SKILL_DRAFTS_DIR);
+  const draftsDir = path.join(dir, SKILL_DRAFTS_DIR);
   fs.mkdirSync(draftsDir, { recursive: true });
   const captureDraft = "---\nname: capture\ndescription: Capture frame buffer to PNG\n---\n\n# capture\nRun `tools/capture.py`.\n";
   fs.writeFileSync(path.join(draftsDir, "capture.md"), captureDraft, "utf8");
@@ -265,7 +267,7 @@ test("check-tools reports drafts in .sim/skill-drafts/ and promote --skills / --
   fs.writeFileSync(path.join(draftsDir, "orphan.md"), "---\nname: orphan\ndescription: No script\n---\n", "utf8");
 
   // Read-only check surfaces valid draft, invalid draft, and orphan draft without mutating disk
-  const readOnly = tg.checkTools(dir, loadConfig(dir));
+  const readOnly = checkTools(dir, loadConfig(dir));
   assert.equal(readOnly.ok, false);
   assert.deepEqual(readOnly.promoted, []);
   assert.deepEqual(readOnly.orphan_drafts, [".sim/skill-drafts/orphan.md"]);
@@ -275,7 +277,7 @@ test("check-tools reports drafts in .sim/skill-drafts/ and promote --skills / --
   const badStatus = readOnly.tools.find((x) => x.name === "broken");
   assert.equal(badStatus?.draft?.ok, false);
   assert.match(badStatus?.draft?.problem ?? "", /invalid draft: name 'wrong-name' != 'broken'/);
-  const formatted = tg.formatToolReport(readOnly);
+  const formatted = formatToolReport(readOnly);
   assert.ok(formatted.includes("draft ready: .sim/skill-drafts/capture.md"));
   assert.ok(formatted.includes("draft invalid: .sim/skill-drafts/broken.md"));
   assert.ok(formatted.includes("Orphan draft(s)"));
@@ -285,7 +287,7 @@ test("check-tools reports drafts in .sim/skill-drafts/ and promote --skills / --
   // Promoting via `sim promote --skills` moves valid drafts into SKILL.md and leaves invalid/orphan drafts untouched
   const promo1 = runCliSync(dir, ["promote", "--skills", "--json"]);
   assert.equal(promo1.status, 1); // broken.py still undocumented
-  const d1 = JSON.parse(promo1.stdout) as tg.ToolReportDict;
+  const d1 = JSON.parse(promo1.stdout) as ToolReportDict;
   assert.deepEqual(d1.promoted, [
     { name: "capture", from: ".sim/skill-drafts/capture.md", to: ".agents/skills/capture/SKILL.md" },
   ]);
@@ -314,6 +316,6 @@ test("check-tools reports drafts in .sim/skill-drafts/ and promote --skills / --
   assert.equal(fs.existsSync(draftsDir), false); // empty drafts dir removed cleanly
 
   // Low-level library guard still rejects staged + promote combination; CLI check-tools rejects --promote
-  assert.throws(() => tg.checkTools(dir, loadConfig(dir), { staged: true, promote: true }), SimError);
+  assert.throws(() => checkTools(dir, loadConfig(dir), { staged: true, promote: true }), SimError);
   assert.equal(runCliSync(dir, ["check-tools", "--promote"]).status, 2);
 });

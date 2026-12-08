@@ -10,7 +10,6 @@ import {
 } from "./store.js";
 import {
   isVerdict,
-  REQUIRED_TEXT_FIELDS,
   SOFT_LIMIT_CHARS,
   VERDICTS,
   type Attempt,
@@ -22,6 +21,21 @@ import {
   type LogResult,
   type Problem,
 } from "./types.js";
+
+export const REQUIRED_TEXT_FIELDS = ["what", "observed"] as const;
+
+export function collectFieldLengthWarnings(fields: Array<[string, string]>): string[] {
+  const warnings: string[] = [];
+  for (const [field, text] of fields) {
+    if (text.length > SOFT_LIMIT_CHARS) {
+      warnings.push(
+        `'${field}' is ${text.length} chars (> ${SOFT_LIMIT_CHARS}); keep it to 1-2 sentences and ` +
+          "put raw logs/diffs in evidence files",
+      );
+    }
+  }
+  return warnings;
+}
 
 function touch(problem: Problem, now: string): void {
   problem.updated_at = now;
@@ -68,20 +82,11 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
     throw new SimError("pass 'id' (P#) for an existing problem or a non-empty 'name' (with letters/digits)");
   }
 
-  const warnings: string[] = [];
-  const checkLengths: Array<[string, string]> = [
+  const warnings = collectFieldLengthWarnings([
     ["what", requiredTexts.what.trim()],
     ...(predictedTrimmed ? ([["predicted", predictedTrimmed]] as Array<[string, string]>) : []),
     ["observed", requiredTexts.observed.trim()],
-  ];
-  for (const [k, text] of checkLengths) {
-    if (text.length > SOFT_LIMIT_CHARS) {
-      warnings.push(
-        `'${k}' is ${text.length} chars (> ${SOFT_LIMIT_CHARS}); keep it to 1-2 sentences and ` +
-          "put raw logs/diffs in evidence files",
-      );
-    }
-  }
+  ]);
 
   let created = false;
   let reopened = false;

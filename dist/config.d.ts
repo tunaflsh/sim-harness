@@ -1,11 +1,47 @@
-export { SimError } from "./core/errors.js";
-export { atomicWrite, readJson, realpathSafe, safeRelpath, writeJson } from "./core/fs.js";
-export { detectGitWorktree, type GitWorktreeInfo } from "./core/git.js";
-export { type LockOptions } from "./core/lock.js";
-export { CONFIG_FILE, CONFIG_VERSION, configPath, DEFAULT_CONFIG, DEFAULT_SYNC_TARGETS, defaultConfig, isInitialized, LEDGER_FILE, ledgerPath, LOCK_FILE, lockPath, QUEUE_FILE, queuePath, SIM_DIR, simDir, TOOL_GATE_MODES, VCS_MODES, VERSION, type SimConfig, type ToolGateMode, type VcsMode, } from "./config/constants.js";
-export { resolveSimRoots, withProjectLock, type SimRoots } from "./config/roots.js";
-export { loadConfig, validateConfig, writeConfig } from "./config/schema.js";
-export { continuePromoteGitAction } from "./git/continue.js";
-export { applyPromoteGitAction } from "./git/land-drop.js";
-export { resolveQueueGitProvenance } from "./git/provenance.js";
-export { PromoteConflictError, type ContinuePromoteGitOptions, type ContinuePromoteGitResult, type PendingGitOp, type PendingPromoteOverrides, type PromoteGitActionOptions, type PromoteGitActionResult, type QueueGitProvenance, } from "./git/types.js";
+import { type LockOptions } from "./core/lock.js";
+export declare const VERSION = "1.0.0";
+export declare const SIM_DIR = ".sim";
+export declare const CONFIG_FILE = "config.json";
+export declare const LOCK_FILE = ".lock";
+export declare const CONFIG_VERSION = 1;
+export declare const TOOL_GATE_MODES: readonly ["enforce", "warn", "off"];
+export declare const VCS_MODES: readonly ["tracked", "local"];
+export type ToolGateMode = (typeof TOOL_GATE_MODES)[number];
+export type VcsMode = (typeof VCS_MODES)[number];
+export interface SimConfig {
+    version: number;
+    project: string;
+    tools_dir: string;
+    skills_dir: string;
+    tool_gate_mode: ToolGateMode;
+    tools_ignore: string[];
+    summary_budget_chars: number;
+    vcs_mode: VcsMode;
+    sync_targets: string[];
+}
+export declare const DEFAULT_SYNC_TARGETS: string[];
+export declare const DEFAULT_CONFIG: SimConfig;
+export declare function simDir(root: string): string;
+export declare function configPath(root: string): string;
+export declare function lockPath(root: string): string;
+export declare function isInitialized(root: string): boolean;
+export declare function defaultConfig(project?: string): SimConfig;
+export interface SimRoots {
+    /** Canonical project root owning `.sim/` (resolved to primary worktree when inside a linked worktree). */
+    simRoot: string;
+    /** Working-tree project root corresponding to the caller's worktree (for tools/skills/git checks). */
+    worktreeRoot: string;
+}
+/**
+ * Resolve both the canonical `.sim/` root (`simRoot`, always in the primary Git worktree when
+ * called from a linked worktree) and the caller's corresponding working-tree root (`worktreeRoot`).
+ */
+export declare function resolveSimRoots(start?: string): SimRoots | null;
+/**
+ * Exclusive advisory lockfile (`.sim/.lock`) guarding read-modify-write cycles
+ * of `.sim/ledger.json`, `.sim/config.json`, and synced instruction files.
+ */
+export declare function withProjectLock<T>(root: string, fn: () => T | Promise<T>, options?: LockOptions): Promise<T>;
+export declare function validateConfig(cfg: unknown): SimConfig;
+export declare function loadConfig(root: string): SimConfig;
+export declare function writeConfig(root: string, cfg: unknown): SimConfig;

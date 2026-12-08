@@ -1,8 +1,3 @@
-export declare const SCRIPT_EXTENSIONS: Set<string>;
-export declare const IGNORED_NAMES: Set<string>;
-export declare const IGNORED_SUFFIXES: string[];
-export declare const SKILL_FILE = "SKILL.md";
-export declare const SKILL_DRAFTS_DIR = ".sim/skill-drafts";
 export interface DraftStatus {
     path: string;
     ok: boolean;
