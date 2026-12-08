@@ -262,8 +262,8 @@ test("install-git-hook preserves existing hook, is idempotent, and enforces stag
   fs.writeFileSync(hookPath, existingHook, "utf8");
   fs.chmodSync(hookPath, 0o755);
 
-  // Install hook -> updated, preserves shebang + existing hook lines
-  const r1 = assertOk(runCliSync(dir, ["install-git-hook"]));
+  // Install hook via `sim init --install-git-hook` -> updated, preserves shebang + existing hook lines
+  const r1 = assertOk(runCliSync(dir, ["init", "--install-git-hook"]));
   assert.match(r1.stdout, /pre-commit.*\(updated\)/);
   const hookText1 = fs.readFileSync(hookPath, "utf8");
   assert.ok(hookText1.startsWith("#!/bin/sh\n"));
@@ -273,7 +273,7 @@ test("install-git-hook preserves existing hook, is idempotent, and enforces stag
   assert.ok(hookText1.includes(sync.HOOK_END));
 
   // Idempotent second run -> unchanged, only one block
-  const r2 = assertOk(runCliSync(dir, ["install-git-hook"]));
+  const r2 = assertOk(runCliSync(dir, ["init", "--install-git-hook"]));
   assert.match(r2.stdout, /\(unchanged\)/);
   assert.equal(fs.readFileSync(hookPath, "utf8"), hookText1);
   assert.equal(hookText1.split(sync.HOOK_START).length - 1, 1);

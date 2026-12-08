@@ -652,13 +652,13 @@ export function formatToolReport(report) {
     else {
         const readyCount = report.failing.filter((t) => t.draft?.ok).length;
         if (readyCount === report.failing.length) {
-            lines.push("Promote ready drafts with `sim check-tools --promote` (`promote: true`).");
+            lines.push("Promote ready drafts with `promote_skills` (`sim promote-skills`).");
         }
         else if (readyCount > 0) {
-            lines.push("Promote ready drafts with `sim check-tools --promote` (`promote: true`), or add missing SKILL.md files.");
+            lines.push("Promote ready drafts with `promote_skills` (`sim promote-skills`), or add missing SKILL.md files.");
         }
         else {
-            lines.push(`Add missing ${report.skills_dir}/<name>/SKILL.md (or draft in ${SKILL_DRAFTS_DIR}/<name>.md and promote).`);
+            lines.push(`Add missing ${report.skills_dir}/<name>/SKILL.md (or draft in ${SKILL_DRAFTS_DIR}/<name>.md and run \`promote_skills\`).`);
         }
     }
     return lines.join("\n");

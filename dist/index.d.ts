@@ -1,9 +1,10 @@
+import { type McpToolDefinition } from "./mcp.js";
 export * from "./config.js";
 export * from "./ledger.js";
 export * from "./sync.js";
 export * from "./tool-gate.js";
 export { runCli, type CliIO } from "./cli.js";
-export { executeSimTool, handleJsonRpcMessage, SIM_ACTIONS, SIM_TOOL_DEFINITION, SIM_TOOL_DESCRIPTION, SIM_TOOL_INPUT_SCHEMA, SIM_TOOL_NAME, startStdioServer, type JsonRpcResponse, type SimAction, type SimToolResult, } from "./mcp.js";
+export { executeSimTool, handleJsonRpcMessage, READ_ONLY_SIM_TOOLS, SIM_TOOL_DEFINITIONS, SIM_TOOL_NAMES, startStdioServer, type JsonRpcResponse, type McpToolDefinition, type McpToolInputSchema, type SimToolName, type SimToolResult, } from "./mcp.js";
 /**
  * Cordis / DSH plugin metadata and entry point (zero runtime dependencies).
  */
@@ -82,14 +83,15 @@ export interface DshContext {
         register?: (tool: DshToolDefinition) => unknown;
     };
 }
+export declare const DSH_TOOL_PREFIX = "sim_";
 /**
  * Create the DSH SkillProvider serving the bundled `/sim` skill from `skills/sim/SKILL.md`.
  */
 export declare function createDshSkillProvider(): DshSkillProvider;
 /**
- * Convert `SIM_TOOL_INPUT_SCHEMA` to the raw JSON Schema subset enforced by `@deepseek-ai/dsh-tools`
- * (notably requiring boolean `additionalProperties` on object nodes).
+ * Convert an MCP tool definition's inputSchema to the raw JSON Schema subset enforced by
+ * `@deepseek-ai/dsh-tools` (notably boolean `additionalProperties` and optional `cwd`).
  */
-export declare function buildDshSimParameters(): DshJsonSchema;
-export declare function createDshSimTool(ctx?: DshContext): DshToolDefinition;
+export declare function buildDshToolParameters(def: McpToolDefinition): DshJsonSchema;
+export declare function createDshSimTools(ctx?: DshContext): DshToolDefinition[];
 export declare function apply(ctx: DshContext | undefined): void;

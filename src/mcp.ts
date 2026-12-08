@@ -22,7 +22,6 @@ import {
   type SimConfig,
 } from "./config.js";
 import {
-  archiveProblem,
   find,
   loadLedger,
   logAttempt,
@@ -34,106 +33,223 @@ import {
   resolveId,
   resolveShowIds,
   saveLedger,
-  unarchiveProblem,
+  setArchived,
   VERDICTS,
 } from "./ledger.js";
 import { configureVcs, contextWarnings, installGitHook, syncAll, SyncError } from "./sync.js";
 import { checkTools, formatToolReport } from "./tool-gate.js";
 
-export const SIM_TOOL_NAME = "sim";
-
-export const SIM_ACTIONS = [
-  "init",
+export const SIM_TOOL_NAMES = [
   "summary",
-  "log",
   "show",
   "find",
-  "archive",
-  "unarchive",
-  "merge",
   "check_tools",
-  "install_git_hook",
-  "sync",
+  "log",
+  "archive",
+  "merge",
+  "promote_skills",
+  "init",
 ] as const;
 
-export type SimAction = (typeof SIM_ACTIONS)[number];
+export type SimToolName = (typeof SIM_TOOL_NAMES)[number];
 
-export const SIM_TOOL_DESCRIPTION =
-  "Self-Improvement Memory (SIM) experiment log of tested attempts and observed outcomes, plus tools/ -> SKILL.md check. " +
-  "Run action='summary' at task start and after compaction; record tested outcomes with action='log' " +
-  "(falsified defaults reverted=true; pass reverted=false to opt out).";
+export const READ_ONLY_SIM_TOOLS: ReadonlySet<SimToolName> = new Set([
+  "summary",
+  "show",
+  "find",
+  "check_tools",
+]);
 
-export const SIM_TOOL_INPUT_SCHEMA = {
-  type: "object",
-  properties: {
-    action: {
-      type: "string",
-      enum: [...SIM_ACTIONS],
-      description: "Operation to perform.",
-    },
-    cwd: {
-      type: "string",
-      description: "Workspace/project directory.",
-    },
-    // Shared identifiers & log fields
-    id: {
-      type: "string",
-      description:
-        'Problem ID (P#, follows aliases) for log/show/archive/unarchive; show also accepts comma-separated IDs (e.g. "P1,P3").',
-    },
-    name: { type: "string", description: "Problem title for log (reuses normalized match or creates P#)." },
-    what: { type: "string", description: "What was tried and why (required for log)." },
-    observed: { type: "string", description: "Observed outcome (required for log)." },
-    verdict: {
-      type: "string",
-      enum: [...VERDICTS],
-      description: "Evaluated outcome for log (or single-verdict filter for find).",
-    },
-    predicted: { type: "string", description: "Optional predicted outcome for log." },
-    reverted: {
-      type: "boolean",
-      description: "Whether changes were reverted (log default: true for falsified, false otherwise).",
-    },
-    reopen: { type: "boolean", description: "Unarchive an archived problem when logging against it." },
-    files: { type: "array", items: { type: "string" }, description: "Modified/inspected files (log)." },
-    evidence: { type: "array", items: { type: "string" }, description: "Paths to logs/diffs/captures (log)." },
-    tags: { type: "array", items: { type: "string" }, description: "Tags to attach (log) or filter by (summary, find)." },
-    harness: { type: "string", description: "Optional harness audit tag (log)." },
-    model: { type: "string", description: "Optional model audit tag (log)." },
-    timestamp: { type: "string", description: "Optional ISO timestamp for backdating a historical attempt (log)." },
-    // summary / show / find
-    budget: { type: "integer", description: "Char budget override before summary switches to 1-line index (summary)." },
-    query: { type: "string", description: "Search query terms (find)." },
-    verdicts: { type: "array", items: { type: "string", enum: [...VERDICTS] }, description: "Filter verdicts (find)." },
-    include_archived: { type: "boolean", description: "Include archived problems (find)." },
-    json: { type: "boolean", description: "Return JSON output (show, find, check_tools)." },
-    // merge
-    src: { type: "string", description: "Source problem ID to merge from (merge)." },
-    dst: { type: "string", description: "Destination problem ID to merge into (merge)." },
-    // check_tools
-    staged: { type: "boolean", description: "Inspect only staged tools_dir files (check_tools)." },
-    promote: {
-      type: "boolean",
-      description:
-        "Validate and promote finalized drafts from .sim/skill-drafts/<name>.md into <skills_dir>/<name>/SKILL.md (check_tools).",
-    },
-    strict: { type: "boolean", description: "Fail on undocumented tools even in warn/off mode (check_tools)." },
-    // init
-    config: {
+export interface McpToolInputSchema {
+  type: "object";
+  additionalProperties: false;
+  properties: Record<string, Record<string, unknown>>;
+  required: string[];
+}
+
+export interface McpToolDefinition {
+  name: SimToolName;
+  description: string;
+  inputSchema: McpToolInputSchema;
+}
+
+const CWD_PROP = {
+  type: "string",
+  description: "Workspace/project directory.",
+};
+
+export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
+  {
+    name: "summary",
+    description:
+      "Pull the SIM experiment briefing (full entries within budget, or a 1-line index when over budget). " +
+      "Call at task start and after compaction.",
+    inputSchema: {
       type: "object",
-      description:
-        "Optional settings for action='init' (see /sim skill): project_name, tools_dir, " +
-        "skills_dir, tool_gate_mode, summary_budget_chars, vcs_mode, sync_targets, force.",
+      additionalProperties: false,
+      properties: {
+        cwd: CWD_PROP,
+        tags: { type: "array", items: { type: "string" }, description: "Filter briefing to problems matching any tag." },
+        budget: { type: "integer", description: "Char budget override before switching to a 1-line index." },
+      },
+      required: ["cwd"],
     },
   },
-  required: ["action", "cwd"],
-} as const;
+  {
+    name: "show",
+    description: "Show full attempt history, files, evidence paths, and provenance for one or more problem IDs.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        cwd: CWD_PROP,
+        id: {
+          type: "string",
+          description: 'Problem ID (P#, follows aliases), or comma-separated IDs (e.g. "P1,P3").',
+        },
+        json: { type: "boolean", description: "Return JSON output." },
+      },
+      required: ["cwd", "id"],
+    },
+  },
+  {
+    name: "find",
+    description: "Search SIM problems and attempts across active and archived history.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        cwd: CWD_PROP,
+        query: { type: "string", description: "Search query terms." },
+        tags: { type: "array", items: { type: "string" }, description: "Filter to problems carrying all specified tags." },
+        verdicts: { type: "array", items: { type: "string", enum: [...VERDICTS] }, description: "Filter by verdicts." },
+        verdict: { type: "string", enum: [...VERDICTS], description: "Single-verdict filter shorthand." },
+        include_archived: { type: "boolean", description: "Include archived problems." },
+        json: { type: "boolean", description: "Return JSON output." },
+      },
+      required: ["cwd"],
+    },
+  },
+  {
+    name: "check_tools",
+    description:
+      "Read-only check verifying scripts in tools_dir have valid SKILL.md docs and reporting pending or orphan drafts in .sim/skill-drafts/.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        cwd: CWD_PROP,
+        staged: { type: "boolean", description: "Inspect only staged files under tools_dir." },
+        strict: { type: "boolean", description: "Fail on undocumented tools even in warn/off mode." },
+        json: { type: "boolean", description: "Return JSON output." },
+      },
+      required: ["cwd"],
+    },
+  },
+  {
+    name: "log",
+    description:
+      "Record one tested attempt and its observed outcome. Creates a new problem or appends to an existing id or matching name. " +
+      "falsified defaults reverted=true (pass reverted=false to opt out); pass reopen=true to log against an archived problem.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        cwd: CWD_PROP,
+        id: { type: "string", description: "Existing problem ID (P#, follows aliases). Pass either id or name." },
+        name: { type: "string", description: "Problem title (reuses normalized match or creates P#). Pass either id or name." },
+        what: { type: "string", description: "What was tried and why (1-2 sentences)." },
+        observed: { type: "string", description: "Actual observed outcome (1-2 sentences)." },
+        verdict: { type: "string", enum: [...VERDICTS], description: "Evaluated outcome." },
+        predicted: { type: "string", description: "Optional predicted outcome." },
+        reverted: {
+          type: "boolean",
+          description: "Whether changes were reverted (default: true for falsified, false otherwise).",
+        },
+        reopen: { type: "boolean", description: "Unarchive an archived problem when logging against it." },
+        files: { type: "array", items: { type: "string" }, description: "Modified or inspected file paths." },
+        evidence: { type: "array", items: { type: "string" }, description: "Paths to logs, diffs, or captures." },
+        tags: { type: "array", items: { type: "string" }, description: "Tags to attach to the problem." },
+        harness: { type: "string", description: "Optional harness audit tag." },
+        model: { type: "string", description: "Optional model audit tag." },
+        timestamp: { type: "string", description: "Optional ISO timestamp for backdating a historical attempt." },
+      },
+      required: ["cwd", "what", "observed", "verdict"],
+    },
+  },
+  {
+    name: "archive",
+    description: "Archive a settled problem out of default briefings, or restore it by passing archived=false.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        cwd: CWD_PROP,
+        id: { type: "string", description: "Problem ID (P#, follows aliases)." },
+        archived: { type: "boolean", description: "True to archive (default), false to unarchive." },
+      },
+      required: ["cwd", "id"],
+    },
+  },
+  {
+    name: "merge",
+    description: "Semantically merge duplicate problem src chronologically into dst and record alias src -> dst.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        cwd: CWD_PROP,
+        src: { type: "string", description: "Source problem ID to merge from." },
+        dst: { type: "string", description: "Destination problem ID to merge into." },
+      },
+      required: ["cwd", "src", "dst"],
+    },
+  },
+  {
+    name: "promote_skills",
+    description:
+      "Coordinator tool: validate finalized drafts in .sim/skill-drafts/<name>.md and atomically promote them into <skills_dir>/<name>/SKILL.md.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        cwd: CWD_PROP,
+        strict: { type: "boolean", description: "Fail if undocumented tools remain even in warn/off mode." },
+        json: { type: "boolean", description: "Return JSON output." },
+      },
+      required: ["cwd"],
+    },
+  },
+  {
+    name: "init",
+    description:
+      "Create or reconfigure .sim/, sync the static pointer block into configured instruction files (preserving any existing ledger), " +
+      "warn on undocumented tools, and optionally install the staged Git pre-commit hook.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        cwd: CWD_PROP,
+        project_name: { type: "string", description: "Project name stored in .sim/config.json." },
+        tools_dir: { type: "string", description: 'Helper scripts directory (default "tools"; "" disables tool check).' },
+        skills_dir: { type: "string", description: 'Tool skills directory (default ".agents/skills").' },
+        tool_gate_mode: { type: "string", enum: [...TOOL_GATE_MODES], description: "Tool check mode (default enforce)." },
+        summary_budget_chars: { type: "integer", description: "Char budget before summary switches to 1-line index (default 16000)." },
+        vcs_mode: { type: "string", enum: [...VCS_MODES], description: 'Commit .sim/ ("tracked") or exclude locally ("local").' },
+        sync_targets: {
+          type: "array",
+          items: { type: "string" },
+          description: 'Relative instruction file paths to sync the static pointer block into (default ["AGENTS.md"]).',
+        },
+        install_git_hook: { type: "boolean", description: "Install or update the staged Git pre-commit tool check hook." },
+        force: { type: "boolean", description: "Reset config to defaults (+ passed options); never overwrites ledger." },
+      },
+      required: ["cwd"],
+    },
+  },
+];
 
-export const SIM_TOOL_DEFINITION = {
-  name: SIM_TOOL_NAME,
-  description: SIM_TOOL_DESCRIPTION,
-  inputSchema: SIM_TOOL_INPUT_SCHEMA,
-};
+const TOOL_BY_NAME: ReadonlyMap<string, McpToolDefinition> = new Map(SIM_TOOL_DEFINITIONS.map((t) => [t.name, t]));
 
 export interface SimToolResult {
   text: string;
@@ -210,212 +326,174 @@ function resolveStartCwd(args: Record<string, unknown>, defaultCwd?: string): st
 function requireProjectRoot(cwd: string): string {
   const root = findProjectRoot(cwd);
   if (root === null) {
-    throw new SimError(`no ${SIM_DIR}/${CONFIG_FILE} found in ${cwd} or any parent; run action 'init' first`);
+    throw new SimError(`no ${SIM_DIR}/${CONFIG_FILE} found in ${cwd} or any parent; run 'init' first`);
   }
   return root;
 }
 
-// --------------------------------------------------------------------------- action executor
-
-const ALLOWED_INIT_CONFIG_KEYS = new Set([
-  "project_name",
-  "tools_dir",
-  "skills_dir",
-  "tool_gate_mode",
-  "summary_budget_chars",
-  "vcs_mode",
-  "sync_targets",
-  "force",
-]);
-
-const SCHEMA_KEYS: ReadonlySet<string> = new Set(Object.keys(SIM_TOOL_INPUT_SCHEMA.properties));
-
-const ALLOWED_ACTION_KEYS: Record<SimAction, ReadonlySet<string>> = {
-  init: new Set(["action", "cwd", "config"]),
-  summary: new Set(["action", "cwd", "tags", "budget"]),
-  log: new Set([
-    "action",
-    "cwd",
-    "id",
-    "name",
-    "what",
-    "observed",
-    "verdict",
-    "predicted",
-    "reverted",
-    "reopen",
-    "files",
-    "evidence",
-    "tags",
-    "harness",
-    "model",
-    "timestamp",
-  ]),
-  show: new Set(["action", "cwd", "id", "json"]),
-  find: new Set(["action", "cwd", "query", "tags", "verdicts", "verdict", "include_archived", "json"]),
-  archive: new Set(["action", "cwd", "id"]),
-  unarchive: new Set(["action", "cwd", "id"]),
-  merge: new Set(["action", "cwd", "src", "dst"]),
-  check_tools: new Set(["action", "cwd", "staged", "promote", "strict", "json"]),
-  install_git_hook: new Set(["action", "cwd"]),
-  sync: new Set(["action", "cwd"]),
-};
-
-function validateActionKeys(action: SimAction, rawArgs: Record<string, unknown>): void {
-  const allowed = ALLOWED_ACTION_KEYS[action];
-  const extraKeys = Object.keys(rawArgs).filter(
-    (k) => !allowed.has(k) && ((rawArgs[k] !== undefined && rawArgs[k] !== null) || !SCHEMA_KEYS.has(k)),
-  );
-  if (extraKeys.length === 0) return;
-
-  if (action === "init") {
-    const misplaced = extraKeys.filter((k) => ALLOWED_INIT_CONFIG_KEYS.has(k));
-    const unknown = extraKeys.filter((k) => !ALLOWED_INIT_CONFIG_KEYS.has(k));
-    const parts: string[] = [];
-    if (misplaced.length > 0) {
-      parts.push(`pass init option(s) under 'config': ${misplaced.join(", ")}`);
+function validateToolKeys(toolDef: McpToolDefinition, rawArgs: Record<string, unknown>): void {
+  const allowed = toolDef.inputSchema.properties;
+  const unknown: string[] = [];
+  for (const key of Object.keys(rawArgs)) {
+    if (!(key in allowed)) {
+      unknown.push(key);
     }
-    if (unknown.length > 0) {
-      parts.push(`unknown argument(s) for action 'init': ${unknown.join(", ")}`);
-    }
-    throw new SimError(parts.join("; "));
   }
-
-  throw new SimError(`unknown argument(s) for action '${action}': ${extraKeys.join(", ")}`);
+  if (unknown.length > 0) {
+    throw new SimError(`unknown argument(s) for tool '${toolDef.name}': ${unknown.sort().join(", ")}`);
+  }
 }
 
+// --------------------------------------------------------------------------- tool executor
+
 export async function executeSimTool(
+  toolName: string,
   rawArgs: unknown,
-  options: { env?: NodeJS.ProcessEnv; defaultCwd?: string } = {},
+  opts: { env?: NodeJS.ProcessEnv; defaultCwd?: string } = {},
 ): Promise<SimToolResult> {
-  const env = options.env ?? process.env;
+  const env = opts.env ?? process.env;
   try {
+    const toolDef = TOOL_BY_NAME.get(toolName);
+    if (!toolDef) {
+      throw new SimError(`unknown tool ${JSON.stringify(toolName)}; expected one of ${SIM_TOOL_NAMES.join(", ")}`);
+    }
     if (!isPlainObject(rawArgs)) {
       throw new SimError("tool arguments must be a JSON object");
     }
-    const action = asRequiredString(rawArgs, "action");
-    if (!(SIM_ACTIONS as readonly string[]).includes(action)) {
-      throw new SimError(`unknown action ${JSON.stringify(action)}; expected one of ${SIM_ACTIONS.join(", ")}`);
-    }
-    validateActionKeys(action as SimAction, rawArgs);
+    validateToolKeys(toolDef, rawArgs);
 
-    const cwd = resolveStartCwd(rawArgs, options.defaultCwd);
+    const cwd = resolveStartCwd(rawArgs, opts.defaultCwd);
 
-    switch (action as SimAction) {
+    switch (toolDef.name) {
       case "init": {
-        if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) {
-          throw new SimError(`${cwd} is not a directory`);
-        }
-        let initOpts: Record<string, unknown> = {};
-        if (rawArgs.config !== undefined && rawArgs.config !== null) {
-          if (!isPlainObject(rawArgs.config)) {
-            throw new SimError("'config' must be a JSON object");
+        const force = asOptionalBoolean(rawArgs, "force") ?? false;
+        const shouldInstallHook = asOptionalBoolean(rawArgs, "install_git_hook") ?? false;
+        const projectName = asOptionalString(rawArgs, "project_name");
+        const toolsDir = asOptionalString(rawArgs, "tools_dir");
+        const skillsDir = asOptionalString(rawArgs, "skills_dir");
+        const toolGateMode = asOptionalString(rawArgs, "tool_gate_mode");
+        const budget = asOptionalInt(rawArgs, "summary_budget_chars");
+        const vcsMode = asOptionalString(rawArgs, "vcs_mode");
+        const syncTargetsRaw = rawArgs.sync_targets;
+        let syncTargets: string[] | undefined;
+        if (syncTargetsRaw !== undefined && syncTargetsRaw !== null) {
+          if (typeof syncTargetsRaw === "string") {
+            syncTargets = syncTargetsRaw
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean);
+          } else if (Array.isArray(syncTargetsRaw) && syncTargetsRaw.every((x) => typeof x === "string")) {
+            syncTargets = [...syncTargetsRaw];
+          } else {
+            throw new SimError("sync_targets must be a list of relative file path strings");
           }
-          initOpts = rawArgs.config;
         }
-        const unknownInitKeys = Object.keys(initOpts).filter((k) => !ALLOWED_INIT_CONFIG_KEYS.has(k));
-        if (unknownInitKeys.length > 0) {
-          throw new SimError(`unknown init config key(s): ${unknownInitKeys.join(", ")}`);
-        }
-        const force = asOptionalBoolean(initOpts, "force") ?? false;
+
+        const root = cwd;
+        fs.mkdirSync(root, { recursive: true });
+
         const applyInitArgs = (base: SimConfig): SimConfig => {
           const cfg: SimConfig = {
             ...base,
             tools_ignore: [...base.tools_ignore],
             sync_targets: [...base.sync_targets],
           };
-          const projectName = asOptionalString(initOpts, "project_name");
           if (projectName !== undefined) cfg.project = projectName;
-          const toolsDir = asOptionalString(initOpts, "tools_dir");
           if (toolsDir !== undefined) cfg.tools_dir = toolsDir;
-          const skillsDir = asOptionalString(initOpts, "skills_dir");
           if (skillsDir !== undefined) cfg.skills_dir = skillsDir;
-          const gateMode = asOptionalString(initOpts, "tool_gate_mode");
-          if (gateMode !== undefined) {
-            if (!(TOOL_GATE_MODES as readonly string[]).includes(gateMode)) {
+          if (toolGateMode !== undefined) {
+            if (!(TOOL_GATE_MODES as readonly string[]).includes(toolGateMode)) {
               throw new SimError(`tool_gate_mode must be one of ${TOOL_GATE_MODES.join(", ")}`);
             }
-            cfg.tool_gate_mode = gateMode as SimConfig["tool_gate_mode"];
+            cfg.tool_gate_mode = toolGateMode as SimConfig["tool_gate_mode"];
           }
-          const summaryBudget = asOptionalInt(initOpts, "summary_budget_chars");
-          if (summaryBudget !== undefined) cfg.summary_budget_chars = summaryBudget;
-          const vcsMode = asOptionalString(initOpts, "vcs_mode");
+          if (budget !== undefined) cfg.summary_budget_chars = budget;
           if (vcsMode !== undefined) {
             if (!(VCS_MODES as readonly string[]).includes(vcsMode)) {
               throw new SimError(`vcs_mode must be one of ${VCS_MODES.join(", ")}`);
             }
             cfg.vcs_mode = vcsMode as SimConfig["vcs_mode"];
           }
-          if (initOpts.sync_targets !== undefined && initOpts.sync_targets !== null) {
-            if (!Array.isArray(initOpts.sync_targets) || !initOpts.sync_targets.every((s) => typeof s === "string")) {
-              throw new SimError("'sync_targets' must be a list of relative file path strings");
-            }
-            cfg.sync_targets = [...initOpts.sync_targets];
-          }
-          return cfg;
+          if (syncTargets !== undefined) cfg.sync_targets = syncTargets;
+          return validateConfig(cfg);
         };
 
-        // Validate options before creating `.sim/` for the lockfile.
-        const previewExisting = isInitialized(cwd) && !force;
-        validateConfig(applyInitArgs(previewExisting ? loadConfig(cwd) : defaultConfig(path.basename(cwd))));
+        const outcome = await withProjectLock(root, () => {
+          const existing = isInitialized(root) && !force;
+          const base = existing ? loadConfig(root) : defaultConfig(path.basename(root) || "project");
+          const cfg = applyInitArgs(base);
+          const savedCfg = writeConfig(root, cfg);
 
-        const outcome = await withProjectLock(cwd, () => {
-          const existing = isInitialized(cwd) && !force;
-          const cfg = validateConfig(applyInitArgs(existing ? loadConfig(cwd) : defaultConfig(path.basename(cwd))));
-          const lpath = ledgerPath(cwd);
-          const created = !fs.existsSync(lpath);
-          if (!created) {
-            loadLedger(cwd); // validate before writing config; never clobber
+          const lpath = ledgerPath(root);
+          let ledgerStatus: string;
+          if (!fs.existsSync(lpath)) {
+            saveLedger(root, newLedger(savedCfg.project));
+            ledgerStatus = "created";
+          } else {
+            ledgerStatus = "kept existing";
           }
-          const savedCfg = writeConfig(cwd, cfg);
-          if (created) {
-            saveLedger(cwd, newLedger(savedCfg.project));
-          }
-          const vcsMsgs = configureVcs(cwd, savedCfg.vcs_mode);
-          let results: Array<[string, string]>;
-          let failed = false;
+
+          const vcsNotes = configureVcs(root, savedCfg.vcs_mode);
+          let syncResults: Array<[string, string]> = [];
+          let syncFailed = false;
           let syncErrMsg = "";
           try {
-            results = syncAll(cwd, savedCfg);
+            syncResults = syncAll(root, savedCfg);
           } catch (err) {
             if (err instanceof SyncError && err.results) {
-              results = err.results;
-              failed = true;
+              syncResults = err.results;
+              syncFailed = true;
               syncErrMsg = err.message;
             } else {
               throw err;
             }
           }
-          const warnings = contextWarnings(cwd, savedCfg);
-          const toolReport = checkTools(cwd, savedCfg);
-          if (!toolReport.ok) {
+
+          let hookNote: string | null = null;
+          if (shouldInstallHook) {
+            const hookRes = installGitHook(root);
+            hookNote = `pre-commit hook: ${path.relative(root, hookRes.path) || hookRes.path} (${hookRes.status})`;
+          }
+
+          const warnings = contextWarnings(root, savedCfg);
+          const toolReport = checkTools(root, savedCfg);
+          if (toolReport.enabled && !toolReport.ok) {
             warnings.push(toolReport.failureMessage());
           }
-          return { existing, created, vcsMsgs, results, failed, syncErrMsg, warnings };
+          return { existing, ledgerStatus, vcsNotes, syncResults, syncFailed, syncErrMsg, hookNote, warnings };
         });
 
-        const lines = [
-          `${outcome.existing ? "Reconfigured" : "Initialized"} sim-harness in ${cwd}`,
+        const lines: string[] = [
+          `${outcome.existing ? "Reconfigured" : "Initialized"} sim-harness in ${root}`,
           `  config: ${SIM_DIR}/${CONFIG_FILE}`,
-          `  ledger: ${SIM_DIR}/${LEDGER_FILE} (${outcome.created ? "created" : "kept existing"})`,
-          ...outcome.vcsMsgs.map((m) => `  vcs: ${m}`),
-          ...outcome.results.map(([p, s]) => `  sync: ${p} (${s})`),
-          ...outcome.warnings.map((w) => `warning: ${w}`),
+          `  ledger: ${SIM_DIR}/${LEDGER_FILE} (${outcome.ledgerStatus})`,
         ];
-        if (outcome.syncErrMsg) {
-          lines.push(`error: ${outcome.syncErrMsg}`);
+        for (const note of outcome.vcsNotes) {
+          lines.push(`  vcs:    ${note}`);
         }
-        return { text: lines.join("\n"), isError: outcome.failed };
+        for (const [target, status] of outcome.syncResults) {
+          lines.push(`  sync:   ${target} (${status})`);
+        }
+        if (outcome.hookNote) {
+          lines.push(`  hook:   ${outcome.hookNote}`);
+        }
+        for (const w of outcome.warnings) {
+          lines.push(`warning: ${w}`);
+        }
+        if (outcome.syncFailed) {
+          lines.push(`error: ${outcome.syncErrMsg}`);
+          return { text: lines.join("\n"), isError: true };
+        }
+        return { text: lines.join("\n") };
       }
 
       case "summary": {
         const root = requireProjectRoot(cwd);
-        const budget = asOptionalInt(rawArgs, "budget");
         const tags = asOptionalStringArray(rawArgs, "tags") ?? [];
+        const budget = asOptionalInt(rawArgs, "budget");
         const cfg = loadConfig(root);
         const ledger = loadLedger(root);
-        const text = renderSummary(ledger, cfg, { tags, budget });
-        return { text: text.trimEnd() };
+        return { text: renderSummary(ledger, cfg, { tags, budget }).trimEnd() };
       }
 
       case "log": {
@@ -469,16 +547,15 @@ export async function executeSimTool(
           }
           return out;
         });
-
         return { text: lines.join("\n") };
       }
 
       case "show": {
         const root = requireProjectRoot(cwd);
-        const pid = asRequiredString(rawArgs, "id");
+        const rawId = asRequiredString(rawArgs, "id");
         const asJson = asOptionalBoolean(rawArgs, "json") ?? false;
         const ledger = loadLedger(root);
-        const { tokens, entries } = resolveShowIds(ledger, [pid]);
+        const { tokens, entries } = resolveShowIds(ledger, [rawId]);
         if (tokens.length === 0) {
           throw new SimError("'id' must contain at least one problem ID");
         }
@@ -493,16 +570,15 @@ export async function executeSimTool(
         const root = requireProjectRoot(cwd);
         const query = asOptionalString(rawArgs, "query") ?? "";
         const tags = asOptionalStringArray(rawArgs, "tags") ?? [];
-        const verdictsList = asOptionalStringArray(rawArgs, "verdicts") ?? [];
+        const verdicts = [...(asOptionalStringArray(rawArgs, "verdicts") ?? [])];
         const singleVerdict = asOptionalString(rawArgs, "verdict");
-        if (singleVerdict && !verdictsList.includes(singleVerdict)) {
-          verdictsList.push(singleVerdict);
+        if (singleVerdict && singleVerdict.trim()) {
+          verdicts.push(singleVerdict.trim());
         }
         const includeArchived = asOptionalBoolean(rawArgs, "include_archived") ?? false;
         const asJson = asOptionalBoolean(rawArgs, "json") ?? false;
-
         const ledger = loadLedger(root);
-        const results = find(ledger, query, { tags, verdicts: verdictsList, includeArchived });
+        const results = find(ledger, query, { tags, verdicts, includeArchived });
         if (asJson) {
           return {
             text: JSON.stringify(
@@ -515,24 +591,20 @@ export async function executeSimTool(
         return { text: renderFind(results).trimEnd() };
       }
 
-      case "archive":
-      case "unarchive": {
-        const archived = action === "archive";
+      case "archive": {
         const root = requireProjectRoot(cwd);
         const pid = asRequiredString(rawArgs, "id");
-        const lines = await withProjectLock(root, () => {
+        const archived = asOptionalBoolean(rawArgs, "archived") ?? true;
+        const msg = await withProjectLock(root, () => {
           const ledger = loadLedger(root);
-          const { problem, changed } = archived ? archiveProblem(ledger, pid) : unarchiveProblem(ledger, pid);
-          const out: string[] = [];
-          if (changed) {
+          const res = setArchived(ledger, pid, archived);
+          if (res.changed) {
             saveLedger(root, ledger);
-            out.push(`${problem.id}: ${archived ? "archived" : "unarchived"}`);
-          } else {
-            out.push(`${problem.id}: already ${archived ? "archived" : "unarchived"} (unchanged)`);
           }
-          return out;
+          const state = archived ? "archived" : "unarchived";
+          return res.changed ? `${res.problem.id}: ${state}` : `${res.problem.id}: already ${state}`;
         });
-        return { text: lines.join("\n") };
+        return { text: msg };
       }
 
       case "merge": {
@@ -552,22 +624,10 @@ export async function executeSimTool(
       case "check_tools": {
         const root = requireProjectRoot(cwd);
         const staged = asOptionalBoolean(rawArgs, "staged") ?? false;
-        const promote = asOptionalBoolean(rawArgs, "promote") ?? false;
         const strict = asOptionalBoolean(rawArgs, "strict") ?? false;
         const asJson = asOptionalBoolean(rawArgs, "json") ?? false;
-        if (staged && promote) {
-          throw new SimError("cannot combine 'promote' with 'staged'");
-        }
-
-        const { cfg, report } = promote
-          ? await withProjectLock(root, () => {
-              const loaded = loadConfig(root);
-              return { cfg: loaded, report: checkTools(root, loaded, { promote: true }) };
-            })
-          : (() => {
-              const loaded = loadConfig(root);
-              return { cfg: loaded, report: checkTools(root, loaded, { staged }) };
-            })();
+        const cfg = loadConfig(root);
+        const report = checkTools(root, cfg, { staged });
         const isError = !report.ok && (strict || cfg.tool_gate_mode === "enforce");
         if (asJson) {
           return { text: JSON.stringify(report.toDict(), null, 2), isError };
@@ -575,52 +635,28 @@ export async function executeSimTool(
         return { text: formatToolReport(report), isError };
       }
 
-      case "install_git_hook": {
+      case "promote_skills": {
         const root = requireProjectRoot(cwd);
-        const res = await withProjectLock(root, () => installGitHook(root));
-        return {
-          text: `pre-commit hook: ${path.relative(root, res.path) || res.path} (${res.status})`,
-        };
-      }
-
-      case "sync": {
-        const root = requireProjectRoot(cwd);
-        const outcome = await withProjectLock(root, () => {
-          const cfg = loadConfig(root);
-          let results: Array<[string, string]>;
-          let failed = false;
-          let errMsg = "";
-          try {
-            results = syncAll(root, cfg);
-          } catch (err) {
-            if (err instanceof SyncError && err.results) {
-              results = err.results;
-              failed = true;
-              errMsg = err.message;
-            } else {
-              throw err;
-            }
-          }
-          const warnings = contextWarnings(root, cfg);
-          return { results, failed, errMsg, warnings };
+        const strict = asOptionalBoolean(rawArgs, "strict") ?? false;
+        const asJson = asOptionalBoolean(rawArgs, "json") ?? false;
+        const { cfg, report } = await withProjectLock(root, () => {
+          const loaded = loadConfig(root);
+          return { cfg: loaded, report: checkTools(root, loaded, { promote: true }) };
         });
-        const out = [
-          ...outcome.results.map(([p, status]) => `${p}: ${status}`),
-          ...outcome.warnings.map((w) => `warning: ${w}`),
-        ];
-        if (outcome.errMsg) {
-          out.push(`error: ${outcome.errMsg}`);
+        const isError = !report.ok && (strict || cfg.tool_gate_mode === "enforce");
+        if (asJson) {
+          return { text: JSON.stringify(report.toDict(), null, 2), isError };
         }
-        return { text: out.join("\n"), isError: outcome.failed };
+        return { text: formatToolReport(report), isError };
       }
     }
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return { text: `sim: ${msg}`, isError: true };
+    const message = err instanceof Error ? err.message : String(err);
+    return { text: `error: ${message}`, isError: true };
   }
 }
 
-// --------------------------------------------------------------------------- minimal JSON-RPC 2.0 MCP stdio server
+// --------------------------------------------------------------------------- JSON-RPC 2.0 stdio transport
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
 
@@ -680,16 +716,16 @@ export async function handleJsonRpcMessage(msg: unknown): Promise<JsonRpcRespons
 
     case "tools/list": {
       return rpcOk(id, {
-        tools: [SIM_TOOL_DEFINITION],
+        tools: SIM_TOOL_DEFINITIONS,
       });
     }
 
     case "tools/call": {
       const toolName = params.name;
-      if (toolName !== SIM_TOOL_NAME) {
+      if (typeof toolName !== "string" || !TOOL_BY_NAME.has(toolName)) {
         return rpcErr(id, -32602, `Unknown tool: ${String(toolName)}`);
       }
-      const result = await executeSimTool(params.arguments ?? {});
+      const result = await executeSimTool(toolName, params.arguments ?? {});
       const payload: { content: Array<{ type: "text"; text: string }>; isError?: boolean } = {
         content: [{ type: "text", text: result.text }],
       };

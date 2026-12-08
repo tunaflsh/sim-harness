@@ -84,8 +84,8 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
 
   const agentsPath = path.join(p, "AGENTS.md");
   const initialBlk = blockOf(p);
-  assert.ok(initialBlk.includes("**Pull the SIM briefing first**"));
-  assert.equal(initialBlk.includes("### Evaluated Problems"), false);
+  assert.ok(initialBlk.includes("1. Call `summary` (`sim summary`) at task start and after compaction."));
+  assert.equal(initialBlk.includes("### Recorded Problems"), false);
 
   // Backdate mtime so any rewrite would deterministically advance mtimeMs.
   const fixedTime = new Date(Date.now() - 60_000);
@@ -109,11 +109,11 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
   const l2 = assertOk(runCliSync(p, logArgs({ pid: "P1", verdict: "partial", i: 2 })));
   assertAgentsUntouched("sim log (update P1)", l2.stdout);
 
-  // 2. sim archive / sim unarchive
+  // 2. sim archive / sim archive --unarchive
   const arch = assertOk(runCliSync(p, ["archive", "P1"]));
   assertAgentsUntouched("sim archive", arch.stdout);
-  const unarch = assertOk(runCliSync(p, ["unarchive", "P1"]));
-  assertAgentsUntouched("sim unarchive", unarch.stdout);
+  const unarch = assertOk(runCliSync(p, ["archive", "P1", "--unarchive"]));
+  assertAgentsUntouched("sim archive --unarchive", unarch.stdout);
 
   // 3. sim merge
   assertOk(runCliSync(p, logArgs({ name: "Duplicate cache bug", i: 3 })));
@@ -130,10 +130,10 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
   const okTools = assertOk(runCliSync(p, ["check-tools"]));
   assertAgentsUntouched("documenting tool + check-tools", okTools.stdout);
 
-  // 5. Explicit sim sync reports unchanged and leaves mtime untouched
-  const synced = assertOk(runCliSync(p, ["sync"]));
-  assert.equal(synced.stdout.trim(), "AGENTS.md: unchanged");
-  assertAgentsUntouched("sim sync");
+  // 5. Re-running sim init reports AGENTS.md unchanged and leaves mtime untouched
+  const synced = assertOk(runCliSync(p, ["init"]));
+  assert.ok(synced.stdout.includes("sync: AGENTS.md (unchanged)"));
+  assertAgentsUntouched("sim init");
 
   // Meanwhile `sim summary` pulls the full up-to-date ledger briefing (tools stay in check-tools / skills)
   const summary = assertOk(runCliSync(p, ["summary"])).stdout;
@@ -195,14 +195,14 @@ test("sync preserves bytes and mtime across CRLF AGENTS.md, peer GEMINI.md, and 
   assertOk(runCliSync(p, ["check-tools"]));
   assertAllUntouched("tool addition + check-tools");
 
-  const synced = assertOk(runCliSync(p, ["sync"])).stdout;
-  assert.ok(synced.includes("AGENTS.md: unchanged"));
-  assert.ok(synced.includes("CLAUDE.md: unchanged"));
-  assert.ok(synced.includes("GEMINI.md: unchanged"));
-  assertAllUntouched("sim sync");
+  const synced = assertOk(runCliSync(p, ["init"])).stdout;
+  assert.ok(synced.includes("sync: AGENTS.md (unchanged)"));
+  assert.ok(synced.includes("sync: CLAUDE.md (unchanged)"));
+  assert.ok(synced.includes("sync: GEMINI.md (unchanged)"));
+  assertAllUntouched("sim init");
 });
 
-test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools -> archive/reopen -> sync", (t) => {
+test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools -> archive/reopen -> re-init", (t) => {
   const p = makeTempDir();
   t.after(() => rmDir(p));
   copyToyProject(p);
@@ -212,7 +212,7 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
   ).stdout;
   assert.ok(initOut.includes("Initialized sim-harness") && initOut.includes("sync: AGENTS.md (updated)"));
   assert.ok(fs.readFileSync(path.join(p, "AGENTS.md"), "utf8").startsWith(FIXTURE_PROSE));
-  assert.ok(blockOf(p).includes("**Pull the SIM briefing first**"));
+  assert.ok(blockOf(p).includes("1. Call `summary` (`sim summary`) at task start and after compaction."));
   assert.ok(summaryOf(p).includes("(none yet"));
 
   // log falsified attempt: reverted defaults to true without passing --reverted
@@ -301,8 +301,8 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
     ids.sort((a, c) => Number(a.slice(1)) - Number(c.slice(1))),
     Array.from({ length: 25 }, (_, i) => `P${i + 1}`),
   );
-  assert.ok(s.includes("### Evaluated Problems (index)"));
-  assert.equal(s.includes("### Evaluated Problems (DO NOT REPEAT"), false);
+  assert.ok(s.includes("### Recorded Problems (index)"));
+  assert.equal(s.includes("### Recorded Problems\n"), false);
   assert.equal(s.includes("  - A1 "), false);
   assert.ok(s.includes("exceeded budget (2500 chars)"));
   assert.ok(
@@ -314,7 +314,7 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
 
   // Filtering an over-budget ledger with --tag returns full mode when the subset fits budget
   const byTag = summaryOf(p, ["--tag", "vulkan"]);
-  assert.ok(byTag.includes("### Evaluated Problems (DO NOT REPEAT"));
+  assert.ok(byTag.includes("### Recorded Problems\n"));
   assert.ok(byTag.includes("Flipped projection Y"));
   assert.equal(byTag.includes("Distinct problem 2"), false);
 
@@ -368,13 +368,13 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
 
   // Re-archive and explicitly unarchive
   assertOk(runCliSync(p, ["archive", "P1"]));
-  assertOk(runCliSync(p, ["unarchive", "P1"]));
+  assertOk(runCliSync(p, ["archive", "P1", "--unarchive"]));
   assert.ok(summaryOf(p).includes("**P1**"));
 
-  // Prose survived and sync is idempotent
+  // Prose survived and re-init sync is idempotent
   assert.equal(proseOutsideBlock(p).trimEnd(), FIXTURE_PROSE.trimEnd());
   const before = fs.readFileSync(path.join(p, "AGENTS.md"));
-  assert.equal(assertOk(runCliSync(p, ["sync"])).stdout.trim(), "AGENTS.md: unchanged");
+  assert.ok(assertOk(runCliSync(p, ["init"])).stdout.includes("sync: AGENTS.md (unchanged)"));
   assert.deepEqual(fs.readFileSync(path.join(p, "AGENTS.md")), before);
 });
 
@@ -444,7 +444,7 @@ test("merge, alias resolution, env provenance, repeatable list flags, and subdir
   assert.deepEqual(ledger.problems[0].tags, ["t1", "t2", "t3"]);
 });
 
-test("sim summary pulls all problems while AGENTS.md stays static, and oversized AGENTS.md warns on sync", (t) => {
+test("sim summary pulls all problems while AGENTS.md stays static, and oversized AGENTS.md warns on init", (t) => {
   const p = makeTempDir();
   t.after(() => rmDir(p));
   copyToyProject(p);
@@ -456,25 +456,25 @@ test("sim summary pulls all problems while AGENTS.md stays static, and oversized
     );
   }
   const b = blockOf(p);
-  assert.ok(b.includes("**Pull the SIM briefing first**") && !/- \*\*P\d+\*\*/.test(b));
+  assert.ok(b.includes("1. Call `summary` (`sim summary`) at task start and after compaction.") && !/- \*\*P\d+\*\*/.test(b));
 
   const summary = summaryOf(p);
   const ids = Array.from(summary.matchAll(/^- \*\*(P\d+)\*\*/gm), (m) => m[1]);
   assert.equal(ids.length, 20);
-  assert.equal(summary.includes("Pull the SIM briefing first"), false);
+  assert.equal(summary.includes("Call `summary` (`sim summary`) at task start"), false);
 
-  // Oversized AGENTS.md warns on sync, while log leaves AGENTS.md untouched
+  // Oversized AGENTS.md warns on init, while log leaves AGENTS.md untouched
   const agents = path.join(p, "AGENTS.md");
   fs.appendFileSync(agents, "\n## Huge appendix\n\n" + "lorem ipsum ".repeat(2600), "utf8");
-  const syncRes = assertOk(runCliSync(p, ["sync"]));
-  assert.ok(syncRes.stdout.includes("AGENTS.md: unchanged"));
+  const syncRes = assertOk(runCliSync(p, ["init"]));
+  assert.ok(syncRes.stdout.includes("sync: AGENTS.md (unchanged)"));
   assert.ok(syncRes.stderr.includes("warning: AGENTS.md is ") && syncRes.stderr.includes("> 24 KB"));
   const logRes = assertOk(runCliSync(p, logArgs({ name: "Still recorded", i: 21 })));
   assert.ok(logRes.stdout.includes("Created P21"));
   assert.equal(logRes.stderr, "");
 });
 
-test("broken sync target fails sim sync without affecting sim log, and reinit preserves ledger", (t) => {
+test("broken sync target fails sim init without affecting sim log, and reinit preserves ledger", (t) => {
   const p = makeTempDir();
   t.after(() => rmDir(p));
   copyToyProject(p);
@@ -484,7 +484,7 @@ test("broken sync target fails sim sync without affecting sim log, and reinit pr
   const r = assertOk(runCliSync(p, logArgs({ name: "Saved despite broken target", i: 1 })));
   assert.ok(r.stdout.includes("Created P1"));
   assert.equal(r.stderr, "");
-  assert.equal(runCliSync(p, ["sync"]).status, 2);
+  assert.equal(runCliSync(p, ["init"]).status, 2);
 
   // Reinit with --force keeps ledger
   fs.unlinkSync(path.join(p, "CLAUDE.md"));

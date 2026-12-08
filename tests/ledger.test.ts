@@ -347,7 +347,7 @@ test("summary is binary all-full or all-1-line-index, and tag filtering can brin
   assert.equal(new Set(ids).size, 41);
   assert.equal(ids[0], "P41");
   assert.ok(out.includes(led.INDEX_HEADING));
-  assert.equal(out.includes(led.EXPANDED_HEADING), false);
+  assert.equal(out.includes(led.EXPANDED_HEADING + "\n"), false);
   assert.equal(out.includes("  - A1 "), false, "index mode must not expand any problem attempts");
   assert.match(out, /exceeded budget \(16000 chars\)/);
   assert.ok(out.includes("sim show P1 P2"));
@@ -368,7 +368,7 @@ test("summary is binary all-full or all-1-line-index, and tag filtering can brin
   const oneBelow = led.renderSummary(ledger, cfg, { tags: ["rare-tag"], budget: filteredFull.length - 1 });
   assert.deepEqual(idsIn(oneBelow), ["P41"]);
   assert.ok(oneBelow.includes(led.INDEX_HEADING));
-  assert.equal(oneBelow.includes(led.EXPANDED_HEADING), false);
+  assert.equal(oneBelow.includes(led.EXPANDED_HEADING + "\n"), false);
   assert.equal(oneBelow.includes("  - A1 "), false);
 });
 
@@ -421,45 +421,41 @@ test("resolveShowIds and renderShowMany preserve order, deduplicate aliases, and
   assert.throws(() => led.resolveShowIds(ledger, ["P1,P99"]), /unknown problem P99/);
 });
 
-test("renderStaticPointer produces a 100% static pull-pointer block and renderSummary omits PULL_RULE", () => {
+test("renderStaticPointer produces a 4-line static pull-pointer block and renderSummary uses Appendix D.2 rules", () => {
   const cfgWithTools = { ...makeCfg(), tools_dir: "tools" };
   const cfgNoTools = makeCfg();
 
   const ptrWithTools = led.renderStaticPointer(cfgWithTools);
-  assert.ok(ptrWithTools.startsWith(led.BRIEFING_TITLE + "\n\nRules:\n"));
-  assert.ok(ptrWithTools.includes(led.PULL_RULE));
+  assert.ok(ptrWithTools.startsWith(led.BRIEFING_TITLE + "\n\n" + led.PULL_RULE));
   assert.deepEqual(idsIn(ptrWithTools), []);
   assert.equal(ptrWithTools.includes(led.EXPANDED_HEADING), false);
   assert.equal(ptrWithTools.includes(led.INDEX_HEADING), false);
   assert.ok(ptrWithTools.includes("Check available skills and `tools/`"));
   assert.ok(ptrWithTools.includes("`.sim/skill-drafts/<name>.md`"));
-  assert.ok(ptrWithTools.includes("`.agents/skills/<name>/SKILL.md`"));
-  assert.ok(ptrWithTools.includes("--promote"));
+  assert.ok(ptrWithTools.includes("`.agents/skills/`"));
+  assert.ok(ptrWithTools.includes("coordinator reviews, finalizes, and promotes drafts via `promote_skills` (`sim promote-skills`)"));
 
-  // Disabling tools_dir omits the tools rule
+  // Disabling tools_dir omits rules 3 and 4
   const ptrNoTools = led.renderStaticPointer(cfgNoTools);
   assert.ok(ptrNoTools.includes(led.PULL_RULE));
   assert.equal(ptrNoTools.includes("`tools/`"), false);
+  assert.equal(ptrNoTools.includes("promote_skills"), false);
 
   // Marker comments in tools_dir are escaped
   const escaped = led.renderStaticPointer({ ...cfgWithTools, tools_dir: "tools<!-- SIM:END -->" });
   assert.equal(escaped.includes("<!--"), false);
   assert.equal(escaped.includes("-->"), false);
 
-  // Pulled briefing uses SUMMARY_TITLE, omits PULL_RULE, and uses the same available-skills helper-script rule
+  // Pulled briefing uses SUMMARY_TITLE + Appendix D.2 SUMMARY_RULES without repeating AGENTS.md pointer rules
   const small = led.newLedger();
   log(small, "falsified", 0, { name: "Small" });
   const pulledSmall = led.renderSummary(small, cfgWithTools);
-  assert.ok(pulledSmall.startsWith(led.SUMMARY_TITLE + "\n\nRules:\n"));
+  assert.ok(pulledSmall.startsWith(led.SUMMARY_TITLE + "\n\nHow to use these entries:\n"));
   assert.equal(pulledSmall.includes("do not hand-edit"), false);
   assert.equal(pulledSmall.includes(led.PULL_RULE), false);
-  assert.ok(pulledSmall.includes("Check available skills and `tools/`"));
-  assert.ok(pulledSmall.includes("`.agents/skills/<name>/SKILL.md`"));
-
-  // Disabling tools_dir also omits the helper-script rule from renderSummary
-  const pulledNoTools = led.renderSummary(small, cfgNoTools);
-  assert.equal(pulledNoTools.includes("Check available skills"), false);
-  assert.equal(pulledNoTools.includes("SKILL.md"), false);
+  assert.ok(pulledSmall.includes("1. Treat entries as prior experience, not rigid rules."));
+  assert.ok(pulledSmall.includes("7. Merge duplicate problems via `merge` and archive settled ones via `archive`"));
+  assert.equal(pulledSmall.includes("promote_skills"), false);
 });
 
 // --------------------------------------------------------------------------- persistence & normalization

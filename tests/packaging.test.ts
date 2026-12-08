@@ -110,10 +110,10 @@ test("skills/sim/SKILL.md validates and stays focused on /sim onboarding", () =>
 
   const body = fs.readFileSync(skillPath, "utf8");
   assert.ok(body.includes("# /sim"));
-  assert.ok(body.includes("`sim` tool") && body.includes("`sim` CLI"));
+  assert.ok(body.includes("SIM tools") && body.includes("`sim` CLI"));
   assert.ok(body.includes("**Inspect:**") && body.includes("**Confirm before writing:**") && body.includes("**Apply:**"));
   assert.ok(body.includes("`log`") && body.includes("`timestamp`") && body.includes("`archive`"));
-  assert.ok(body.includes("check_tools") && body.includes("promote: true") && body.includes("install_git_hook"));
+  assert.ok(body.includes("`promote_skills`") && body.includes("`install_git_hook: true`"));
 
   for (const fakeSub of ["/sim init", "/sim log", "/sim check"]) {
     assert.equal(body.includes(fakeSub), false, `SKILL.md must not claim slash subcommand '${fakeSub}'`);
@@ -144,7 +144,7 @@ function assertBooleanAdditionalProperties(node: unknown, schemaPath: string): v
   }
 }
 
-test("Cordis/DSH apply() registers SkillProvider and native sim tool without shadowing /sim", async (t) => {
+test("Cordis/DSH apply() registers SkillProvider and 9 native sim_* tools without shadowing /sim", async (t) => {
   assert.equal(pluginName, "sim-harness");
   assert.deepEqual([...inject], ["skills", "tools"]);
   assert.equal(BUNDLED_SKILL_RANK, 600);
@@ -186,7 +186,7 @@ test("Cordis/DSH apply() registers SkillProvider and native sim tool without sha
   } as Parameters<typeof apply>[0]);
 
   assert.equal(registeredProviders.length, 1);
-  assert.equal(registeredTools.length, 1);
+  assert.equal(registeredTools.length, 9);
   // Never register on ctx.commands so `/sim` always invokes the `/sim` skill.
   assert.equal(registeredCommands.length, 0);
 
@@ -210,29 +210,38 @@ test("Cordis/DSH apply() registers SkillProvider and native sim tool without sha
   assert.equal(skillDef.content.startsWith("---"), false, "loaded skill content should strip frontmatter");
   assert.ok(skillDef.content.includes("# /sim"), "loaded skill content should contain Markdown body");
 
-  const simTool = registeredTools[0];
-  assert.equal(simTool.name, "sim");
-  assert.deepEqual(simTool.output.schema, { type: "string" });
-  assert.deepEqual(simTool.output.render({}, "hello"), [{ type: "text", text: "hello" }]);
-  assert.equal(simTool.parameters.type, "object");
-  assert.deepEqual(simTool.parameters.required, ["action"]);
-  assertBooleanAdditionalProperties(simTool.parameters, "parameters");
+  const byName = new Map(registeredTools.map((tool) => [tool.name, tool]));
+  assert.deepEqual(
+    registeredTools.map((tool) => tool.name),
+    [
+      "sim_summary",
+      "sim_show",
+      "sim_find",
+      "sim_check_tools",
+      "sim_log",
+      "sim_archive",
+      "sim_merge",
+      "sim_promote_skills",
+      "sim_init",
+    ],
+  );
 
-  assert.equal(simTool.isConcurrencySafe({ action: "summary" }), true);
-  assert.equal(simTool.isConcurrencySafe({ action: "show" }), true);
-  assert.equal(simTool.isConcurrencySafe({ action: "find" }), true);
-  assert.equal(simTool.isConcurrencySafe({ action: "check_tools" }), true);
-  assert.equal(simTool.isConcurrencySafe({ action: "check_tools", promote: true }), false);
-  assert.equal(simTool.isConcurrencySafe({ action: "log" }), false);
-  assert.equal(simTool.isConcurrencySafe({ action: "init" }), false);
+  const readOnlyNames = new Set(["sim_summary", "sim_show", "sim_find", "sim_check_tools"]);
+  for (const tool of registeredTools) {
+    assert.deepEqual(tool.output.schema, { type: "string" });
+    assert.deepEqual(tool.output.render({}, "hello"), [{ type: "text", text: "hello" }]);
+    assert.equal(tool.parameters.type, "object");
+    assert.equal((tool.parameters.required ?? []).includes("cwd"), false, `${tool.name} must keep cwd optional in DSH`);
+    assertBooleanAdditionalProperties(tool.parameters, `${tool.name}.parameters`);
+    assert.equal(tool.isConcurrencySafe({}), readOnlyNames.has(tool.name), `${tool.name} concurrency safety mismatch`);
+  }
 
-  // Exercise registered DSH `sim` tool inheriting cwd from workingDirectory.get(exec.agent.session)
-  const initOut = await simTool.execute({ action: "init" }, { agent: { session: fakeSession } });
+  // Exercise registered DSH `sim_*` tools inheriting cwd from workingDirectory.get(exec.agent.session)
+  const initOut = await byName.get("sim_init")!.execute({}, { agent: { session: fakeSession } });
   assert.ok(initOut.includes("Initialized sim-harness"), initOut);
 
-  const logOut = await simTool.execute(
+  const logOut = await byName.get("sim_log")!.execute(
     {
-      action: "log",
       name: "DSH tool bug",
       what: "Tested via DSH ctx.tools",
       observed: "Still broken",
@@ -242,11 +251,11 @@ test("Cordis/DSH apply() registers SkillProvider and native sim tool without sha
   );
   assert.ok(logOut.includes("Created P1: attempt 1 falsified (reverted)"));
 
-  const summaryOut = await simTool.execute({ action: "summary" }, { agent: { session: fakeSession } });
+  const summaryOut = await byName.get("sim_summary")!.execute({}, { agent: { session: fakeSession } });
   assert.ok(summaryOut.includes("DSH tool bug"));
 
   // Exercise fallback to workingDirectory.defaultDirectory when exec.agent is omitted
-  const fallbackInitOut = await simTool.execute({ action: "init" }, {});
+  const fallbackInitOut = await byName.get("sim_init")!.execute({}, {});
   assert.ok(fallbackInitOut.includes("Initialized sim-harness"), fallbackInitOut);
   assert.ok(fs.existsSync(path.join(fallbackDir, ".sim", "ledger.json")));
 

@@ -28,17 +28,15 @@ const HELP_MAIN = `sim — sim-harness: evaluated SIM ledger + tool-skill gate (
 Usage: sim [-C DIR] <command> [options]
 
 Commands:
-  init               Create or reconfigure .sim/ and sync instruction files
-  log                Record an evaluated attempt (creates P# only here)
-  archive            Archive P# out of the default briefing
-  unarchive          Restore an archived P# back to the briefing
-  merge              Merge duplicate problem SRC into DST
-  summary            Print the SIM briefing of evaluated problems
-  show               Show full history of one or more problems
-  find               Search problems and attempts
-  check-tools        Verify scripts in tools_dir have matching SKILL.md docs
-  install-git-hook   Idempotently install staged tool-gate pre-commit hook
-  sync               Re-sync managed blocks into configured sync_targets
+  init             Create or reconfigure .sim/, sync instruction files, optionally install hook
+  log              Record an evaluated attempt (creates P# only here)
+  archive          Archive a problem out of default briefings (--unarchive to restore)
+  merge            Merge duplicate problem SRC into DST
+  summary          Print the SIM briefing of evaluated problems
+  show             Show full history of one or more problems
+  find             Search problems and attempts
+  check-tools      Read-only check verifying tools_dir scripts have SKILL.md docs
+  promote-skills   Validate and promote finalized .sim/skill-drafts/*.md into skills_dir
 
 Global options:
   -C, --project DIR  Project root (default: nearest parent with .sim/config.json)
@@ -54,6 +52,7 @@ const COMMAND_HELP = {
   --summary-budget-chars N    Char budget before switching to 1-line index (default: 16000)
   --vcs-mode MODE             tracked | local
   --sync-target PATH          Repeatable; relative instruction file path (default: AGENTS.md)
+  --install-git-hook          Idempotently install staged tool-gate pre-commit hook
   -i, --interactive           Interactive setup prompts (requires a TTY)
   --force                     Reset config to defaults (+flags); ledger is kept
 `,
@@ -62,9 +61,7 @@ const COMMAND_HELP = {
                [--reopen] [--reverted | --no-reverted] [--files ...] [--evidence ...]
                [--tags ...] [--harness NAME] [--model NAME] [--timestamp ISO]
 `,
-    archive: `Usage: sim archive <P#>
-`,
-    unarchive: `Usage: sim unarchive <P#>
+    archive: `Usage: sim archive <P#> [--unarchive]
 `,
     merge: `Usage: sim merge <src_id> <dst_id>
 `,
@@ -74,11 +71,9 @@ const COMMAND_HELP = {
 `,
     find: `Usage: sim find [query...] [--tag TAG] [--verdict V] [--include-archived] [--json]
 `,
-    "check-tools": `Usage: sim check-tools [--staged] [--promote] [--strict] [--json]
+    "check-tools": `Usage: sim check-tools [--staged] [--strict] [--json]
 `,
-    "install-git-hook": `Usage: sim install-git-hook
-`,
-    sync: `Usage: sim sync
+    "promote-skills": `Usage: sim promote-skills [--strict] [--json]
 `,
 };
 function printLine(io, line) {
@@ -290,7 +285,7 @@ async function interactiveInit(io, cfg) {
 // --------------------------------------------------------------------------- command handlers
 async function cmdInit(args, globalProject, io) {
     const parsed = parseSubArgs(args, {
-        booleans: new Set(["interactive", "force"]),
+        booleans: new Set(["interactive", "force", "install-git-hook"]),
         strings: new Set([
             "project-name",
             "tools-dir",
@@ -384,11 +379,16 @@ async function cmdInit(args, globalProject, io) {
         }
         const vcsMsgs = configureVcs(root, savedCfg.vcs_mode);
         const { results, failed } = syncReporting(io, root, savedCfg);
+        let hookNote = null;
+        if (parsed.flags["install-git-hook"]) {
+            const hookRes = installGitHook(root);
+            hookNote = `pre-commit hook: ${path.relative(root, hookRes.path) || hookRes.path} (${hookRes.status})`;
+        }
         const toolReport = checkTools(root, savedCfg);
         if (!toolReport.ok) {
             printErr(io, `warning: ${toolReport.failureMessage()}`);
         }
-        return { existing, created, vcsMsgs, results, failed };
+        return { existing, created, vcsMsgs, results, failed, hookNote };
     });
     printLine(io, `${outcome.existing ? "Reconfigured" : "Initialized"} sim-harness in ${root}`);
     printLine(io, `  config: ${SIM_DIR}/${CONFIG_FILE}`);
@@ -398,6 +398,9 @@ async function cmdInit(args, globalProject, io) {
     }
     for (const [p, status] of outcome.results) {
         printLine(io, `  sync: ${p} (${status})`);
+    }
+    if (outcome.hookNote) {
+        printLine(io, `  hook: ${outcome.hookNote}`);
     }
     return outcome.failed ? 2 : 0;
 }
@@ -477,17 +480,19 @@ async function cmdLog(args, globalProject, io) {
     });
     return 0;
 }
-async function cmdArchiveToggle(archived, args, globalProject, io) {
-    const cmd = archived ? "archive" : "unarchive";
-    const parsed = parseSubArgs(args, {});
+async function cmdArchive(args, globalProject, io) {
+    const parsed = parseSubArgs(args, {
+        booleans: new Set(["unarchive"]),
+    });
     if (parsed.help) {
-        io.stdout(COMMAND_HELP[cmd]);
+        io.stdout(COMMAND_HELP.archive);
         return 0;
     }
     if (parsed.positionals.length !== 1) {
-        throw new UsageError(`usage: sim ${cmd} <P#>`);
+        throw new UsageError("usage: sim archive <P#> [--unarchive]");
     }
     const [pid] = parsed.positionals;
+    const archived = !parsed.flags.unarchive;
     const root = projectRoot(parsed.flags.project ?? globalProject, io.cwd);
     await withProjectLock(root, () => {
         const ledger = loadLedger(root);
@@ -521,22 +526,6 @@ async function cmdMerge(args, globalProject, io) {
         printLine(io, `Merged ${src} into ${dst.id} (${dst.attempts.length} attempts); alias ${src} -> ${dst.id}`);
     });
     return 0;
-}
-async function cmdSync(args, globalProject, io) {
-    const parsed = parseSubArgs(args, {});
-    if (parsed.help) {
-        io.stdout(COMMAND_HELP.sync);
-        return 0;
-    }
-    if (parsed.positionals.length > 0) {
-        throw new UsageError(`unexpected positional argument(s): ${parsed.positionals.join(" ")}`);
-    }
-    const root = projectRoot(parsed.flags.project ?? globalProject, io.cwd);
-    const { results, failed } = await withProjectLock(root, () => syncReporting(io, root, loadConfig(root)));
-    for (const [p, status] of results) {
-        printLine(io, `${p}: ${status}`);
-    }
-    return failed ? 2 : 0;
 }
 async function cmdSummary(args, globalProject, io) {
     const parsed = parseSubArgs(args, {
@@ -618,7 +607,7 @@ async function cmdFind(args, globalProject, io) {
 }
 async function cmdCheckTools(args, globalProject, io) {
     const parsed = parseSubArgs(args, {
-        booleans: new Set(["json", "strict", "staged", "promote"]),
+        booleans: new Set(["json", "strict", "staged"]),
     });
     if (parsed.help) {
         io.stdout(COMMAND_HELP["check-tools"]);
@@ -628,22 +617,11 @@ async function cmdCheckTools(args, globalProject, io) {
         throw new UsageError(`unexpected positional argument(s): ${parsed.positionals.join(" ")}`);
     }
     const staged = Boolean(parsed.flags.staged);
-    const promote = Boolean(parsed.flags.promote);
     const strict = Boolean(parsed.flags.strict);
     const asJson = Boolean(parsed.flags.json);
-    if (staged && promote) {
-        throw new UsageError("cannot combine --promote with --staged");
-    }
     const root = projectRoot(parsed.flags.project ?? globalProject, io.cwd);
-    const { cfg, report } = promote
-        ? await withProjectLock(root, () => {
-            const loaded = loadConfig(root);
-            return { cfg: loaded, report: checkTools(root, loaded, { promote: true }) };
-        })
-        : (() => {
-            const loaded = loadConfig(root);
-            return { cfg: loaded, report: checkTools(root, loaded, { staged }) };
-        })();
+    const cfg = loadConfig(root);
+    const report = checkTools(root, cfg, { staged });
     if (asJson) {
         printLine(io, JSON.stringify(report.toDict(), null, 2));
     }
@@ -657,19 +635,36 @@ async function cmdCheckTools(args, globalProject, io) {
     }
     return 1;
 }
-async function cmdInstallGitHook(args, globalProject, io) {
-    const parsed = parseSubArgs(args, {});
+async function cmdPromoteSkills(args, globalProject, io) {
+    const parsed = parseSubArgs(args, {
+        booleans: new Set(["json", "strict"]),
+    });
     if (parsed.help) {
-        io.stdout(COMMAND_HELP["install-git-hook"]);
+        io.stdout(COMMAND_HELP["promote-skills"]);
         return 0;
     }
     if (parsed.positionals.length > 0) {
         throw new UsageError(`unexpected positional argument(s): ${parsed.positionals.join(" ")}`);
     }
+    const strict = Boolean(parsed.flags.strict);
+    const asJson = Boolean(parsed.flags.json);
     const root = projectRoot(parsed.flags.project ?? globalProject, io.cwd);
-    const res = await withProjectLock(root, () => installGitHook(root));
-    printLine(io, `pre-commit hook: ${path.relative(root, res.path) || res.path} (${res.status})`);
-    return 0;
+    const { cfg, report } = await withProjectLock(root, () => {
+        const loaded = loadConfig(root);
+        return { cfg: loaded, report: checkTools(root, loaded, { promote: true }) };
+    });
+    if (asJson) {
+        printLine(io, JSON.stringify(report.toDict(), null, 2));
+    }
+    else {
+        printLine(io, formatToolReport(report));
+    }
+    if (report.ok)
+        return 0;
+    if ((cfg.tool_gate_mode === "warn" || cfg.tool_gate_mode === "off") && !strict) {
+        return 0;
+    }
+    return 1;
 }
 // --------------------------------------------------------------------------- entrypoint
 export async function runCli(argv, ioOverride) {
@@ -716,9 +711,7 @@ export async function runCli(argv, ioOverride) {
             case "log":
                 return await cmdLog(rest, globalProject, io);
             case "archive":
-                return await cmdArchiveToggle(true, rest, globalProject, io);
-            case "unarchive":
-                return await cmdArchiveToggle(false, rest, globalProject, io);
+                return await cmdArchive(rest, globalProject, io);
             case "merge":
                 return await cmdMerge(rest, globalProject, io);
             case "summary":
@@ -729,10 +722,8 @@ export async function runCli(argv, ioOverride) {
                 return await cmdFind(rest, globalProject, io);
             case "check-tools":
                 return await cmdCheckTools(rest, globalProject, io);
-            case "install-git-hook":
-                return await cmdInstallGitHook(rest, globalProject, io);
-            case "sync":
-                return await cmdSync(rest, globalProject, io);
+            case "promote-skills":
+                return await cmdPromoteSkills(rest, globalProject, io);
             default:
                 throw new UsageError(`unknown command ${JSON.stringify(command)}; run \`sim --help\``);
         }

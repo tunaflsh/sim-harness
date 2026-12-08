@@ -10,12 +10,12 @@ Long-running engineering projects fail in two recurring ways across sessions and
 
 `sim-harness` solves both with **zero runtime dependencies and minimal surface area**:
 - **Experiment log (observed outcomes only):** Entries record the observed outcome of a tested attempt (`what`, `observed`, `verdict`: `falsified | partial | fixed | regressed`, optional `predicted`) grouped by problem, specifically to prevent **repetition** and **regression**. `falsified` attempts default to `reverted: true` (with `--no-reverted` / `reverted: false` opt-out); other verdicts default to `reverted: false` (with `--reverted` opt-in).
-- **Unified `sim` agent tool + CLI surface:** `src/mcp.ts` (`dist/mcp.js`) implements a zero-dependency JSON-RPC 2.0 stdio MCP server exposing one compact tool named `sim` (11 actions, requiring `action` and `cwd`, with `init` options grouped under `config` to keep always-loaded schema overhead low). In DSH/Cordis, `src/index.ts` registers the `/sim` skill (`ctx.skills.registerProvider`) and the native `sim` tool (`ctx.tools.register`, where `cwd` is optional and defaults to the active session workspace via `ctx.get("workingDirectory")`). The `sim` CLI (`src/cli.ts`) provides the same operations for human terminal use and Git hooks.
-- **Explicit archiving (`archived: boolean`):** Problems stay visible with their verdict counts (`2 falsified, 1 fixed`) until explicitly archived via `archive` (restored via `unarchive`). Logging against an archived problem fails with a clear hint unless `reopen` / `--reopen` is passed.
-- **Cache-friendly pull-first briefing (`summary`) + short static pointer in instruction files:** `summary` prints the SIM briefing of recorded experiment outcomes. Day-to-day agent rules live in a short static fenced pointer block (`<!-- SIM:START --> ... <!-- SIM:END -->`) written on `init`/`sync` into configured instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) plus the `sim` tool description—leveraging progressive disclosure while keeping instruction files unchanged during ledger updates (§6.1).
+- **Focused 9-tool surface with 1:1 CLI parity:** `src/mcp.ts` (`dist/mcp.js`) implements a zero-dependency JSON-RPC 2.0 stdio MCP server exposing 9 focused tools with narrow typed schemas (`additionalProperties: false`): 4 read-only (`summary`, `show`, `find`, `check_tools`) and 5 mutating (`log`, `archive`, `merge`, `promote_skills`, `init`), each requiring `cwd`. In DSH/Cordis, `src/index.ts` registers the `/sim` skill (`ctx.skills.registerProvider`) and all 9 native tools prefixed as `sim_<name>` (`ctx.tools.register`, where `cwd` is optional and defaults to the active session workspace via `ctx.get("workingDirectory")`, and `isConcurrencySafe` is statically `true` for the 4 read-only tools). The `sim` CLI (`src/cli.ts`) exposes the exact same 9 commands for human terminal use and Git hooks.
+- **Explicit archiving (`archived: boolean`):** Problems stay visible with their verdict counts (`2 falsified, 1 fixed`) until explicitly archived via `archive` (restored via `archive` with `archived: false` / `--unarchive`). Logging against an archived problem fails with a clear hint unless `reopen` / `--reopen` is passed.
+- **Cache-friendly pull-first briefing (`summary`) + 4-line static pointer in instruction files:** `summary` prints the SIM briefing headed by 7 crisp usage rules modeled on Appendix D.2 of arXiv:2611.18856. Always-on instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) receive only a short 4-line static fenced pointer block (`<!-- SIM:START --> ... <!-- SIM:END -->`) written on `init`—avoiding instruction duplication while keeping instruction files unchanged during ledger updates (§6.1).
 - **Budget-aware full or 1-line index (`summary_budget_chars: 16000`):** Small and medium ledgers (~10–15 problems, ~4k tokens) render in full; when the full briefing exceeds `summary_budget_chars`, `summary` renders every visible problem as a 1-line index entry (`-> sim show P#`) so agents can pull one or more full histories in a single `show` call or filter by `tags` / `find`.
 - **Multi-agent file locking:** All mutating operations across MCP, DSH, and CLI coordinate through `.sim/.lock` (with jittered retry, timeout, and race-safe stale-lock recovery) so parallel swarm/agent workers cannot clobber `next_id`, `ledger.json`, or synced instruction files.
-- **Harness-agnostic staged tool gate & draft promotion:** Agents draft new or updated tool skills in `.sim/skill-drafts/<name>.md` without modifying `.agents/skills/` mid-run. Read-only `check_tools` surfaces missing skills and pending/orphan drafts; `check_tools` with `promote: true` (`sim check-tools --promote`) deterministically validates and promotes finalized drafts into `<skills_dir>/<name>/SKILL.md` (removing promoted drafts). The optional staged Git `pre-commit` hook (`install_git_hook` / `sim install-git-hook`) inspects only staged files under `tools_dir` (using bundled `dist/cli.js` if `sim` is not on `PATH`), so unstaged WIP scripts never block unrelated commits. `init` also runs a read-only tool check and emits a non-fatal warning if existing scripts lack valid `SKILL.md` docs.
+- **Harness-agnostic staged tool gate & coordinator draft promotion:** Workers draft new or updated tool skills in `.sim/skill-drafts/<name>.md` and do not edit `<skills_dir>/` or run `promote_skills` mid-run; the coordinator reviews, finalizes, and promotes drafts into `<skills_dir>/<name>/SKILL.md` via `promote_skills` (`sim promote-skills`) before committing. Read-only `check_tools` surfaces missing skills and pending/orphan drafts. The optional staged Git `pre-commit` hook (`init` with `install_git_hook: true` / `sim init --install-git-hook`) inspects only staged files under `tools_dir` (using bundled `dist/cli.js` if `sim` is not on `PATH`), so unstaged WIP scripts never block unrelated commits. `init` also runs a read-only tool check and emits a non-fatal warning if existing scripts lack valid `SKILL.md` docs.
 - **Onboarding (`/sim`):** `skills/sim/SKILL.md` is purely the user-invoked onboarding runbook: inspect instruction files, scripts, skills, git history, and notes read-only first, review tool and experiment-log consolidation with the user, and write `.sim/`, `.agents/skills/`, and synced instruction files only after confirmation.
 
 ---
@@ -43,8 +43,8 @@ sim-harness/
 │   ├── ledger.ts             # Evaluated-only ledger CRUD, archive/--reopen, dedup/merge/aliases, summary
 │   ├── tool-gate.ts          # tools_dir <-> skills_dir/<name>/SKILL.md check, draft promotion, --staged git diff
 │   ├── sync.ts               # Fenced sync, instruction-file size warnings, VCS mode, install-git-hook
-│   ├── cli.ts                # `sim` CLI entry point (#!/usr/bin/env node)
-│   └── mcp.ts                # Single-tool (`sim`) stdio MCP server (#!/usr/bin/env node)
+│   ├── cli.ts                # `sim` CLI entry point (9 commands, #!/usr/bin/env node)
+│   └── mcp.ts                # 9-tool stdio MCP server (#!/usr/bin/env node)
 ├── dist/                     # Compiled zero-dependency ESM output (built by `prepare`)
 └── tests/
     ├── helpers.ts
@@ -66,15 +66,15 @@ sim-harness/
 ### Package & DSH/Cordis Contract (`package.json` & `cordis.patch.yml`)
 - `"type": "module"`, `"bin": { "sim": "./dist/cli.js" }`, zero runtime `"dependencies"`, `"files": ["dist", "skills", "plugin.json", "mcp_config.json", "cordis.patch.yml", "README.md", "DESIGN.md"]`.
 - `"dsh": { "bundle": { "patch": "./cordis.patch.yml" } }` and `"exports"` exposing `"."`, `"./cordis.patch.yml"`, and `"./package.json"` so `dsh plugin add github:<owner>/sim-harness` and `pnpm add -g` work from the same package root.
-- `src/index.ts` exports `inject = ["skills", "tools"]` and `apply(ctx)`, registering the bundled `/sim` skill via `ctx.skills.registerProvider(...)` and the native `sim` tool via `ctx.tools.register(...)` (resolving session workspace `cwd` via `ctx.get("workingDirectory")`).
+- `src/index.ts` exports `inject = ["skills", "tools"]` and `apply(ctx)`, registering the bundled `/sim` skill via `ctx.skills.registerProvider(...)` and all 9 native `sim_<name>` tools via `ctx.tools.register(...)` (resolving session workspace `cwd` via `ctx.get("workingDirectory")`).
 
 ---
 
 ## 3. Project Onboarding (`/sim`)
 
-In agent sessions, `/sim` inspects instruction files, scripts, existing skills, git history, and notes first, then reviews tool and experiment-log consolidation with the user before modifying anything (falling back on empty repos to confirming the defaults in 2–3 sentences). After confirmation, it runs `init`, records any confirmed historical attempts via `log` (with optional `timestamp`) + `archive`, drafts and promotes tool skills via `check_tools --promote`, and installs the `pre-commit` hook if confirmed.
+In agent sessions, `/sim` inspects instruction files, scripts, existing skills, git history, and notes first, then reviews tool and experiment-log consolidation with the user before modifying anything (falling back on empty repos to confirming the defaults in 2–3 sentences). After confirmation, it runs `init` (with `install_git_hook: true` if confirmed), records any confirmed historical attempts via `log` (with optional `timestamp`) + `archive`, drafts tool skills in `.sim/skill-drafts/<name>.md`, and publishes them via `promote_skills`.
 
-Under the hood, `sim init` / `action: "init"` accepts these configuration settings (also editable directly via `sim init -i` / CLI flags):
+Under the hood, `init` / `sim init` accepts flat configuration options (also editable via `sim init -i` / CLI flags; re-running `init` preserves `.sim/ledger.json` and re-syncs instruction files):
 
 1. **Tools & skills convention:**
    - `tools_dir` (default `"tools"`, or `""` to disable),
@@ -97,7 +97,7 @@ After syncing targets, `init` runs a read-only tool check and emits a non-fatal 
 ├── .sim/
 │   ├── config.json                  # Project-tailored settings
 │   ├── ledger.json                  # Evaluated-only SIM ledger
-│   ├── skill-drafts/<tool>.md       # Optional scratchpad drafts pending promotion via check_tools --promote
+│   ├── skill-drafts/<tool>.md       # Scratchpad drafts pending promotion via promote_skills
 │   └── .lock                        # Transient advisory lockfile during mutating operations
 ├── AGENTS.md                        # Configured instruction file(s): AGENTS.md / CLAUDE.md / GEMINI.md
 ├── tools/                           # Reusable CLI-first project tools
@@ -149,12 +149,12 @@ Strictly stores **evaluated attempts** grouped by problem (`P#`), matching Appen
 
 ### Ledger Invariants
 1. **No unattempted entries:** A problem `P#` is created only by `log` with at least one evaluated attempt.
-2. **Explicit archiving (`archived: boolean`):** Non-archived problems remain visible with their verdict counts until explicitly archived via `archive` (restored via `unarchive`). Logging against an archived problem fails with a clear hint unless `reopen` / `--reopen` is passed.
+2. **Explicit archiving (`archived: boolean`):** Non-archived problems remain visible with their verdict counts until explicitly archived via `archive` (restored via `archive` with `archived: false` / `--unarchive`). Logging against an archived problem fails with a clear hint unless `reopen` / `--reopen` is passed.
 3. **Concise by construction:** `what` (what was tried and why) and `observed` are required 1–2 sentence summaries; `predicted` is optional (all soft-warn > 280 chars). Raw logs, diffs, and traces live as path pointers in `evidence[]`.
 4. **`reverted` defaults:** `verdict === "falsified"` defaults to `reverted: true` (opt out via `reverted: false` / `--no-reverted`); `partial`, `fixed`, and `regressed` default to `reverted: false` (opt in via `reverted: true` / `--reverted`).
-5. **Deterministic dedup & `aliases`:** Logging a normalized duplicate name reuses the existing `P#`. `merge P4 P1` merges attempts chronologically and maps `"P4": "P1"` in `aliases`.
+5. **Deterministic dedup & semantic merging (`merge` + `aliases`):** Logging a normalized duplicate name reuses the existing `P#`. Because long-running sessions span drifting goals and model swaps, `merge` lets the coordinator semantically consolidate duplicate problems (`merge P4 P1`), combining attempts chronologically and recording `"P4": "P1"` in `aliases` so historical references stay valid.
 6. **Optional audit provenance:** `harness` and `model` are optional strings on attempts (omitted from compact briefings, shown in `show`).
-7. **Advisory multi-agent locking (`.sim/.lock`):** All mutating operations across MCP, DSH, and CLI (`init`, `log`, `archive`, `unarchive`, `merge`, `check_tools --promote`, `sync`, and `install_git_hook`) acquire `.sim/.lock` with atomic `O_CREAT | O_EXCL`, jittered retry, timeout, and race-safe stale-lock recovery (dead local PID or expired mtime/age).
+7. **Advisory multi-agent locking (`.sim/.lock`):** All mutating operations across MCP, DSH, and CLI (`init`, `log`, `archive`, `merge`, `promote_skills`) acquire `.sim/.lock` with atomic `O_CREAT | O_EXCL`, jittered retry, timeout, and race-safe stale-lock recovery (dead local PID or expired mtime/age).
 
 ---
 
@@ -168,15 +168,16 @@ Strictly stores **evaluated attempts** grouped by problem (`P#`), matching Appen
 - **All-full or all-1-line index:**
   - If rendering all visible problems in full fits within `budget` (`options.budget ?? cfg.summary_budget_chars ?? 16000`), `summary` renders every visible problem in full.
   - If it exceeds `budget`, `summary` renders every visible problem as a 1-line index entry (`-> sim show P#`) preceded by a brief note explaining that full output exceeded the budget and suggesting `show` (which accepts multiple IDs in one call: `sim show P1 P3` / `sim show P1,P3` or `id: "P1,P3"`) or filtering with `tags` / `find`.
-- **Static pointer block (`renderStaticPointer`):** Synced instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) hold a static fenced block containing the title and operating rules leading with `PULL_RULE` ("Pull the SIM briefing first"). The block changes only when config or sync targets change, so `sim sync` is a no-op (`"unchanged"`) during normal development.
+- **Appendix D.2 briefing instructions:** `summary` includes 7 concise numbered rules (`How to use these entries:`) modeled on Appendix D.2 of arXiv:2611.18856: respect falsified attempts unless proposing a meaningfully different approach, check `partial`/`fixed`/`regressed` history before changing files, record every tested attempt via `log`, do not re-log unchanged failures, cite problem IDs when relevant, and let the coordinator archive settled problems or merge semantic duplicates.
+- **Static pointer block (`renderStaticPointer`):** Synced instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) hold a 4-line static fenced block leading with `PULL_RULE` (`1. Call \`summary\` (\`sim summary\`) at task start and after compaction.`), plus logging, tool-skill drafting, and worker/coordinator promotion boundaries (omitting lines 3–4 when `tools_dir` is disabled). The block changes only when config changes, so re-running `init` is a no-op (`"unchanged"`) during normal development.
 
 ### 6.1 Prompt-Cache Preservation & Instruction-File Size Limits
 
 Editing always-on instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) or hot-reloaded skill frontmatter mid-session invalidates the LLM input prompt cache for the rest of the session. In addition, coding-agent harnesses commonly truncate individual instruction files beyond **24 KB (24,000 bytes)** and truncate or demote aggregate always-on instruction files beyond **~20,000 tokens** to file path pointers.
 
-1. **Static synced instruction blocks:** Synced blocks are written as a concise static pointer on `init` (and refreshed on `sync`), keeping instruction files byte-identical across all ledger and tool updates so prompt caches stay warm and files stay well below size limits.
-2. **Instruction-file size warnings:** `init` and `sync` warn whenever any sync target exceeds 24,000 bytes (UTF-8 byte length) or deduplicated instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, plus configured `sync_targets`) exceed ~20,000 tokens (estimated at 4 UTF-8 bytes/token; symlinked files like `CLAUDE.md -> AGENTS.md` are counted once).
-3. **Scratchpad drafts & deterministic promotion for tool skills:** Editing `<skills_dir>/<name>/SKILL.md` mid-iteration invalidates the LLM prefix cache on harnesses that hot-reload skill frontmatter. Instead, agents write draft skill docs to `.sim/skill-drafts/<name>.md` (which harnesses do not hot-reload). Once finalized and reviewed by the coordinator (or before committing), `check_tools` with `promote: true` (`sim check-tools --promote`) validates each draft's frontmatter and atomically promotes it into `<skills_dir>/<name>/SKILL.md`, deleting the draft and keeping `.agents/skills/` clean.
+1. **Static synced instruction blocks:** Synced blocks are written as a concise static pointer on `init`, keeping instruction files byte-identical across all ledger and tool updates so prompt caches stay warm and files stay well below size limits.
+2. **Instruction-file size warnings:** `init` warns whenever any sync target exceeds 24,000 bytes (UTF-8 byte length) or deduplicated instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, plus configured `sync_targets`) exceed ~20,000 tokens (estimated at 4 UTF-8 bytes/token; symlinked files like `CLAUDE.md -> AGENTS.md` are counted once).
+3. **Scratchpad drafts & coordinator promotion for tool skills:** Editing `<skills_dir>/<name>/SKILL.md` mid-iteration invalidates the LLM prefix cache on harnesses that hot-reload skill frontmatter. Instead, workers write draft skill docs to `.sim/skill-drafts/<name>.md` (which harnesses do not hot-reload). The coordinator reviews, finalizes, and promotes drafts into `<skills_dir>/<name>/SKILL.md` via `promote_skills` (`sim promote-skills`), validating frontmatter, atomically writing each skill, deleting promoted drafts, and keeping `.agents/skills/` clean.
 
 ---
 
@@ -184,28 +185,27 @@ Editing always-on instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) or h
 
 Tool-to-skill enforcement is harness-agnostic and staged-only so parallel work in `tools/` and scratchpad drafts (§6.1) never interfere with unrelated commits:
 - `sim check-tools --staged` is read-only and inspects only staged entries under `tools_dir` via `git diff --cached --name-only -z --diff-filter=ACMR --relative -- <tools_dir>`, so unstaged WIP scripts in `tools/` never block unrelated commits.
-- `install_git_hook` / `sim install-git-hook` idempotently inserts a fenced `# SIM:PRE-COMMIT:START ... # SIM:PRE-COMMIT:END` block running `sim check-tools --staged --strict` (falling back to the bundled `dist/cli.js` when `sim` is not on `PATH`) right after the POSIX shell shebang (before any `exit`/`exec`) in the repository's `pre-commit` hook (worktree- and `core.hooksPath`-aware), preserving existing hook contents, ensuring the executable bit is set, and cleanly rejecting non-shell hooks.
+- `init` with `install_git_hook: true` (`sim init --install-git-hook`) idempotently inserts a fenced `# SIM:PRE-COMMIT:START ... # SIM:PRE-COMMIT:END` block running `sim check-tools --staged --strict` (falling back to the bundled `dist/cli.js` when `sim` is not on `PATH`) right after the POSIX shell shebang (before any `exit`/`exec`) in the repository's `pre-commit` hook (worktree- and `core.hooksPath`-aware), preserving existing hook contents, ensuring the executable bit is set, and cleanly rejecting non-shell hooks.
 
 ---
 
 ## 8. Agent Tool & CLI Reference
 
-All 11 operations are exposed via the single `sim` agent tool (native in DSH, stdio MCP in Antigravity and other MCP clients) and the optional `sim` CLI:
+All 9 operations have exact 1:1 parity across MCP tools (`dist/mcp.js`), native DSH tools (`sim_<name>`), and the `sim` CLI:
 
-| Tool `action` | CLI Command | Purpose |
-|---|---|---|
-| `init` | `init` | Create or update `.sim/config.json` + `.sim/ledger.json`, apply VCS mode (`tracked` or `.git/info/exclude`), sync managed instruction blocks, and warn if `tools_dir` has undocumented scripts. Ledger is never overwritten. |
-| `log` | `log` | Record an evaluated attempt (`what`, `observed`, `verdict`, optional `predicted`, optional ISO `timestamp`; `id` or `name`). `falsified` defaults `reverted: true` (`--no-reverted` to opt out); other verdicts default `false` (`--reverted` to opt in). Blocks on archived problems unless `reopen` / `--reopen`. |
-| `archive` / `unarchive` | `archive P#` / `unarchive P#` | Hide or restore a problem in default briefings. |
-| `merge` | `merge SRC DST` | Merge duplicate problems chronologically and record alias `SRC -> DST`. |
-| `summary` | `summary [--tag t] [--budget N]` | Print the SIM briefing of evaluated problems (all in full within budget, or a 1-line index of all visible problems when over budget). |
-| `show` | `show P# [P# ...] [--json]` | Print full attempt history, files, evidence paths, and optional provenance for one or more problems (`id` also accepts `"P1,P3"`). |
-| `find` | `find [query] [--tag] [--verdict] [--include-archived] [--json]` | Search problems and attempts (CLI exits `1` when nothing matches). |
-| `check_tools` | `check-tools [--staged] [--promote] [--json] [--strict]` | Verify scripts in `tools_dir` have valid `SKILL.md` frontmatter and report pending/orphan drafts in `.sim/skill-drafts/` (`--staged` checks only staged files; `--promote` validates and promotes finalized drafts into `<skills_dir>/<name>/SKILL.md` under `.sim/.lock`). |
-| `install_git_hook` | `install-git-hook` | Idempotently insert the staged tool check into `.git/hooks/pre-commit`, preserving existing shell hooks. |
-| `sync` | `sync` | Re-render managed `<!-- SIM:START --> ... <!-- SIM:END -->` pointer blocks across configured `sync_targets` and warn if instruction files exceed ~24 KB or ~20k aggregate tokens. |
+| MCP Tool | DSH Tool | CLI Command | Role & Purpose |
+|---|---|---|---|
+| `summary` | `sim_summary` | `sim summary [--tag t] [--budget N]` | Read-only (all agents): print the SIM briefing and Appendix D.2 usage instructions (full within budget, or 1-line index when over budget). |
+| `show` | `sim_show` | `sim show P# [P# ...] [--json]` | Read-only (all agents): print full attempt history, files, evidence paths, and optional provenance (`id` also accepts `"P1,P3"`). |
+| `find` | `sim_find` | `sim find [query] [--tag] [--verdict] [--include-archived] [--json]` | Read-only (all agents): search problems and attempts (CLI exits `1` when nothing matches). |
+| `check_tools` | `sim_check_tools` | `sim check-tools [--staged] [--strict] [--json]` | Read-only (all agents & Git hook): verify scripts in `tools_dir` have valid `SKILL.md` frontmatter and report pending/invalid/orphan drafts in `.sim/skill-drafts/`. |
+| `log` | `sim_log` | `sim log (--id P# \| --name "...") --what ... --observed ... --verdict ...` | Write (workers + coordinator): record one tested attempt (`falsified` defaults `reverted: true`; optional `predicted`, `reopen`, `timestamp`). |
+| `archive` | `sim_archive` | `sim archive <P#> [--unarchive]` | Coordinator: hide a settled problem from default briefings (`archived: true`), or restore it (`archived: false` / `--unarchive`). |
+| `merge` | `sim_merge` | `sim merge <src> <dst>` | Coordinator: semantically merge duplicate problem `src` chronologically into `dst` and record alias `src -> dst`. |
+| `promote_skills` | `sim_promote_skills` | `sim promote-skills [--strict] [--json]` | Coordinator: validate finalized drafts in `.sim/skill-drafts/<name>.md` and atomically promote them into `<skills_dir>/<name>/SKILL.md` under `.sim/.lock`. |
+| `init` | `sim_init` | `sim init [options] [--install-git-hook] [-i] [--force]` | Setup/reconfigure: create or update `.sim/config.json` + `.sim/ledger.json` (never overwriting ledger), apply VCS mode, sync static pointer blocks, warn on oversized instruction files or undocumented scripts, and optionally install the staged `pre-commit` hook. |
 
-Attempt verdicts: `falsified` (`✗`, default `reverted: true`), `partial` (`◐`), `fixed` (`✓`), and `regressed` (`↺`). `cwd` is required in MCP (`required: ["action", "cwd"]`); in DSH, `cwd` is optional and defaults to the active session workspace automatically (on CLI calls, pass `-C <dir>` or run inside the project).
+Attempt verdicts: `falsified` (`✗`, default `reverted: true`), `partial` (`◐`), `fixed` (`✓`), and `regressed` (`↺`). `cwd` is required in MCP; in DSH, `cwd` is optional and defaults to the active session workspace automatically (on CLI calls, pass `-C <dir>` or run inside the project).
 
 ---
 

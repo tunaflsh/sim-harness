@@ -3,14 +3,14 @@ import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { SimError } from "./config.js";
-import { executeSimTool, SIM_TOOL_DESCRIPTION, SIM_TOOL_INPUT_SCHEMA, SIM_TOOL_NAME, } from "./mcp.js";
+import { executeSimTool, READ_ONLY_SIM_TOOLS, SIM_TOOL_DEFINITIONS, } from "./mcp.js";
 import { parseFrontmatter } from "./tool-gate.js";
 export * from "./config.js";
 export * from "./ledger.js";
 export * from "./sync.js";
 export * from "./tool-gate.js";
 export { runCli } from "./cli.js";
-export { executeSimTool, handleJsonRpcMessage, SIM_ACTIONS, SIM_TOOL_DEFINITION, SIM_TOOL_DESCRIPTION, SIM_TOOL_INPUT_SCHEMA, SIM_TOOL_NAME, startStdioServer, } from "./mcp.js";
+export { executeSimTool, handleJsonRpcMessage, READ_ONLY_SIM_TOOLS, SIM_TOOL_DEFINITIONS, SIM_TOOL_NAMES, startStdioServer, } from "./mcp.js";
 /**
  * Cordis / DSH plugin metadata and entry point (zero runtime dependencies).
  */
@@ -36,7 +36,7 @@ export function skillsRoot() {
 export function mcpServerPath() {
     return path.join(packageRoot(), "dist", "mcp.js");
 }
-const READ_ONLY_ACTIONS = new Set(["summary", "show", "find", "check_tools"]);
+export const DSH_TOOL_PREFIX = "sim_";
 /**
  * Parse a SKILL.md file into validated frontmatter metadata and its trimmed Markdown body.
  */
@@ -142,23 +142,16 @@ function toDshSchemaProperty(prop) {
     return out;
 }
 /**
- * Convert `SIM_TOOL_INPUT_SCHEMA` to the raw JSON Schema subset enforced by `@deepseek-ai/dsh-tools`
- * (notably requiring boolean `additionalProperties` on object nodes).
+ * Convert an MCP tool definition's inputSchema to the raw JSON Schema subset enforced by
+ * `@deepseek-ai/dsh-tools` (notably boolean `additionalProperties` and optional `cwd`).
  */
-export function buildDshSimParameters() {
+export function buildDshToolParameters(def) {
     const properties = {};
-    for (const [key, rawProp] of Object.entries(SIM_TOOL_INPUT_SCHEMA.properties)) {
+    for (const [key, rawProp] of Object.entries(def.inputSchema.properties)) {
         if (key === "cwd") {
             properties[key] = {
                 type: "string",
                 description: "Workspace/project directory (defaults to the active session workspace).",
-            };
-        }
-        else if (key === "config") {
-            properties[key] = {
-                type: "object",
-                additionalProperties: true,
-                description: rawProp.description,
             };
         }
         else {
@@ -168,7 +161,7 @@ export function buildDshSimParameters() {
     return {
         type: "object",
         properties,
-        required: ["action"],
+        required: def.inputSchema.required.filter((k) => k !== "cwd"),
         additionalProperties: false,
     };
 }
@@ -186,39 +179,35 @@ function resolveDshDefaultCwd(ctx, exec) {
     }
     return undefined;
 }
-export function createDshSimTool(ctx) {
-    return {
-        name: SIM_TOOL_NAME,
-        description: SIM_TOOL_DESCRIPTION,
-        parameters: buildDshSimParameters(),
-        output: {
-            schema: { type: "string" },
-            render: (_args, value) => [{ type: "text", text: String(value ?? "") }],
-        },
-        isConcurrencySafe: (args) => {
-            if (!args || typeof args !== "object" || Array.isArray(args))
-                return false;
-            const rec = args;
-            const action = rec.action;
-            if (action === "check_tools" && rec.promote === true)
-                return false;
-            return typeof action === "string" && READ_ONLY_ACTIONS.has(action);
-        },
-        async execute(args, exec) {
-            if (exec?.signal?.aborted) {
-                throw new SimError("sim tool call aborted");
-            }
-            const defaultCwd = resolveDshDefaultCwd(ctx, exec);
-            const merged = args && typeof args === "object" && !Array.isArray(args) && args.cwd === undefined && defaultCwd
-                ? { ...args, cwd: defaultCwd }
-                : args;
-            const result = await executeSimTool(merged, { defaultCwd });
-            if (result.isError) {
-                throw new SimError(result.text);
-            }
-            return result.text;
-        },
-    };
+export function createDshSimTools(ctx) {
+    return SIM_TOOL_DEFINITIONS.map((def) => {
+        const dshName = `${DSH_TOOL_PREFIX}${def.name}`;
+        const readOnly = READ_ONLY_SIM_TOOLS.has(def.name);
+        return {
+            name: dshName,
+            description: def.description,
+            parameters: buildDshToolParameters(def),
+            output: {
+                schema: { type: "string" },
+                render: (_args, value) => [{ type: "text", text: String(value ?? "") }],
+            },
+            isConcurrencySafe: () => readOnly,
+            async execute(args, exec) {
+                if (exec?.signal?.aborted) {
+                    throw new SimError(`${dshName} tool call aborted`);
+                }
+                const defaultCwd = resolveDshDefaultCwd(ctx, exec);
+                const merged = args && typeof args === "object" && !Array.isArray(args) && args.cwd === undefined && defaultCwd
+                    ? { ...args, cwd: defaultCwd }
+                    : args;
+                const result = await executeSimTool(def.name, merged, { defaultCwd });
+                if (result.isError) {
+                    throw new SimError(result.text);
+                }
+                return result.text;
+            },
+        };
+    });
 }
 export function apply(ctx) {
     if (!ctx)
@@ -227,6 +216,8 @@ export function apply(ctx) {
         ctx.skills.registerProvider(() => createDshSkillProvider());
     }
     if (typeof ctx.tools?.register === "function") {
-        ctx.tools.register(createDshSimTool(ctx));
+        for (const tool of createDshSimTools(ctx)) {
+            ctx.tools.register(tool);
+        }
     }
 }

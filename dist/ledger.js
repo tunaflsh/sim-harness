@@ -15,9 +15,19 @@ export const VERDICT_MARK = {
 const ID_RE = /^\s*[Pp]?\s*(\d+)\s*$/;
 export const BRIEFING_TITLE = "## SIM Memory & Project Tools (managed by sim-harness — do not hand-edit)";
 export const SUMMARY_TITLE = "## SIM Memory Briefing";
-export const EXPANDED_HEADING = "### Evaluated Problems (DO NOT REPEAT falsified attempts; guard fixed ones from regression)";
-export const INDEX_HEADING = "### Evaluated Problems (index)";
-export const PULL_RULE = "- **Pull the SIM briefing first** — at task start and after compaction, call `sim` (`action: \"summary\"`) or run `sim summary`.";
+export const EXPANDED_HEADING = "### Recorded Problems";
+export const INDEX_HEADING = "### Recorded Problems (index)";
+export const PULL_RULE = "1. Call `summary` (`sim summary`) at task start and after compaction.";
+export const SUMMARY_RULES = [
+    "How to use these entries:",
+    "1. Treat entries as prior experience, not rigid rules.",
+    "2. Check an entry's context via `show` for files, evidence, harness, and model before relying on or overriding it.",
+    "3. Start from an existing problem when it explains the current failure; open a new problem only when existing entries do not.",
+    "4. Revisit a `falsified` attempt only when new evidence or changed code or context justifies it.",
+    "5. Revise, replace, or override a `fixed` change when new evidence warrants it, and record the new outcome.",
+    "6. Weight entries more heavily when code and conditions still match, and less after major refactors or environment changes.",
+    "7. Merge duplicate problems via `merge` and archive settled ones via `archive` to keep the briefing focused.",
+];
 // --------------------------------------------------------------------------- helpers
 export function nowIso() {
     return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -582,23 +592,20 @@ export function renderExpanded(problem) {
 export function renderIndex(problem) {
     return `- **${problem.id}** [${headerBracket(problem)}]: ${brief(problem.name)} -> \`sim show ${problem.id}\``;
 }
-function buildRules(cfg, pointerOnly = false) {
-    const rules = ["Rules:"];
-    if (pointerOnly) {
-        rules.push(PULL_RULE, "- Check past experiment outcomes before retrying an approach; do not repeat `falsified` attempts without new contradicting evidence.", "- After testing a hypothesis or fix, record the observed outcome via `sim` (`action: \"log\"`) or `sim log`.");
-    }
-    else {
-        rules.push("- Check the experiment outcomes below (`show` / `find` for details); do not repeat `falsified` attempts without new contradicting evidence.", "- After testing a hypothesis or fix, record the observed outcome via `sim` (`action: \"log\"`) or `sim log`.");
-    }
+function buildPointerRules(cfg) {
+    const rules = [
+        PULL_RULE,
+        "2. Log every tested attempt and its observed outcome via `log` (`sim log`).",
+    ];
     if (cfg.tools_dir) {
         const td = brief(cfg.tools_dir, 200);
         const sd = brief(cfg.skills_dir || ".agents/skills", 200);
-        rules.push(`- Check available skills and \`${td}/\` before writing a helper script. Draft new or updated tool skills in \`.sim/skill-drafts/<name>.md\` (do not edit \`${sd}/\` mid-run); promote finalized drafts into \`${sd}/<name>/SKILL.md\` via \`sim\` (\`action: "check_tools"\`, \`promote: true\`) or \`sim check-tools --promote\` before committing.`);
+        rules.push(`3. Check available skills and \`${td}/\` before writing a helper script.`, `4. Workers draft new or updated tool skills in \`.sim/skill-drafts/<name>.md\` and do not edit \`${sd}/\` or run \`promote_skills\`; the coordinator reviews, finalizes, and promotes drafts via \`promote_skills\` (\`sim promote-skills\`) before committing.`);
     }
     return rules;
 }
 export function renderStaticPointer(cfg) {
-    return [BRIEFING_TITLE, "", ...buildRules(cfg, true)].join("\n") + "\n";
+    return [BRIEFING_TITLE, "", ...buildPointerRules(cfg)].join("\n") + "\n";
 }
 function negTs(ts) {
     if (!ts)
@@ -635,7 +642,7 @@ export function renderSummary(ledger, cfg, options = {}) {
             return ta - tb;
         return idNum(b.id) - idNum(a.id);
     });
-    const header = [SUMMARY_TITLE, "", ...buildRules(cfg, false), ""];
+    const header = [SUMMARY_TITLE, "", ...SUMMARY_RULES, ""];
     const fullLines = [...header, EXPANDED_HEADING];
     if (visible.length > 0) {
         for (const p of visible) {
@@ -647,7 +654,7 @@ export function renderSummary(ledger, cfg, options = {}) {
         fullLines.push(`- (no non-archived problems match tags: ${tagList})`);
     }
     else {
-        fullLines.push("- (none yet — record tested attempts with `sim log`)");
+        fullLines.push("- (none yet — record tested attempts with `log` / `sim log`)");
     }
     const full = fullLines.join("\n") + "\n";
     if (visible.length === 0 || full.length <= budget) {
@@ -656,7 +663,7 @@ export function renderSummary(ledger, cfg, options = {}) {
     const indexLines = [
         ...header,
         INDEX_HEADING,
-        `Note: full output (${full.length} chars) exceeded budget (${budget} chars); showing all ${visible.length} problem(s) as 1-line index entries. Inspect one or more with \`sim show P1 P2\` (or MCP \`show\` with \`id: "P1,P2"\`), or filter with \`tags\` / \`find\`.`,
+        `Note: full output (${full.length} chars) exceeded budget (${budget} chars); showing all ${visible.length} problem(s) as 1-line index entries. Inspect entries with \`show\` (\`sim show P1 P2\`), or filter with \`tags\` / \`find\`.`,
         ...visible.map((p) => renderIndex(p)),
     ];
     return indexLines.join("\n") + "\n";
