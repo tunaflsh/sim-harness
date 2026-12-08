@@ -26,7 +26,7 @@ export const SUMMARY_RULES = [
     "4. Revisit a `falsified` attempt only when new evidence or changed code or context justifies it.",
     "5. Revise, replace, or override a `fixed` change when new evidence warrants it, and record the new outcome.",
     "6. Weight entries more heavily when code and conditions still match, and less after major refactors or environment changes.",
-    "7. Consolidate entries via `consolidate` only when they share a verified root cause or an entry's framing has drifted—not into broad categories; archive standalone entries via `archive` only when settled or obsolete.",
+    "7. Consolidate entries via `consolidate` only when they share a verified root cause or an entry's framing has drifted—not into broad categories; archive standalone entries via `archive` only when obsolete or no longer applicable, not merely because they are `fixed`.",
 ];
 // --------------------------------------------------------------------------- helpers
 export function nowIso() {

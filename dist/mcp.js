@@ -125,7 +125,8 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "archive",
-        description: "Archive a settled problem out of default briefings, or restore it by passing archived=false.",
+        description: "Archive an obsolete or no-longer-applicable problem out of default briefings " +
+            "(keep active fixed problems visible unless obsolete), or restore it by passing archived=false.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
