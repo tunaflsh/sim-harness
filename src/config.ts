@@ -7,6 +7,7 @@ export const VERSION = "1.0.0";
 export const SIM_DIR = ".sim";
 export const CONFIG_FILE = "config.json";
 export const LEDGER_FILE = "ledger.json";
+export const QUEUE_FILE = "queue.json";
 export const LOCK_FILE = ".lock";
 export const CONFIG_VERSION = 1;
 
@@ -61,6 +62,10 @@ export function configPath(root: string): string {
 
 export function ledgerPath(root: string): string {
   return path.join(root, SIM_DIR, LEDGER_FILE);
+}
+
+export function queuePath(root: string): string {
+  return path.join(root, SIM_DIR, QUEUE_FILE);
 }
 
 export function lockPath(root: string): string {

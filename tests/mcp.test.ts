@@ -120,7 +120,7 @@ class McpStdioClient {
   }
 }
 
-test("stdio MCP server handles initialize, tools/list (9 focused tools), and full workflow via explicit cwd", async (t) => {
+test("stdio MCP server handles initialize, tools/list (10 focused tools), and full workflow via explicit cwd", async (t) => {
   const project = makeTempDir("sim-mcp-");
   t.after(() => rmDir(project));
   copyToyProject(project, true);
@@ -417,7 +417,7 @@ test("stdio MCP server handles initialize, tools/list (9 focused tools), and ful
   assert.equal(client.stderr, "");
 });
 
-test("stdio MCP server requires cwd, supports staged check_tools & promote_skills, and coordinates parallel writers", async (t) => {
+test("stdio MCP server requires cwd, supports queue/promote/dismiss, staged check_tools, and coordinates parallel writers", async (t) => {
   const project = makeTempDir("sim-mcp-edge-");
   t.after(() => rmDir(project));
   copyToyProject(project, true);
@@ -465,7 +465,59 @@ test("stdio MCP server requires cwd, supports staged check_tools & promote_skill
     assert.ok(summary.text.includes(label), `missing ${label} in summary`);
   }
 
-  // Staged check_tools ignores unstaged WIP tool; promote_skills promotes finalized draft
+  // Queue candidate attempts (one awaiting feedback, one pre-tested by worker) -> show -> promote / dismiss
+  const q1 = await c1.callTool("queue", {
+    cwd: project,
+    name: "Delayed feedback experiment",
+    what: "Tweaked shader pipeline layout",
+    predicted: "Fixes dark specular on hardware",
+    files: ["src/app.py"],
+  });
+  assert.equal(q1.isError, false, q1.text);
+  assert.ok(q1.text.includes("Queued Q1 (new: Delayed feedback experiment | awaiting feedback)"));
+
+  const q2 = await c2.callTool("queue", {
+    cwd: project,
+    id: "P1",
+    what: "Low-signal scratch attempt",
+    observed: "Turned out unrelated",
+    verdict: "falsified",
+  });
+  assert.equal(q2.isError, false, q2.text);
+  assert.ok(q2.text.includes("Queued Q2 (-> P1 | falsified)"));
+
+  // Pending queue is visible in summary and inspectable via show
+  const sumWithQueue = await c1.callTool("summary", { cwd: project });
+  assert.ok(sumWithQueue.text.includes("### Pending Queue"));
+  assert.ok(sumWithQueue.text.includes("**Q1** [new: Delayed feedback experiment | awaiting feedback]"));
+  assert.ok(sumWithQueue.text.includes("**Q2** [-> P1 | ✗ falsified]"));
+
+  const showQ1 = await c1.callTool("show", { cwd: project, id: "Q1" });
+  assert.equal(showQ1.isError, false, showQ1.text);
+  assert.ok(showQ1.text.includes("Q1 [queued | awaiting feedback] Delayed feedback experiment"));
+  assert.ok(showQ1.text.includes("predicted: Fixes dark specular on hardware"));
+
+  // Promoting Q1 without observed/verdict fails cleanly; providing them promotes Q1 into P5
+  const promoteIncomplete = await c1.callTool("promote", { cwd: project, id: "Q1" });
+  assert.equal(promoteIncomplete.isError, true);
+  assert.match(promoteIncomplete.text, /'observed' is required to promote Q1/);
+
+  const promoteQ1 = await c1.callTool("promote", {
+    cwd: project,
+    id: "Q1",
+    observed: "Verified on Linux RTX hardware",
+    verdict: "fixed",
+  });
+  assert.equal(promoteQ1.isError, false, promoteQ1.text);
+  assert.ok(promoteQ1.text.includes("Promoted Q1 -> Created P5: attempt 1 fixed"));
+
+  // Dismissing Q2 removes it cleanly without touching ledger.json, and deletes empty .sim/queue.json
+  const dismissQ2 = await c1.callTool("promote", { cwd: project, id: "Q2", dismiss: true });
+  assert.equal(dismissQ2.isError, false, dismissQ2.text);
+  assert.equal(dismissQ2.text, "Dismissed Q2");
+  assert.equal(fs.existsSync(path.join(project, ".sim", "queue.json")), false);
+
+  // Staged check_tools ignores unstaged WIP tool; unified promote(skills: true) promotes finalized draft
   if (gitAvailable()) {
     makeTool(project, "unstaged-wip.sh", "#!/bin/sh\necho wip\n");
     const stagedClean = await c1.callTool("check_tools", { cwd: project, staged: true, strict: true, json: true });
@@ -486,7 +538,7 @@ test("stdio MCP server requires cwd, supports staged check_tools & promote_skill
       "---\nname: unstaged-wip\ndescription: Run WIP helper\n---\n\n# unstaged-wip\n",
       "utf8",
     );
-    const promoted = await c1.callTool("promote_skills", { cwd: project, json: true });
+    const promoted = await c1.callTool("promote", { cwd: project, skills: true, json: true });
     assert.equal(promoted.isError, false, promoted.text);
     const promoData = JSON.parse(promoted.text);
     assert.equal(promoData.ok, true);
@@ -697,7 +749,7 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
   assert.match(unknownToolName.text, /unknown tool/);
 });
 
-test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across log/archive/consolidate/check_tools/promote_skills/init", async (t) => {
+test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across queue/promote/log/archive/consolidate/check_tools/init", async (t) => {
   const project = makeTempDir("sim-mcp-invariance-");
   t.after(() => rmDir(project));
   copyToyProject(project, true);
@@ -775,9 +827,9 @@ test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across log/archive/
     "---\nname: mcp-helper\ndescription: MCP helper script\n---\n\n# mcp-helper\n",
     "utf8",
   );
-  const promoted = await executeSimTool("promote_skills", { cwd: project });
+  const promoted = await executeSimTool("promote", { cwd: project, skills: true });
   assert.equal(Boolean(promoted.isError), false, promoted.text);
-  assertAgentsUntouched("promote_skills");
+  assertAgentsUntouched("promote (skills)");
 
   // re-init
   const resynced = await executeSimTool("init", { cwd: project });
@@ -926,10 +978,23 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
     "---\nname: wt-probe\ndescription: Probe inside worktree\n---\n\n# wt-probe\n",
     "utf8",
   );
-  const wtPromo = await executeSimTool("promote_skills", { cwd: wt });
+  const wtPromo = await executeSimTool("promote", { cwd: wt, skills: true });
   assert.equal(Boolean(wtPromo.isError), false, wtPromo.text);
   assert.equal(fs.existsSync(path.join(wt, ".agents", "skills", "wt-probe", "SKILL.md")), true);
   assert.equal(fs.existsSync(path.join(primary, ".agents", "skills", "wt-probe", "SKILL.md")), false);
+
+  // Queueing from linked worktree writes to primary's .sim/queue.json (no worktree metadata, visible from primary)
+  const wtQueue = await executeSimTool("queue", {
+    cwd: wt,
+    name: "Queued from linked worktree",
+    what: "Proposed fix awaiting feedback",
+    predicted: "Resolves flicker",
+  });
+  assert.equal(Boolean(wtQueue.isError), false, wtQueue.text);
+  assert.equal(fs.existsSync(path.join(primary, ".sim", "queue.json")), true);
+  assert.equal(fs.existsSync(path.join(wt, ".sim", "queue.json")), false);
+  assert.ok((await executeSimTool("summary", { cwd: primary })).text.includes("Queued from linked worktree"));
+  assert.equal(Boolean((await executeSimTool("promote", { cwd: primary, id: "Q1", dismiss: true })).isError), false);
 
   // 2. Local mode: even when linked worktree has NO .sim/ directory at all, summary & log still work!
   fs.rmSync(path.join(wt, ".sim"), { recursive: true, force: true });

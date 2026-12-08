@@ -4,9 +4,10 @@ import * as path from "node:path";
 import * as readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { CONFIG_FILE, defaultConfig, detectGitWorktree, isInitialized, LEDGER_FILE, ledgerPath, loadConfig, resolveSimRoots, SIM_DIR, SimError, TOOL_GATE_MODES, validateConfig, VCS_MODES, VERSION, withProjectLock, writeConfig, } from "./config.js";
-import { archiveProblem, consolidateProblems, find, loadLedger, logAttempt, newLedger, renderFind, renderShowMany, renderSummary, resolveShowIds, saveLedger, unarchiveProblem, VERDICTS, } from "./ledger.js";
+import { archiveProblem, consolidateProblems, find, getProblem, loadLedger, logAttempt, newLedger, renderFind, renderShow, renderSummary, resolveId, saveLedger, unarchiveProblem, VERDICTS, } from "./ledger.js";
+import { canonicalQueueId, enqueueAttempt, getQueueItem, isQueueId, loadQueue, removeQueueItem, renderQueueShow, renderQueueSummary, saveQueue, } from "./queue.js";
 import { configureVcs, contextWarnings, installGitHook, syncAll, SyncError } from "./sync.js";
-import { checkTools, formatToolReport } from "./tool-gate.js";
+import { checkTools, dismissSkillDraft, formatToolReport } from "./tool-gate.js";
 function defaultIO() {
     return {
         stdout: (text) => process.stdout.write(text),
@@ -28,15 +29,16 @@ const HELP_MAIN = `sim — sim-harness: evaluated SIM ledger + tool-skill gate (
 Usage: sim [-C DIR] <command> [options]
 
 Commands:
-  init             Create or reconfigure .sim/, sync instruction files, optionally install hook
-  log              Record an evaluated attempt (creates P# only here)
-  archive          Archive a problem out of default briefings (--unarchive to restore)
-  consolidate      Non-destructively generalize or re-scope problem(s) into a new entry
-  summary          Print the SIM briefing of evaluated problems
-  show             Show full history of one or more problems
-  find             Search problems and attempts
-  check-tools      Read-only check verifying tools_dir scripts have SKILL.md docs
-  promote-skills   Validate and promote finalized .sim/skill-drafts/*.md into skills_dir
+  init         Create or reconfigure .sim/, sync instruction files, optionally install hook
+  queue        Queue a candidate attempt (Q#) for coordinator review or delayed feedback
+  promote      Accept or dismiss queued Q# entries and finalized .sim/skill-drafts/*.md
+  log          Directly record an evaluated attempt (coordinator / solo agent)
+  archive      Archive an obsolete problem out of default briefings (--unarchive to restore)
+  consolidate  Non-destructively generalize or re-scope problem(s) into a new entry
+  summary      Print the SIM briefing of evaluated problems and pending queue
+  show         Show full history of one or more problems (P#) or queued entries (Q#)
+  find         Search problems and attempts
+  check-tools  Read-only check verifying tools_dir scripts have SKILL.md docs
 
 Global options:
   -C, --project DIR  Project root (default: nearest parent with .sim/config.json)
@@ -56,6 +58,18 @@ const COMMAND_HELP = {
   -i, --interactive           Interactive setup prompts (requires a TTY)
   --force                     Reset config to defaults (+flags); ledger is kept
 `,
+    queue: `Usage: sim queue (--id P# | --name "...") --what "..." [--predicted "..."]
+                 [--observed "..."] [--verdict falsified|partial|fixed|regressed]
+                 [--reopen] [--reverted | --no-reverted] [--files ...] [--evidence ...]
+                 [--tags ...] [--harness NAME] [--model NAME] [--timestamp ISO]
+`,
+    promote: `Usage: sim promote <Q#> [--dismiss] [--observed "..."] [--verdict V]
+                   [--problem-id P# | --name "..."] [--what "..."] [--predicted "..."]
+                   [--reopen] [--reverted | --no-reverted] [--files ...] [--evidence ...]
+                   [--tags ...] [--harness NAME] [--model NAME] [--timestamp ISO]
+       sim promote --skills [--strict] [--json]
+       sim promote --skill <stem> [--dismiss] [--strict] [--json]
+`,
     log: `Usage: sim log (--id P# | --name "...") --what "..." --observed "..."
                --verdict falsified|partial|fixed|regressed [--predicted "..."]
                [--reopen] [--reverted | --no-reverted] [--files ...] [--evidence ...]
@@ -68,13 +82,11 @@ const COMMAND_HELP = {
     summary: `Usage: sim summary [--tag TAG]... [--budget N]
   --tag TAG                   Repeatable; require all specified tags (case-insensitive)
 `,
-    show: `Usage: sim show <P#> [P# ...] [--json]
+    show: `Usage: sim show <P#|Q#> [P#|Q# ...] [--json]
 `,
     find: `Usage: sim find [query...] [--tag TAG]... [--verdict V]... [--include-archived] [--json]
 `,
     "check-tools": `Usage: sim check-tools [--staged] [--strict] [--json]
-`,
-    "promote-skills": `Usage: sim promote-skills [--strict] [--json]
 `,
 };
 function printLine(io, line) {
@@ -565,9 +577,11 @@ async function cmdSummary(args, globalProject, io) {
     const root = projectRoot(parsed.flags.project ?? globalProject, io.cwd);
     const cfg = loadConfig(root);
     const ledger = loadLedger(root);
+    const queue = loadQueue(root);
     io.stdout(renderSummary(ledger, cfg, {
         tags: splitCsv(parsed.flags.tag ?? []),
         budget,
+        pendingLines: renderQueueSummary(queue),
     }));
     return 0;
 }
@@ -580,21 +594,42 @@ async function cmdShow(args, globalProject, io) {
         return 0;
     }
     if (parsed.positionals.length === 0) {
-        throw new UsageError("usage: sim show <P#> [P# ...] [--json]");
+        throw new UsageError("usage: sim show <P#|Q#> [P#|Q# ...] [--json]");
     }
     const rawTokens = splitCsv(parsed.positionals);
     if (rawTokens.length === 0) {
-        throw new UsageError("usage: sim show <P#> [P# ...] [--json]");
+        throw new UsageError("usage: sim show <P#|Q#> [P#|Q# ...] [--json]");
     }
     const root = projectRoot(parsed.flags.project ?? globalProject, io.cwd);
     const ledger = loadLedger(root);
-    const { tokens, entries } = resolveShowIds(ledger, rawTokens);
+    const queue = loadQueue(root);
+    const seen = new Set();
+    const jsonItems = [];
+    const textBlocks = [];
+    for (const tok of rawTokens) {
+        if (isQueueId(tok)) {
+            const item = getQueueItem(queue, tok);
+            if (seen.has(item.id))
+                continue;
+            seen.add(item.id);
+            jsonItems.push(item);
+            textBlocks.push(renderQueueShow(item));
+        }
+        else {
+            const problem = getProblem(ledger, tok);
+            if (seen.has(problem.id))
+                continue;
+            seen.add(problem.id);
+            jsonItems.push(problem);
+            textBlocks.push(renderShow(ledger, problem));
+        }
+    }
     if (parsed.flags.json) {
-        const out = tokens.length === 1 ? entries[0].problem : entries.map((e) => e.problem);
+        const out = rawTokens.length === 1 ? jsonItems[0] : jsonItems;
         printLine(io, JSON.stringify(out, null, 2));
         return 0;
     }
-    io.stdout(renderShowMany(ledger, entries));
+    io.stdout(textBlocks.join("\n"));
     return 0;
 }
 async function cmdFind(args, globalProject, io) {
@@ -651,23 +686,209 @@ async function cmdCheckTools(args, globalProject, io) {
     }
     return 1;
 }
-async function cmdPromoteSkills(args, globalProject, io) {
+async function cmdQueue(args, globalProject, io) {
     const parsed = parseSubArgs(args, {
-        booleans: new Set(["json", "strict"]),
+        booleans: new Set(["reverted", "no-reverted", "reopen"]),
+        strings: new Set([
+            "id",
+            "name",
+            "what",
+            "predicted",
+            "observed",
+            "verdict",
+            "harness",
+            "model",
+            "timestamp",
+        ]),
+        multi: new Set(["files", "evidence", "tags"]),
     });
     if (parsed.help) {
-        io.stdout(COMMAND_HELP["promote-skills"]);
+        io.stdout(COMMAND_HELP.queue);
         return 0;
     }
     if (parsed.positionals.length > 0) {
         throw new UsageError(`unexpected positional argument(s): ${parsed.positionals.join(" ")}`);
     }
+    const pid = parsed.flags.id;
+    const name = parsed.flags.name;
+    if (pid === undefined && name === undefined) {
+        throw new UsageError("one of --id or --name is required");
+    }
+    if (pid !== undefined && name !== undefined) {
+        throw new UsageError("pass either --id or --name, not both");
+    }
+    if (parsed.flags.reverted && parsed.flags["no-reverted"]) {
+        throw new UsageError("pass either --reverted or --no-reverted, not both");
+    }
+    if (parsed.flags.what === undefined) {
+        throw new UsageError("--what is required");
+    }
+    const verdict = parsed.flags.verdict;
+    if (verdict !== undefined && !VERDICTS.includes(verdict)) {
+        throw new UsageError(`--verdict must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(verdict)}`);
+    }
+    const reverted = parsed.flags.reverted ? true : parsed.flags["no-reverted"] ? false : undefined;
+    const root = projectRoot(parsed.flags.project ?? globalProject, io.cwd);
+    await withProjectLock(root, () => {
+        if (pid !== undefined) {
+            const ledger = loadLedger(root);
+            resolveId(ledger, pid);
+        }
+        const queue = loadQueue(root);
+        const res = enqueueAttempt(queue, {
+            pid,
+            name,
+            what: parsed.flags.what,
+            predicted: parsed.flags.predicted,
+            observed: parsed.flags.observed,
+            verdict,
+            reopen: Boolean(parsed.flags.reopen),
+            reverted,
+            files: parsed.flags.files ?? [],
+            evidence: parsed.flags.evidence ?? [],
+            tags: splitCsv(parsed.flags.tags ?? []),
+            harness: parsed.flags.harness !== undefined ? parsed.flags.harness : (io.env.SIM_HARNESS ?? ""),
+            model: parsed.flags.model !== undefined ? parsed.flags.model : (io.env.SIM_MODEL ?? ""),
+            timestamp: parsed.flags.timestamp,
+        });
+        saveQueue(root, queue);
+        for (const w of res.warnings) {
+            printErr(io, `warning: ${w}`);
+        }
+        const target = res.item.problem_id ? `-> ${res.item.problem_id}` : `new: ${res.item.name}`;
+        const state = res.item.verdict ?? "awaiting feedback";
+        printLine(io, `Queued ${res.item.id} (${target} | ${state})`);
+    });
+    return 0;
+}
+async function cmdPromote(args, globalProject, io) {
+    const parsed = parseSubArgs(args, {
+        booleans: new Set(["skills", "dismiss", "json", "strict", "reverted", "no-reverted", "reopen"]),
+        strings: new Set([
+            "skill",
+            "problem-id",
+            "name",
+            "what",
+            "predicted",
+            "observed",
+            "verdict",
+            "harness",
+            "model",
+            "timestamp",
+        ]),
+        multi: new Set(["files", "evidence", "tags"]),
+    });
+    if (parsed.help) {
+        io.stdout(COMMAND_HELP.promote);
+        return 0;
+    }
+    if (parsed.positionals.length > 1) {
+        throw new UsageError(`unexpected positional argument(s): ${parsed.positionals.slice(1).join(" ")}`);
+    }
+    const qid = parsed.positionals[0];
+    const skillsAll = Boolean(parsed.flags.skills);
+    const skill = parsed.flags.skill;
+    const dismiss = Boolean(parsed.flags.dismiss);
+    const hasQueueTarget = qid !== undefined;
+    const hasSkillTarget = skillsAll || skill !== undefined;
+    if (!hasQueueTarget && !hasSkillTarget) {
+        throw new UsageError("usage: sim promote <Q#> [--dismiss] ... | sim promote --skills | sim promote --skill <stem> [--dismiss]");
+    }
+    if (hasQueueTarget && hasSkillTarget) {
+        throw new UsageError("cannot combine <Q#> with --skills/--skill");
+    }
+    if (skillsAll && skill !== undefined) {
+        throw new UsageError("pass either --skills or --skill, not both");
+    }
+    const { simRoot, worktreeRoot } = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
+    if (hasQueueTarget) {
+        const canonicalQid = canonicalQueueId(qid);
+        if (dismiss) {
+            await withProjectLock(simRoot, () => {
+                const queue = loadQueue(simRoot);
+                const removed = removeQueueItem(queue, canonicalQid);
+                saveQueue(simRoot, queue);
+                printLine(io, `Dismissed ${removed.id}`);
+            });
+            return 0;
+        }
+        if (parsed.flags.reverted && parsed.flags["no-reverted"]) {
+            throw new UsageError("pass either --reverted or --no-reverted, not both");
+        }
+        const overridePid = parsed.flags["problem-id"];
+        const overrideName = parsed.flags.name;
+        if (overridePid !== undefined && overrideName !== undefined) {
+            throw new UsageError("pass either --problem-id or --name, not both");
+        }
+        const overrideVerdict = parsed.flags.verdict;
+        if (overrideVerdict !== undefined && !VERDICTS.includes(overrideVerdict)) {
+            throw new UsageError(`--verdict must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(overrideVerdict)}`);
+        }
+        const overrideReverted = parsed.flags.reverted ? true : parsed.flags["no-reverted"] ? false : undefined;
+        await withProjectLock(simRoot, () => {
+            const queue = loadQueue(simRoot);
+            const item = getQueueItem(queue, canonicalQid);
+            const ledger = loadLedger(simRoot);
+            const targetPid = overridePid ?? (overrideName !== undefined ? undefined : item.problem_id);
+            const targetName = overrideName ?? (overridePid !== undefined ? undefined : item.name);
+            const what = parsed.flags.what !== undefined ? parsed.flags.what : item.what;
+            const predicted = parsed.flags.predicted !== undefined ? parsed.flags.predicted : item.predicted;
+            const observed = parsed.flags.observed !== undefined ? parsed.flags.observed : item.observed ?? "";
+            const verdict = overrideVerdict !== undefined ? overrideVerdict : item.verdict ?? "";
+            if (!observed.trim()) {
+                throw new SimError(`--observed is required to promote ${item.id} (currently awaiting feedback)`);
+            }
+            if (!verdict.trim()) {
+                throw new SimError(`--verdict is required to promote ${item.id} (currently awaiting feedback)`);
+            }
+            const extraFiles = parsed.flags.files;
+            const extraEvidence = parsed.flags.evidence;
+            const extraTags = parsed.flags.tags !== undefined ? splitCsv(parsed.flags.tags) : undefined;
+            const res = logAttempt(ledger, {
+                pid: targetPid,
+                name: targetName,
+                what,
+                predicted,
+                observed,
+                verdict,
+                reverted: overrideReverted !== undefined ? overrideReverted : item.reverted,
+                reopen: parsed.flags.reopen ? true : Boolean(item.reopen),
+                files: extraFiles ? [...item.files, ...extraFiles] : item.files,
+                evidence: extraEvidence ? [...item.evidence, ...extraEvidence] : item.evidence,
+                tags: extraTags ? [...item.tags, ...extraTags] : item.tags,
+                harness: parsed.flags.harness !== undefined
+                    ? parsed.flags.harness
+                    : item.harness || io.env.SIM_HARNESS || "",
+                model: parsed.flags.model !== undefined ? parsed.flags.model : item.model || io.env.SIM_MODEL || "",
+                timestamp: parsed.flags.timestamp !== undefined ? parsed.flags.timestamp : item.timestamp || undefined,
+            });
+            saveLedger(simRoot, ledger);
+            removeQueueItem(queue, canonicalQid);
+            saveQueue(simRoot, queue);
+            for (const w of res.warnings) {
+                printErr(io, `warning: ${w}`);
+            }
+            const reopenedNote = res.reopened ? " (reopened)" : "";
+            const revertedNote = res.attempt.reverted ? " (reverted)" : "";
+            const verb = res.created ? "Created" : "Updated";
+            printLine(io, `Promoted ${item.id} -> ${verb} ${res.problem.id}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`);
+        });
+        return 0;
+    }
+    // Skill draft promotion or dismissal
+    if (dismiss) {
+        if (!skill) {
+            throw new UsageError("pass --skill <stem> with --dismiss (cannot bulk-dismiss with --skills)");
+        }
+        const rel = await withProjectLock(simRoot, () => dismissSkillDraft(worktreeRoot, skill));
+        printLine(io, `Dismissed ${rel}`);
+        return 0;
+    }
     const strict = Boolean(parsed.flags.strict);
     const asJson = Boolean(parsed.flags.json);
-    const { simRoot, worktreeRoot } = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
     const { cfg, report } = await withProjectLock(simRoot, () => {
         const loaded = loadConfig(simRoot);
-        return { cfg: loaded, report: checkTools(worktreeRoot, loaded, { promote: true }) };
+        return { cfg: loaded, report: checkTools(worktreeRoot, loaded, { promote: true, skill }) };
     });
     if (asJson) {
         printLine(io, JSON.stringify(report.toDict(), null, 2));
@@ -724,6 +945,10 @@ export async function runCli(argv, ioOverride) {
         switch (command) {
             case "init":
                 return await cmdInit(rest, globalProject, io);
+            case "queue":
+                return await cmdQueue(rest, globalProject, io);
+            case "promote":
+                return await cmdPromote(rest, globalProject, io);
             case "log":
                 return await cmdLog(rest, globalProject, io);
             case "archive":
@@ -738,8 +963,6 @@ export async function runCli(argv, ioOverride) {
                 return await cmdFind(rest, globalProject, io);
             case "check-tools":
                 return await cmdCheckTools(rest, globalProject, io);
-            case "promote-skills":
-                return await cmdPromoteSkills(rest, globalProject, io);
             default:
                 throw new UsageError(`unknown command ${JSON.stringify(command)}; run \`sim --help\``);
         }

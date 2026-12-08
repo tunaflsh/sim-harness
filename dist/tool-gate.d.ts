@@ -76,6 +76,8 @@ export declare function discoverTools(root: string, cfg: SimConfig, onlyEntries?
 export interface CheckToolsOptions {
     staged?: boolean;
     promote?: boolean;
+    skill?: string;
 }
+export declare function dismissSkillDraft(root: string, rawStem: string): string;
 export declare function checkTools(root: string, cfg?: SimConfig, options?: CheckToolsOptions): ToolReport;
 export declare function formatToolReport(report: ToolReport): string;

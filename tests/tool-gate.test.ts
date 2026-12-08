@@ -250,7 +250,7 @@ test("check-tools --staged works on an unborn git repo with zero commits", (t) =
   );
 });
 
-test("check-tools reports drafts in .sim/skill-drafts/ and promote-skills deterministically finalizes valid drafts", (t) => {
+test("check-tools reports drafts in .sim/skill-drafts/ and promote --skills / --skill / --dismiss manages drafts", (t) => {
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
   setupProj(dir);
@@ -279,11 +279,11 @@ test("check-tools reports drafts in .sim/skill-drafts/ and promote-skills determ
   assert.ok(formatted.includes("draft ready: .sim/skill-drafts/capture.md"));
   assert.ok(formatted.includes("draft invalid: .sim/skill-drafts/broken.md"));
   assert.ok(formatted.includes("Orphan draft(s)"));
-  assert.ok(formatted.includes("promote_skills"));
+  assert.ok(formatted.includes("sim promote --skills"));
   assert.equal(fs.existsSync(path.join(dir, ".agents", "skills", "capture", "SKILL.md")), false);
 
-  // Promoting via `sim promote-skills` moves valid drafts into SKILL.md and leaves invalid/orphan drafts untouched
-  const promo1 = runCliSync(dir, ["promote-skills", "--json"]);
+  // Promoting via `sim promote --skills` moves valid drafts into SKILL.md and leaves invalid/orphan drafts untouched
+  const promo1 = runCliSync(dir, ["promote", "--skills", "--json"]);
   assert.equal(promo1.status, 1); // broken.py still undocumented
   const d1 = JSON.parse(promo1.stdout) as tg.ToolReportDict;
   assert.deepEqual(d1.promoted, [
@@ -293,15 +293,22 @@ test("check-tools reports drafts in .sim/skill-drafts/ and promote-skills determ
   assert.equal(fs.existsSync(path.join(draftsDir, "capture.md")), false);
   assert.equal(fs.existsSync(path.join(draftsDir, "broken.md")), true);
 
-  // Fixing broken.md + removing orphan.md + drafting an update for capture.md -> promote-skills cleans up .sim/skill-drafts/
+  // Dismissing an orphan draft via `sim promote --skill orphan --dismiss` removes it cleanly
+  const dismissed = assertOk(runCliSync(dir, ["promote", "--skill", "orphan", "--dismiss"]));
+  assert.ok(dismissed.stdout.includes("Dismissed .sim/skill-drafts/orphan.md"));
+  assert.equal(fs.existsSync(path.join(draftsDir, "orphan.md")), false);
+
+  // Fixing broken.md + drafting an update for capture.md -> promote --skill broken, then --skills cleans up .sim/skill-drafts/
   const updatedCapture = "---\nname: capture\ndescription: Capture and diff frame buffer\n---\n\n# capture v2\n";
   fs.writeFileSync(path.join(draftsDir, "capture.md"), updatedCapture, "utf8");
   fs.writeFileSync(path.join(draftsDir, "broken.md"), "---\nname: broken\ndescription: Fixed draft\n---\n", "utf8");
-  fs.unlinkSync(path.join(draftsDir, "orphan.md"));
 
-  const promo2 = assertOk(runCliSync(dir, ["promote-skills"]));
+  const promoSingle = assertOk(runCliSync(dir, ["promote", "--skill", "broken"]));
+  assert.ok(promoSingle.stdout.includes("Promoted .sim/skill-drafts/broken.md -> .agents/skills/broken/SKILL.md"));
+  assert.equal(fs.existsSync(path.join(draftsDir, "capture.md")), true);
+
+  const promo2 = assertOk(runCliSync(dir, ["promote", "--skills"]));
   assert.ok(promo2.stdout.includes("Promoted .sim/skill-drafts/capture.md -> .agents/skills/capture/SKILL.md"));
-  assert.ok(promo2.stdout.includes("Promoted .sim/skill-drafts/broken.md -> .agents/skills/broken/SKILL.md"));
   assert.ok(promo2.stdout.includes("OK: 2 tool(s) documented in tools/."));
   assert.equal(fs.readFileSync(path.join(dir, ".agents", "skills", "capture", "SKILL.md"), "utf8"), updatedCapture);
   assert.equal(fs.existsSync(draftsDir), false); // empty drafts dir removed cleanly

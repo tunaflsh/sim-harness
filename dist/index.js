@@ -7,6 +7,7 @@ import { executeSimTool, READ_ONLY_SIM_TOOLS, SIM_TOOL_DEFINITIONS, } from "./mc
 import { parseFrontmatter } from "./tool-gate.js";
 export * from "./config.js";
 export * from "./ledger.js";
+export * from "./queue.js";
 export * from "./sync.js";
 export * from "./tool-gate.js";
 export { runCli } from "./cli.js";

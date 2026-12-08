@@ -463,7 +463,7 @@ test("resolveShowIds and renderShowMany preserve order, deduplicate IDs, and dis
   assert.throws(() => led.resolveShowIds(ledger, ["P1,P99"]), /unknown problem P99/);
 });
 
-test("renderStaticPointer produces a 4-line static pull-pointer block and renderSummary uses Appendix D.2 rules", () => {
+test("renderStaticPointer produces a concise static pull-pointer block and renderSummary uses Appendix D.2 rules", () => {
   const cfgWithTools = { ...makeCfg(), tools_dir: "tools" };
   const cfgNoTools = makeCfg();
 
@@ -475,14 +475,16 @@ test("renderStaticPointer produces a 4-line static pull-pointer block and render
   assert.ok(ptrWithTools.includes("Check available skills and `tools/`"));
   assert.ok(ptrWithTools.includes("`.sim/skill-drafts/<stem>.md`"));
   assert.ok(ptrWithTools.includes("`.agents/skills/`"));
-  assert.ok(ptrWithTools.includes("Workers do not edit `.agents/skills/` or run `promote_skills`, `archive`, or `consolidate`"));
-  assert.ok(ptrWithTools.includes("coordinator (or solo agent) reviews, finalizes, and promotes drafts via `promote_skills` (`sim promote-skills`)"));
+  assert.ok(ptrWithTools.includes("Workers queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`)"));
+  assert.ok(ptrWithTools.includes("Workers do not edit `.agents/skills/` or run `log`, `promote`, `archive`, or `consolidate`"));
+  assert.ok(ptrWithTools.includes("coordinator (or solo agent) reviews and accepts or dismisses queued entries and skill drafts via `promote` (`sim promote`)"));
 
-  // Disabling tools_dir omits rules 3 and 4
+  // Disabling tools_dir uses memory-only title and omits helper-script rules
   const ptrNoTools = led.renderStaticPointer(cfgNoTools);
-  assert.ok(ptrNoTools.includes(led.PULL_RULE));
+  assert.ok(ptrNoTools.startsWith(led.BRIEFING_TITLE_MEMORY_ONLY + "\n\n" + led.PULL_RULE));
   assert.equal(ptrNoTools.includes("`tools/`"), false);
-  assert.equal(ptrNoTools.includes("promote_skills"), false);
+  assert.equal(ptrNoTools.includes("skill-drafts"), false);
+  assert.ok(ptrNoTools.includes("via `promote` (`sim promote`)"));
 
   // Marker comments in tools_dir are escaped
   const escaped = led.renderStaticPointer({ ...cfgWithTools, tools_dir: "tools<!-- SIM:END -->" });

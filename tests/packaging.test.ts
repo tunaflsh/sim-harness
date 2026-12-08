@@ -113,14 +113,15 @@ test("skills/sim/SKILL.md validates and stays focused on /sim onboarding", () =>
   assert.ok(body.includes("SIM tools") && body.includes("`sim` CLI"));
   assert.ok(
     body.includes("**Inspect:**") &&
-      body.includes("**Confirm before writing:**") &&
+      body.includes("**Orient and discuss before writing:**") &&
       body.includes("**Apply:**") &&
       body.includes("**Verify:**"),
   );
   assert.ok(body.includes("`log`") && body.includes("`timestamp`") && body.includes("`consolidate`") && body.includes("`archive`"));
   assert.ok(
     body.includes(".sim/skill-drafts/<stem>.md") &&
-      body.includes("`promote_skills`") &&
+      body.includes("`promote`") &&
+      body.includes("`skills: true`") &&
       body.includes("`install_git_hook: true`"),
   );
 
@@ -153,7 +154,7 @@ function assertBooleanAdditionalProperties(node: unknown, schemaPath: string): v
   }
 }
 
-test("Cordis/DSH apply() registers SkillProvider and 9 native sim_* tools without shadowing /sim", async (t) => {
+test("Cordis/DSH apply() registers SkillProvider and 10 native sim_* tools without shadowing /sim", async (t) => {
   assert.equal(pluginName, "sim-harness");
   assert.deepEqual([...inject], ["skills", "tools"]);
   assert.equal(BUNDLED_SKILL_RANK, 600);
@@ -195,7 +196,7 @@ test("Cordis/DSH apply() registers SkillProvider and 9 native sim_* tools withou
   } as Parameters<typeof apply>[0]);
 
   assert.equal(registeredProviders.length, 1);
-  assert.equal(registeredTools.length, 9);
+  assert.equal(registeredTools.length, 10);
   // Never register on ctx.commands so `/sim` always invokes the `/sim` skill.
   assert.equal(registeredCommands.length, 0);
 
@@ -227,10 +228,11 @@ test("Cordis/DSH apply() registers SkillProvider and 9 native sim_* tools withou
       "sim_show",
       "sim_find",
       "sim_check_tools",
+      "sim_queue",
+      "sim_promote",
       "sim_log",
       "sim_archive",
       "sim_consolidate",
-      "sim_promote_skills",
       "sim_init",
     ],
   );

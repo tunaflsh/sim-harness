@@ -1,0 +1,59 @@
+import { type Verdict } from "./ledger.js";
+export declare const QUEUE_VERSION = 1;
+export interface QueueItem {
+    id: string;
+    problem_id?: string;
+    name?: string;
+    what: string;
+    predicted?: string;
+    observed?: string;
+    verdict?: Verdict;
+    reverted?: boolean;
+    reopen?: boolean;
+    files: string[];
+    evidence: string[];
+    tags: string[];
+    harness: string;
+    model: string;
+    timestamp: string;
+}
+export interface Queue {
+    version: number;
+    next_id: number;
+    items: QueueItem[];
+}
+export interface EnqueueInput {
+    pid?: string;
+    name?: string;
+    what: string;
+    predicted?: string;
+    observed?: string;
+    verdict?: string;
+    reverted?: boolean;
+    reopen?: boolean;
+    files?: string[];
+    evidence?: string[];
+    tags?: string[];
+    harness?: string;
+    model?: string;
+    timestamp?: string;
+    now?: string;
+}
+export interface EnqueueResult {
+    item: QueueItem;
+    warnings: string[];
+}
+export declare function isQueueId(text: unknown): boolean;
+export declare function canonicalQueueId(text: unknown): string;
+export declare function queueIdNum(qid: string): number;
+export declare function newQueue(): Queue;
+export declare function normalizeQueue(data: unknown): Queue;
+export declare function loadQueue(root: string): Queue;
+export declare function saveQueue(root: string, queue: Queue): void;
+export declare function getQueueItem(queue: Queue, qid: unknown): QueueItem;
+export declare function removeQueueItem(queue: Queue, qid: unknown): QueueItem;
+export declare function enqueueAttempt(queue: Queue, input: EnqueueInput): EnqueueResult;
+export declare const PENDING_QUEUE_HEADING = "### Pending Queue (awaiting coordinator review / feedback)";
+export declare function renderQueueSummary(queue: Queue): string[];
+export declare function renderQueueShow(item: QueueItem): string;
+export declare function sortQueueByProblem(items: QueueItem[]): QueueItem[];

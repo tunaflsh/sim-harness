@@ -632,3 +632,70 @@ test("CLI init emits a non-fatal warning for undocumented tools and no warning w
   const docInit = assertOk(runCliSync(p, ["init", "--tools-dir", "tools"]));
   assert.equal(docInit.stderr, "");
 });
+
+test("CLI queue -> show Q# -> promote / dismiss lifecycle", (t) => {
+  const p = makeTempDir();
+  t.after(() => rmDir(p));
+  copyToyProject(p);
+  assertOk(runCliSync(p, ["init"]));
+
+  // Queue Q1 awaiting feedback and Q2 with local verdict
+  const q1 = assertOk(
+    runCliSync(p, [
+      "queue",
+      "--name",
+      "Onboarding tone",
+      "--what",
+      "Reframed /sim as design discussion",
+      "--predicted",
+      "Feels collaborative instead of a form",
+      "--files",
+      "skills/sim/SKILL.md",
+      "--tags",
+      "ux",
+    ]),
+  );
+  assert.ok(q1.stdout.includes("Queued Q1 (new: Onboarding tone | awaiting feedback)"));
+
+  const q2 = assertOk(
+    runCliSync(p, [
+      "queue",
+      "--name",
+      "Throwaway noise",
+      "--what",
+      "Minor typo experiment",
+      "--observed",
+      "Not worth keeping",
+      "--verdict",
+      "falsified",
+    ]),
+  );
+  assert.ok(q2.stdout.includes("Queued Q2 (new: Throwaway noise | falsified)"));
+
+  // summary shows both pending items; show Q1 prints details
+  const sum1 = assertOk(runCliSync(p, ["summary"])).stdout;
+  assert.ok(sum1.includes("### Pending Queue"));
+  assert.ok(sum1.includes("**Q1** [new: Onboarding tone | awaiting feedback]"));
+  assert.ok(sum1.includes("**Q2** [new: Throwaway noise | ✗ falsified]"));
+
+  const showQ1 = assertOk(runCliSync(p, ["show", "Q1"])).stdout;
+  assert.ok(showQ1.includes("Q1 [queued | awaiting feedback] Onboarding tone"));
+  assert.ok(showQ1.includes("predicted: Feels collaborative instead of a form"));
+
+  // Promoting Q1 without observed/verdict fails; supplying them promotes Q1 into P1
+  assert.equal(runCliSync(p, ["promote", "Q1"]).status, 2);
+  const promo1 = assertOk(
+    runCliSync(p, ["promote", "Q1", "--observed", "Confirmed in RTX repo onboarding", "--verdict", "fixed"]),
+  );
+  assert.ok(promo1.stdout.includes("Promoted Q1 -> Created P1: attempt 1 fixed"));
+
+  // Dismissing Q2 cleans up .sim/queue.json and never writes to ledger
+  const dismissed = assertOk(runCliSync(p, ["promote", "Q2", "--dismiss"]));
+  assert.equal(dismissed.stdout.trim(), "Dismissed Q2");
+  assert.equal(fs.existsSync(path.join(p, ".sim", "queue.json")), false);
+
+  const sum2 = assertOk(runCliSync(p, ["summary"])).stdout;
+  assert.equal(sum2.includes("### Pending Queue"), false);
+  assert.ok(sum2.includes("**P1** [ux | 1 fixed]: Onboarding tone"));
+  assert.equal(sum2.includes("Throwaway noise"), false);
+});

@@ -1,6 +1,7 @@
 import { type McpToolDefinition } from "./mcp.js";
 export * from "./config.js";
 export * from "./ledger.js";
+export * from "./queue.js";
 export * from "./sync.js";
 export * from "./tool-gate.js";
 export { runCli, type CliIO } from "./cli.js";

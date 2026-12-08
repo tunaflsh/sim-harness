@@ -26,29 +26,42 @@ import {
 import {
   consolidateProblems,
   find,
+  getProblem,
   loadLedger,
   logAttempt,
   newLedger,
   renderFind,
-  renderShowMany,
+  renderShow,
   renderSummary,
-  resolveShowIds,
+  resolveId,
   saveLedger,
   setArchived,
   VERDICTS,
 } from "./ledger.js";
+import {
+  canonicalQueueId,
+  enqueueAttempt,
+  getQueueItem,
+  isQueueId,
+  loadQueue,
+  removeQueueItem,
+  renderQueueShow,
+  renderQueueSummary,
+  saveQueue,
+} from "./queue.js";
 import { configureVcs, contextWarnings, installGitHook, syncAll, SyncError } from "./sync.js";
-import { checkTools, formatToolReport } from "./tool-gate.js";
+import { checkTools, dismissSkillDraft, formatToolReport } from "./tool-gate.js";
 
 export const SIM_TOOL_NAMES = [
   "summary",
   "show",
   "find",
   "check_tools",
+  "queue",
+  "promote",
   "log",
   "archive",
   "consolidate",
-  "promote_skills",
   "init",
 ] as const;
 
@@ -102,7 +115,7 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: "show",
-    description: "Show full attempt history, files, evidence paths, and provenance for one or more problem IDs.",
+    description: "Show full attempt history, files, evidence paths, and provenance for one or more problem (P#) or queued (Q#) IDs.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -110,7 +123,7 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         cwd: CWD_PROP,
         id: {
           type: "string",
-          description: 'Problem ID (P#), or comma-separated IDs (e.g. "P1,P3").',
+          description: 'Problem or queue ID (P# or Q#), or comma-separated IDs (e.g. "P1,Q1").',
         },
         json: { type: "boolean", description: "Return JSON output." },
       },
@@ -161,10 +174,82 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     },
   },
   {
+    name: "queue",
+    description:
+      "Queue a candidate SIM attempt (Q#) for coordinator review or delayed feedback. Workers always use queue instead of log; " +
+      "coordinator/solo agents also use queue when awaiting delayed feedback (omit observed/verdict until feedback arrives). " +
+      "Pass either id (existing P#) or name (not both).",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        cwd: CWD_PROP,
+        id: { type: "string", description: "Existing problem ID (P#). Pass either id or name (not both)." },
+        name: { type: "string", description: "Problem title for a new or normalized-match problem. Pass either id or name (not both)." },
+        what: { type: "string", description: "What was tried and why (1-2 sentences)." },
+        predicted: { type: "string", description: "Predicted outcome (recommended when awaiting delayed feedback)." },
+        observed: { type: "string", description: "Optional observed outcome if already tested locally." },
+        verdict: { type: "string", enum: [...VERDICTS], description: "Optional suggested verdict if already tested locally." },
+        reverted: { type: "boolean", description: "Whether changes were reverted." },
+        reopen: { type: "boolean", description: "Request reopening an archived problem on promotion." },
+        files: { type: "array", items: { type: "string" }, description: "Repo-relative modified or inspected file paths." },
+        evidence: {
+          type: "array",
+          items: { type: "string" },
+          description: "Repo-relative paths to logs, diffs, or captures.",
+        },
+        tags: { type: "array", items: { type: "string" }, description: "Tags to attach on promotion." },
+        harness: { type: "string", description: "Optional harness audit tag (falls back to SIM_HARNESS env var)." },
+        model: { type: "string", description: "Optional model audit tag (falls back to SIM_MODEL env var)." },
+        timestamp: { type: "string", description: "Optional ISO-8601 timestamp." },
+      },
+      required: ["cwd", "what"],
+    },
+  },
+  {
+    name: "promote",
+    description:
+      "Coordinator (or solo agent) selector tool: accept or dismiss queued SIM attempts (Q#) and finalized tool skill drafts in .sim/skill-drafts/<stem>.md. " +
+      "Pass id (Q#) to promote a queued attempt into .sim/ledger.json (supplying or overriding observed/verdict as needed) or dismiss it with dismiss=true; " +
+      "pass skills=true or skill=<stem> to validate and atomically publish drafts to <skills_dir>/<stem>/SKILL.md (or skill=<stem> with dismiss=true to delete a draft).",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        cwd: CWD_PROP,
+        id: { type: "string", description: "Queued entry ID (Q#) to promote into .sim/ledger.json or dismiss." },
+        skills: { type: "boolean", description: "Promote all valid finalized drafts in .sim/skill-drafts/<stem>.md." },
+        skill: { type: "string", description: "Single skill draft stem to promote (or delete when dismiss=true)." },
+        dismiss: { type: "boolean", description: "Dismiss the specified Q# entry or skill draft instead of promoting." },
+        problem_id: { type: "string", description: "Override target problem ID (P#) when promoting a Q# entry." },
+        name: { type: "string", description: "Override problem title when promoting a Q# entry." },
+        what: { type: "string", description: "Override what was tried when promoting a Q# entry." },
+        predicted: { type: "string", description: "Override predicted outcome when promoting a Q# entry." },
+        observed: { type: "string", description: "Observed outcome (required when promoting a Q# awaiting feedback)." },
+        verdict: {
+          type: "string",
+          enum: [...VERDICTS],
+          description: "Final evaluated verdict (required when promoting a Q# awaiting feedback).",
+        },
+        reverted: { type: "boolean", description: "Override reverted flag when promoting a Q# entry." },
+        reopen: { type: "boolean", description: "Unarchive an archived target problem when promoting a Q# entry." },
+        files: { type: "array", items: { type: "string" }, description: "Override or append file paths when promoting Q#." },
+        evidence: { type: "array", items: { type: "string" }, description: "Override or append evidence paths when promoting Q#." },
+        tags: { type: "array", items: { type: "string" }, description: "Extra tags to append when promoting Q#." },
+        harness: { type: "string", description: "Override harness tag when promoting Q#." },
+        model: { type: "string", description: "Override model tag when promoting Q#." },
+        timestamp: { type: "string", description: "Override ISO-8601 timestamp when promoting Q#." },
+        strict: { type: "boolean", description: "For skill promotion: fail if undocumented tools remain even in warn/off mode." },
+        json: { type: "boolean", description: "For skill promotion: return JSON output." },
+      },
+      required: ["cwd"],
+    },
+  },
+  {
     name: "log",
     description:
-      "Record one substantive tested attempt and its observed outcome. Pass either id or name (not both); " +
-      "name reuses a case/punctuation-normalized match on active problems or creates a new P#. " +
+      "Coordinator (or solo agent) tool: directly record one substantive, immediately verified attempt and its observed outcome. " +
+      "Workers use queue instead. Pass either id or name (not both); name reuses a case/punctuation-normalized match on active problems or creates a new P#. " +
       "falsified defaults reverted=true (other verdicts including regressed default reverted=false); pass reopen=true to log against an archived problem.",
     inputSchema: {
       type: "object",
@@ -237,23 +322,6 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         tags: { type: "array", items: { type: "string" }, description: "Optional extra tags to union with source tags." },
       },
       required: ["cwd", "sources", "name"],
-    },
-  },
-  {
-    name: "promote_skills",
-    description:
-      "Coordinator (or solo agent) tool: validate finalized full-file drafts in .sim/skill-drafts/<stem>.md " +
-      "(YAML frontmatter name must match the script filename stem or tool dir name, plus non-empty description), " +
-      "atomically write each to <skills_dir>/<stem>/SKILL.md, and remove promoted drafts.",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        cwd: CWD_PROP,
-        strict: { type: "boolean", description: "Fail if undocumented tools remain even in warn/off mode." },
-        json: { type: "boolean", description: "Return JSON output." },
-      },
-      required: ["cwd"],
     },
   },
   {
@@ -546,7 +614,192 @@ export async function executeSimTool(
         const budget = asOptionalInt(rawArgs, "budget");
         const cfg = loadConfig(root);
         const ledger = loadLedger(root);
-        return { text: renderSummary(ledger, cfg, { tags, budget }).trimEnd() };
+        const queue = loadQueue(root);
+        const pendingLines = renderQueueSummary(queue);
+        return { text: renderSummary(ledger, cfg, { tags, budget, pendingLines }).trimEnd() };
+      }
+
+      case "queue": {
+        const root = requireProjectRoot(cwd);
+        const rawPid = asOptionalString(rawArgs, "id");
+        const rawName = asOptionalString(rawArgs, "name");
+        const pid = rawPid && rawPid.trim() ? rawPid : undefined;
+        const name = rawName && rawName.trim() ? rawName : undefined;
+        const what = asRequiredString(rawArgs, "what");
+        const predicted = asOptionalString(rawArgs, "predicted");
+        const observed = asOptionalString(rawArgs, "observed");
+        const verdict = asOptionalString(rawArgs, "verdict");
+        const reverted = asOptionalBoolean(rawArgs, "reverted");
+        const reopen = asOptionalBoolean(rawArgs, "reopen") ?? false;
+        const files = asOptionalStringArray(rawArgs, "files") ?? [];
+        const evidence = asOptionalStringArray(rawArgs, "evidence") ?? [];
+        const tags = asOptionalStringArray(rawArgs, "tags") ?? [];
+        const harness = asOptionalString(rawArgs, "harness") ?? env.SIM_HARNESS ?? "";
+        const model = asOptionalString(rawArgs, "model") ?? env.SIM_MODEL ?? "";
+        const timestamp = asOptionalString(rawArgs, "timestamp");
+
+        const lines = await withProjectLock(root, () => {
+          if (pid !== undefined) {
+            const ledger = loadLedger(root);
+            resolveId(ledger, pid);
+          }
+          const queue = loadQueue(root);
+          const res = enqueueAttempt(queue, {
+            pid,
+            name,
+            what,
+            predicted,
+            observed,
+            verdict,
+            reverted,
+            reopen,
+            files,
+            evidence,
+            tags,
+            harness,
+            model,
+            timestamp,
+          });
+          saveQueue(root, queue);
+          const target = res.item.problem_id ? `-> ${res.item.problem_id}` : `new: ${res.item.name}`;
+          const state = res.item.verdict ?? "awaiting feedback";
+          const out = [`Queued ${res.item.id} (${target} | ${state})`];
+          for (const w of res.warnings) {
+            out.push(`warning: ${w}`);
+          }
+          return out;
+        });
+        return { text: lines.join("\n") };
+      }
+
+      case "promote": {
+        const { simRoot, worktreeRoot } = requireProjectRoots(cwd);
+        const rawQid = asOptionalString(rawArgs, "id");
+        const qid = rawQid && rawQid.trim() ? rawQid : undefined;
+        const skillsAll = asOptionalBoolean(rawArgs, "skills") ?? false;
+        const rawSkill = asOptionalString(rawArgs, "skill");
+        const skill = rawSkill && rawSkill.trim() ? rawSkill : undefined;
+        const dismiss = asOptionalBoolean(rawArgs, "dismiss") ?? false;
+
+        const hasQueueTarget = qid !== undefined;
+        const hasSkillTarget = skillsAll || skill !== undefined;
+        if (!hasQueueTarget && !hasSkillTarget) {
+          throw new SimError("pass 'id' (Q#), 'skills: true', or 'skill' (<stem>) to promote or dismiss");
+        }
+        if (hasQueueTarget && hasSkillTarget) {
+          throw new SimError("cannot combine queue 'id' with 'skills'/'skill' in one promote call");
+        }
+        if (skillsAll && skill !== undefined) {
+          throw new SimError("pass either 'skills: true' or 'skill', not both");
+        }
+
+        if (hasQueueTarget) {
+          const canonicalQid = canonicalQueueId(qid);
+          if (dismiss) {
+            const msg = await withProjectLock(simRoot, () => {
+              const queue = loadQueue(simRoot);
+              const removed = removeQueueItem(queue, canonicalQid);
+              saveQueue(simRoot, queue);
+              return `Dismissed ${removed.id}`;
+            });
+            return { text: msg };
+          }
+
+          const rawOverridePid = asOptionalString(rawArgs, "problem_id");
+          const rawOverrideName = asOptionalString(rawArgs, "name");
+          const overridePid = rawOverridePid && rawOverridePid.trim() ? rawOverridePid : undefined;
+          const overrideName = rawOverrideName && rawOverrideName.trim() ? rawOverrideName : undefined;
+          if (overridePid && overrideName) {
+            throw new SimError("pass either 'problem_id' or 'name', not both");
+          }
+          const overrideWhat = asOptionalString(rawArgs, "what");
+          const overridePredicted = asOptionalString(rawArgs, "predicted");
+          const overrideObserved = asOptionalString(rawArgs, "observed");
+          const overrideVerdict = asOptionalString(rawArgs, "verdict");
+          const overrideReverted = asOptionalBoolean(rawArgs, "reverted");
+          const overrideReopen = asOptionalBoolean(rawArgs, "reopen");
+          const overrideFiles = asOptionalStringArray(rawArgs, "files");
+          const overrideEvidence = asOptionalStringArray(rawArgs, "evidence");
+          const overrideTags = asOptionalStringArray(rawArgs, "tags");
+          const overrideHarness = asOptionalString(rawArgs, "harness");
+          const overrideModel = asOptionalString(rawArgs, "model");
+          const overrideTimestamp = asOptionalString(rawArgs, "timestamp");
+
+          const lines = await withProjectLock(simRoot, () => {
+            const queue = loadQueue(simRoot);
+            const item = getQueueItem(queue, canonicalQid);
+            const ledger = loadLedger(simRoot);
+
+            const targetPid = overridePid ?? (overrideName ? undefined : item.problem_id);
+            const targetName = overrideName ?? (overridePid ? undefined : item.name);
+            const what = overrideWhat !== undefined ? overrideWhat : item.what;
+            const predicted = overridePredicted !== undefined ? overridePredicted : item.predicted;
+            const observed = overrideObserved !== undefined ? overrideObserved : item.observed ?? "";
+            const verdict = overrideVerdict !== undefined ? overrideVerdict : item.verdict ?? "";
+            if (!observed.trim()) {
+              throw new SimError(`'observed' is required to promote ${item.id} (currently awaiting feedback)`);
+            }
+            if (!verdict.trim()) {
+              throw new SimError(`'verdict' is required to promote ${item.id} (currently awaiting feedback)`);
+            }
+            const files = overrideFiles ? [...item.files, ...overrideFiles] : item.files;
+            const evidence = overrideEvidence ? [...item.evidence, ...overrideEvidence] : item.evidence;
+            const tags = overrideTags ? [...item.tags, ...overrideTags] : item.tags;
+
+            const res = logAttempt(ledger, {
+              pid: targetPid,
+              name: targetName,
+              what,
+              predicted,
+              observed,
+              verdict,
+              reverted: overrideReverted !== undefined ? overrideReverted : item.reverted,
+              reopen: overrideReopen !== undefined ? overrideReopen : Boolean(item.reopen),
+              files,
+              evidence,
+              tags,
+              harness: overrideHarness !== undefined ? overrideHarness : item.harness || env.SIM_HARNESS || "",
+              model: overrideModel !== undefined ? overrideModel : item.model || env.SIM_MODEL || "",
+              timestamp: overrideTimestamp !== undefined ? overrideTimestamp : item.timestamp || undefined,
+            });
+            saveLedger(simRoot, ledger);
+            removeQueueItem(queue, canonicalQid);
+            saveQueue(simRoot, queue);
+
+            const reopenedNote = res.reopened ? " (reopened)" : "";
+            const revertedNote = res.attempt.reverted ? " (reverted)" : "";
+            const verb = res.created ? "Created" : "Updated";
+            const out = [
+              `Promoted ${item.id} -> ${verb} ${res.problem.id}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`,
+            ];
+            for (const w of res.warnings) {
+              out.push(`warning: ${w}`);
+            }
+            return out;
+          });
+          return { text: lines.join("\n") };
+        }
+
+        // Skill draft promotion or dismissal
+        if (dismiss) {
+          if (!skill) {
+            throw new SimError("pass 'skill' (<stem>) with dismiss=true (cannot bulk-dismiss with skills=true)");
+          }
+          const rel = await withProjectLock(simRoot, () => dismissSkillDraft(worktreeRoot, skill));
+          return { text: `Dismissed ${rel}` };
+        }
+
+        const strict = asOptionalBoolean(rawArgs, "strict") ?? false;
+        const asJson = asOptionalBoolean(rawArgs, "json") ?? false;
+        const { cfg, report } = await withProjectLock(simRoot, () => {
+          const loaded = loadConfig(simRoot);
+          return { cfg: loaded, report: checkTools(worktreeRoot, loaded, { promote: true, skill }) };
+        });
+        const isError = !report.ok && (strict || cfg.tool_gate_mode === "enforce");
+        if (asJson) {
+          return { text: JSON.stringify(report.toDict(), null, 2), isError };
+        }
+        return { text: formatToolReport(report), isError };
       }
 
       case "log": {
@@ -606,16 +859,38 @@ export async function executeSimTool(
         const root = requireProjectRoot(cwd);
         const rawId = asRequiredString(rawArgs, "id");
         const asJson = asOptionalBoolean(rawArgs, "json") ?? false;
-        const ledger = loadLedger(root);
-        const { tokens, entries } = resolveShowIds(ledger, [rawId]);
+        const tokens = rawId
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
         if (tokens.length === 0) {
-          throw new SimError("'id' must contain at least one problem ID");
+          throw new SimError("'id' must contain at least one problem or queue ID");
+        }
+        const ledger = loadLedger(root);
+        const queue = loadQueue(root);
+        const seen = new Set<string>();
+        const jsonItems: unknown[] = [];
+        const textBlocks: string[] = [];
+        for (const tok of tokens) {
+          if (isQueueId(tok)) {
+            const item = getQueueItem(queue, tok);
+            if (seen.has(item.id)) continue;
+            seen.add(item.id);
+            jsonItems.push(item);
+            textBlocks.push(renderQueueShow(item));
+          } else {
+            const problem = getProblem(ledger, tok);
+            if (seen.has(problem.id)) continue;
+            seen.add(problem.id);
+            jsonItems.push(problem);
+            textBlocks.push(renderShow(ledger, problem));
+          }
         }
         if (asJson) {
-          const out = tokens.length === 1 ? entries[0].problem : entries.map((e) => e.problem);
+          const out = tokens.length === 1 ? jsonItems[0] : jsonItems;
           return { text: JSON.stringify(out, null, 2) };
         }
-        return { text: renderShowMany(ledger, entries).trimEnd() };
+        return { text: textBlocks.join("\n").trimEnd() };
       }
 
       case "find": {
@@ -680,21 +955,6 @@ export async function executeSimTool(
         const asJson = asOptionalBoolean(rawArgs, "json") ?? false;
         const cfg = loadConfig(simRoot);
         const report = checkTools(worktreeRoot, cfg, { staged });
-        const isError = !report.ok && (strict || cfg.tool_gate_mode === "enforce");
-        if (asJson) {
-          return { text: JSON.stringify(report.toDict(), null, 2), isError };
-        }
-        return { text: formatToolReport(report), isError };
-      }
-
-      case "promote_skills": {
-        const { simRoot, worktreeRoot } = requireProjectRoots(cwd);
-        const strict = asOptionalBoolean(rawArgs, "strict") ?? false;
-        const asJson = asOptionalBoolean(rawArgs, "json") ?? false;
-        const { cfg, report } = await withProjectLock(simRoot, () => {
-          const loaded = loadConfig(simRoot);
-          return { cfg: loaded, report: checkTools(worktreeRoot, loaded, { promote: true }) };
-        });
         const isError = !report.ok && (strict || cfg.tool_gate_mode === "enforce");
         if (asJson) {
           return { text: JSON.stringify(report.toDict(), null, 2), isError };

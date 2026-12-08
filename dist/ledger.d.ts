@@ -7,6 +7,7 @@ export declare const SOFT_LIMIT_CHARS = 280;
 export declare const BRIEFING_FIELD_LIMIT = 240;
 export declare const VERDICT_MARK: Record<Verdict, string>;
 export declare const BRIEFING_TITLE = "## SIM Memory & Project Tools (managed by sim-harness \u2014 do not hand-edit)";
+export declare const BRIEFING_TITLE_MEMORY_ONLY = "## SIM Memory (managed by sim-harness \u2014 do not hand-edit)";
 export declare const SUMMARY_TITLE = "## SIM Memory Briefing";
 export declare const EXPANDED_HEADING = "### Recorded Problems";
 export declare const INDEX_HEADING = "### Recorded Problems (index)";
@@ -78,6 +79,7 @@ export interface ConsolidateInput {
 export interface SummaryOptions {
     tags?: string[];
     budget?: number;
+    pendingLines?: string[];
 }
 export interface FindOptions {
     tags?: string[];

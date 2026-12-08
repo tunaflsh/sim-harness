@@ -562,6 +562,37 @@ export function discoverTools(
 export interface CheckToolsOptions {
   staged?: boolean;
   promote?: boolean;
+  skill?: string;
+}
+
+function normalizeDraftStem(raw: string): string {
+  const trimmed = raw.trim().replace(/\.md$/i, "");
+  if (!trimmed || trimmed.startsWith(".") || trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes("..")) {
+    throw new SimError(`invalid skill draft name ${JSON.stringify(raw)}`);
+  }
+  return trimmed;
+}
+
+export function dismissSkillDraft(root: string, rawStem: string): string {
+  const stem = normalizeDraftStem(rawStem);
+  const rel = `${SKILL_DRAFTS_DIR}/${stem}.md`;
+  const abs = path.join(root, rel);
+  let isFile = false;
+  try {
+    isFile = fs.statSync(abs).isFile();
+  } catch {
+    isFile = false;
+  }
+  if (!isFile) {
+    throw new SimError(`no skill draft found at ${rel}`);
+  }
+  fs.unlinkSync(abs);
+  try {
+    fs.rmdirSync(path.join(root, SKILL_DRAFTS_DIR));
+  } catch {
+    // Leave directory if other drafts remain.
+  }
+  return rel;
 }
 
 function listDraftFiles(root: string): Map<string, string> {
@@ -632,22 +663,43 @@ export function checkTools(root: string, cfg?: SimConfig, options: CheckToolsOpt
 
   if (promote) {
     const drafts = listDraftFiles(root);
-    const seen = new Set<string>();
-    for (const { name } of discovered) {
-      if (seen.has(name)) continue;
-      seen.add(name);
-      const draftRel = drafts.get(name);
-      if (!draftRel) continue;
-      const draftAbs = path.join(root, draftRel);
-      const check = validateDraft(draftAbs, name);
-      if (!check.ok) {
-        continue;
+    const targetSkill = options.skill !== undefined && options.skill.trim() ? normalizeDraftStem(options.skill) : null;
+    if (targetSkill !== null) {
+      const draftRel = drafts.get(targetSkill);
+      if (!draftRel) {
+        throw new SimError(`no skill draft found at ${SKILL_DRAFTS_DIR}/${targetSkill}.md`);
       }
-      const skillRel = `${skillsDir}/${name}/${SKILL_FILE}`;
+      if (!discovered.some((d) => d.name === targetSkill)) {
+        throw new SimError(`orphan skill draft ${draftRel} has no matching tool in ${toolsDir}/`);
+      }
+      const draftAbs = path.join(root, draftRel);
+      const check = validateDraft(draftAbs, targetSkill);
+      if (!check.ok) {
+        throw new SimError(`${draftRel}: ${check.problem}`);
+      }
+      const skillRel = `${skillsDir}/${targetSkill}/${SKILL_FILE}`;
       const content = fs.readFileSync(draftAbs, "utf8");
       atomicWrite(path.join(root, skillRel), content);
       fs.unlinkSync(draftAbs);
-      report.promoted.push({ name, from: draftRel, to: skillRel });
+      report.promoted.push({ name: targetSkill, from: draftRel, to: skillRel });
+    } else {
+      const seen = new Set<string>();
+      for (const { name } of discovered) {
+        if (seen.has(name)) continue;
+        seen.add(name);
+        const draftRel = drafts.get(name);
+        if (!draftRel) continue;
+        const draftAbs = path.join(root, draftRel);
+        const check = validateDraft(draftAbs, name);
+        if (!check.ok) {
+          continue;
+        }
+        const skillRel = `${skillsDir}/${name}/${SKILL_FILE}`;
+        const content = fs.readFileSync(draftAbs, "utf8");
+        atomicWrite(path.join(root, skillRel), content);
+        fs.unlinkSync(draftAbs);
+        report.promoted.push({ name, from: draftRel, to: skillRel });
+      }
     }
     if (report.promoted.length > 0) {
       try {
@@ -730,12 +782,12 @@ export function formatToolReport(report: ToolReport): string {
   } else {
     const readyCount = report.failing.filter((t) => t.draft?.ok).length;
     if (readyCount === report.failing.length) {
-      lines.push("Promote ready drafts with `promote_skills` (`sim promote-skills`).");
+      lines.push("Promote ready drafts with `promote` (`sim promote --skills`).");
     } else if (readyCount > 0) {
-      lines.push("Promote ready drafts with `promote_skills` (`sim promote-skills`), or add missing SKILL.md files.");
+      lines.push("Promote ready drafts with `promote` (`sim promote --skills`), or add missing SKILL.md files.");
     } else {
       lines.push(
-        `Add missing ${report.skills_dir}/<stem>/SKILL.md (or draft in ${SKILL_DRAFTS_DIR}/<stem>.md and run \`promote_skills\`).`,
+        `Add missing ${report.skills_dir}/<stem>/SKILL.md (or draft in ${SKILL_DRAFTS_DIR}/<stem>.md and run \`promote\`).`,
       );
     }
   }

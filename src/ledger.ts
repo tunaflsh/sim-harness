@@ -21,6 +21,7 @@ export const VERDICT_MARK: Record<Verdict, string> = {
 const ID_RE = /^\s*[Pp]?\s*(\d+)\s*$/;
 
 export const BRIEFING_TITLE = "## SIM Memory & Project Tools (managed by sim-harness — do not hand-edit)";
+export const BRIEFING_TITLE_MEMORY_ONLY = "## SIM Memory (managed by sim-harness — do not hand-edit)";
 export const SUMMARY_TITLE = "## SIM Memory Briefing";
 export const EXPANDED_HEADING = "### Recorded Problems";
 export const INDEX_HEADING = "### Recorded Problems (index)";
@@ -110,6 +111,7 @@ export interface ConsolidateInput {
 export interface SummaryOptions {
   tags?: string[];
   budget?: number;
+  pendingLines?: string[];
 }
 
 export interface FindOptions {
@@ -785,23 +787,26 @@ export function renderIndex(problem: Problem): string {
 }
 
 function buildPointerRules(cfg: SimConfig): string[] {
-  const rules = [
-    PULL_RULE,
-    "2. Log substantive tested attempts and their observed outcomes via `log` (`sim log`).",
-  ];
   if (cfg.tools_dir) {
     const td = brief(cfg.tools_dir, 200);
     const sd = brief(cfg.skills_dir || ".agents/skills", 200);
-    rules.push(
+    return [
+      PULL_RULE,
+      `2. Workers queue substantive tested or awaiting-feedback attempts via \`queue\` (\`sim queue\`) and draft new or updated tool skills in \`.sim/skill-drafts/<stem>.md\` (matching the script filename stem or tool dir name, with \`name\` and \`description\` frontmatter). Workers do not edit \`${sd}/\` or run \`log\`, \`promote\`, \`archive\`, or \`consolidate\`.`,
       `3. Check available skills and \`${td}/\` before writing a helper script.`,
-      `4. Draft new or updated tool skills in \`.sim/skill-drafts/<stem>.md\` (matching the script filename stem or tool dir name, with \`name\` and \`description\` frontmatter). Workers do not edit \`${sd}/\` or run \`promote_skills\`, \`archive\`, or \`consolidate\`; the coordinator (or solo agent) reviews, finalizes, and promotes drafts via \`promote_skills\` (\`sim promote-skills\`) before committing.`,
-    );
+      "4. The coordinator (or solo agent) reviews and accepts or dismisses queued entries and skill drafts via `promote` (`sim promote`), logs directly verified attempts via `log` (`sim log`), and uses `queue` when awaiting delayed feedback.",
+    ];
   }
-  return rules;
+  return [
+    PULL_RULE,
+    "2. Workers queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`) and do not run `log`, `promote`, `archive`, or `consolidate`.",
+    "3. The coordinator (or solo agent) reviews and accepts or dismisses queued entries via `promote` (`sim promote`), logs directly verified attempts via `log` (`sim log`), and uses `queue` when awaiting delayed feedback.",
+  ];
 }
 
 export function renderStaticPointer(cfg: SimConfig): string {
-  return [BRIEFING_TITLE, "", ...buildPointerRules(cfg)].join("\n") + "\n";
+  const title = cfg.tools_dir ? BRIEFING_TITLE : BRIEFING_TITLE_MEMORY_ONLY;
+  return [title, "", ...buildPointerRules(cfg)].join("\n") + "\n";
 }
 
 function negTs(ts: string): number {
@@ -849,6 +854,9 @@ export function renderSummary(
 
   const header = [SUMMARY_TITLE, "", ...SUMMARY_RULES, ""];
 
+  const pendingSuffix =
+    options.pendingLines && options.pendingLines.length > 0 ? ["", ...options.pendingLines] : [];
+
   const fullLines = [...header, EXPANDED_HEADING];
   if (visible.length > 0) {
     for (const p of visible) {
@@ -858,9 +866,9 @@ export function renderSummary(
     const tagList = requestedTags.map((t) => brief(t, 40)).join(", ");
     fullLines.push(`- (no non-archived problems match tags: ${tagList})`);
   } else {
-    fullLines.push("- (none yet — record tested attempts with `log` / `sim log`)");
+    fullLines.push("- (none yet — record tested attempts with `log` / `sim log` or `queue` / `sim queue`)");
   }
-  const full = fullLines.join("\n") + "\n";
+  const full = [...fullLines, ...pendingSuffix].join("\n") + "\n";
 
   if (visible.length === 0 || full.length <= budget) {
     return full;
@@ -871,6 +879,7 @@ export function renderSummary(
     INDEX_HEADING,
     `Note: full output (${full.length} chars) exceeded budget (${budget} chars); showing all ${visible.length} problem(s) as 1-line index entries. Inspect entries with \`show\` (\`sim show P1 P2\`), or filter with \`tags\` / \`find\`.`,
     ...visible.map((p) => renderIndex(p)),
+    ...pendingSuffix,
   ];
   return indexLines.join("\n") + "\n";
 }
