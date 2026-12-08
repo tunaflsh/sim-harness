@@ -111,7 +111,7 @@ test("skills/sim/SKILL.md validates and stays focused on /sim onboarding", () =>
   const body = fs.readFileSync(skillPath, "utf8");
   assert.ok(body.includes("# /sim"));
   assert.ok(body.includes("`sim` tool") && body.includes("dist/cli.js"));
-  assert.ok(body.includes("Inspect (read-only)") && body.includes("Confirm with the user before writing") && body.includes("Apply"));
+  assert.ok(body.includes("**Inspect:**") && body.includes("**Confirm before writing:**") && body.includes("**Apply:**"));
   assert.ok(body.includes("import") && body.includes("dry_run"));
   assert.ok(body.includes("check_tools") && body.includes("install_git_hook"));
 

@@ -5,13 +5,13 @@ description: Self-Improvement Memory (SIM) experiment log of tested attempts and
 
 # /sim
 
-Use the `sim` tool (or `sim` / `node ../../dist/cli.js` without MCP).
+Use the `sim` tool. Without MCP, run `sim`, or invoke the bundled `dist/cli.js` two directories above this file via `node`.
 
-1. **Inspect (read-only):** Check instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`), `.git/` + `pre-commit` hook, existing `.sim/`, scripts (`tools/`, `scripts/`, `bin/` — duplicates and missing `SKILL.md`), and git history/docs for already-tested experiment outcomes (never untested TODOs).
-2. **Confirm with the user before writing:**
-   - **Empty repo:** State the default setup (`.sim/`, `AGENTS.md` pointer, and `pre-commit` hook if `.git/` exists) in 2–3 sentences and ask to proceed.
-   - **Existing repo:** Cover only what applies (instruction file & Git tracking, duplicate/undocumented scripts, and candidate past attempts to import, noting whether fixed items should start archived). If `.sim/` already exists and the user gave a follow-up request, address or confirm those updates instead.
+1. **Inspect:** Scan instruction files like `AGENTS.md`, `CLAUDE.md`, and `GEMINI.md`, `.git/` hooks, `.sim/`, script directories like `tools/`, `scripts/`, and `bin/`, git history, and project docs.
+2. **Confirm before writing:**
+   - **Empty repo:** In 2–3 sentences, state that you will create `.sim/`, add the reminder block to `AGENTS.md`, and install the `pre-commit` hook if `.git/` exists, then ask to proceed.
+   - **Existing repo:** Present only the decisions that apply: which instruction file to update, whether `.sim/` should be committed or kept local, how to consolidate duplicate or undocumented scripts, and which already-tested experiment outcomes to import—excluding untested TODOs and noting whether fixed problems should start archived. If `.sim/` already exists and the user requested a specific update, confirm that change instead.
 3. **Apply:**
-   - Run `init` (and `install_git_hook` if confirmed).
-   - If importing past attempts, validate with `import` (`dry_run: true`), run `import` (`archive_resolved: true` if confirmed), and remove any temp batch file.
-   - Consolidate scripts into `tools_dir`, draft or write `<name>` skill docs (`name` + `description` frontmatter), and run `check_tools` (`promote: true` to finalize drafts from `.sim/skill-drafts/`).
+   - Run `init`, plus `install_git_hook` if confirmed.
+   - For confirmed history imports, validate with `import` using `dry_run: true`, run `import` with `archive_resolved: true` if confirmed, and delete any temporary batch file.
+   - Consolidate approved scripts into `tools_dir`, write their skill drafts to `.sim/skill-drafts/<name>.md` with `name` and `description` frontmatter, and run `check_tools` with `promote: true` to validate and publish them.
