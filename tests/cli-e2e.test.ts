@@ -876,3 +876,235 @@ test("CLI queue captures and verifies base_commit and tip_commit across multi-co
   // CLI --continue fails cleanly when no conflict is pending, or when combined with --no-git
   assert.equal(runCliSync(p, ["promote", "Q1", "--continue", "--no-git"]).status, 2);
 });
+
+test("CLI Git E2E: worktree cherry-pick, conflicts (--continue & abort), auto-chain, stacked rebase, merge reject, and upstream guard", (t) => {
+  if (!gitAvailable()) {
+    t.skip("git not installed");
+    return;
+  }
+
+  const root = makeTempDir("sim-cli-git-e2e-");
+  t.after(() => rmDir(root));
+  const originBare = path.join(root, "origin.git");
+  const primary = path.join(root, "repo");
+
+  const git = (cwd: string, ...args: string[]) => {
+    const r = spawnSync("git", ["-c", "commit.gpgsign=false", ...args], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true" },
+    });
+    assert.equal(r.status, 0, `git ${args.join(" ")} failed:\n${r.stdout}\n${r.stderr}`);
+    return r.stdout.trim();
+  };
+
+  fs.mkdirSync(originBare, { recursive: true });
+  git(originBare, "init", "--bare", "-q");
+  fs.mkdirSync(primary, { recursive: true });
+  git(primary, "init", "-q", "-b", "main");
+  git(primary, "config", "user.email", "dev@example.com");
+  git(primary, "config", "user.name", "Mock Dev");
+  git(primary, "remote", "add", "origin", originBare);
+
+  fs.writeFileSync(path.join(primary, "app.js"), "export const version = 1;\n", "utf8");
+  assertOk(runCliSync(primary, ["init", "--tools-dir", ""]));
+  git(primary, "add", ".");
+  git(primary, "commit", "-q", "-m", "chore: baseline with SIM");
+  git(primary, "push", "-q", "-u", "origin", "main");
+
+  // 1. Linked worktree 2-commit cherry-pick + worktree/branch cleanup
+  const wtA = path.join(root, "wt-a");
+  git(primary, "worktree", "add", "-q", "-b", "feat/a", wtA);
+  fs.writeFileSync(path.join(wtA, "a1.js"), "export const a1 = 1;\n", "utf8");
+  git(wtA, "add", "a1.js");
+  git(wtA, "commit", "-q", "-m", "feat: add a1");
+  fs.writeFileSync(path.join(wtA, "a2.js"), "export const a2 = 2;\n", "utf8");
+  git(wtA, "add", "a2.js");
+  git(wtA, "commit", "-q", "-m", "feat: add a2");
+
+  assertOk(
+    runCliSync(wtA, [
+      "queue",
+      "--name",
+      "Feature A",
+      "--what",
+      "Added a1 and a2",
+      "--observed",
+      "Passes tests",
+      "--verdict",
+      "fixed",
+    ]),
+  );
+  const pA = assertOk(runCliSync(primary, ["promote", "Q1"]));
+  assert.ok(pA.stdout.includes("git: cherry-picked "));
+  assert.ok(pA.stdout.includes(`git: removed worktree ${wtA}`));
+  assert.ok(pA.stdout.includes("git: deleted branch feat/a"));
+  assert.equal(fs.existsSync(path.join(primary, "a1.js")), true);
+  assert.equal(fs.existsSync(path.join(primary, "a2.js")), true);
+  assert.equal(fs.existsSync(wtA), false);
+
+  // 2. Cherry-pick conflict -> manual abort detection on --continue -> re-run -> resolve + sim promote Q1 --continue
+  const wtB = path.join(root, "wt-b");
+  git(primary, "worktree", "add", "-q", "-b", "feat/b", wtB);
+  fs.writeFileSync(path.join(wtB, "app.js"), "export const version = 2;\n", "utf8");
+  git(wtB, "add", "app.js");
+  git(wtB, "commit", "-q", "-m", "feat: bump version to 2");
+
+  fs.writeFileSync(path.join(primary, "app.js"), "export const version = 1.5;\n", "utf8");
+  git(primary, "add", "app.js");
+  git(primary, "commit", "-q", "-m", "fix: bump version to 1.5");
+
+  assertOk(runCliSync(wtB, ["queue", "--name", "Version bump", "--what", "Bumped version to 2"]));
+  const confB1 = runCliSync(primary, [
+    "promote",
+    "Q1",
+    "--observed",
+    "Resolved conflict",
+    "--verdict",
+    "fixed",
+  ]);
+  assert.equal(confB1.status, 2);
+  assert.match(confB1.stderr, /cherry-pick conflict while landing Q1/);
+
+  // Simulate manual abort: --continue detects abort and clears pending_git_op cleanly
+  git(primary, "cherry-pick", "--abort");
+  const abortedCont = runCliSync(primary, ["promote", "Q1", "--continue"]);
+  assert.equal(abortedCont.status, 2);
+  assert.match(abortedCont.stderr, /appears to have been aborted/);
+
+  // Re-run promote Q1 -> hits conflict again -> resolve + git add -> sim promote Q1 --continue succeeds!
+  const confB2 = runCliSync(primary, [
+    "promote",
+    "Q1",
+    "--observed",
+    "Resolved conflict",
+    "--verdict",
+    "fixed",
+  ]);
+  assert.equal(confB2.status, 2);
+  fs.writeFileSync(path.join(primary, "app.js"), "export const version = 2.5;\n", "utf8");
+  git(primary, "add", "app.js");
+  const contB = assertOk(runCliSync(primary, ["promote", "Q1", "--continue"]));
+  assert.ok(contB.stdout.includes("Promoted Q1 -> Created P2: attempt 1 fixed"));
+  assert.ok(contB.stdout.includes(`git: removed worktree ${wtB}`));
+  assert.equal(fs.existsSync(wtB), false);
+
+  // 3. Auto-chained shared linked worktree + out-of-order cherry-pick (Q2 first, Q1 falsified)
+  const wtC = path.join(root, "wt-c");
+  git(primary, "worktree", "add", "-q", "-b", "feat/c", wtC);
+  fs.writeFileSync(path.join(wtC, "bad.js"), "export const bad = 1;\n", "utf8");
+  git(wtC, "add", "bad.js");
+  git(wtC, "commit", "-q", "-m", "exp: bad");
+  const c1 = git(wtC, "rev-parse", "HEAD");
+  assertOk(
+    runCliSync(wtC, [
+      "queue",
+      "--name",
+      "Bad C1",
+      "--what",
+      "Added bad.js",
+      "--observed",
+      "Regressed",
+      "--verdict",
+      "falsified",
+    ]),
+  );
+
+  fs.writeFileSync(path.join(wtC, "good.js"), "export const good = 1;\n", "utf8");
+  git(wtC, "add", "good.js");
+  git(wtC, "commit", "-q", "-m", "feat: good");
+  assertOk(
+    runCliSync(wtC, [
+      "queue",
+      "--name",
+      "Good C2",
+      "--what",
+      "Added good.js",
+      "--observed",
+      "Improved",
+      "--verdict",
+      "fixed",
+    ]),
+  );
+
+  const qC2 = JSON.parse(assertOk(runCliSync(primary, ["find", "--id", "Q2", "--json"])).stdout);
+  assert.equal(qC2.base_commit, c1);
+  assertOk(runCliSync(primary, ["promote", "Q2"]));
+  assert.equal(fs.existsSync(path.join(primary, "good.js")), true);
+  assert.equal(fs.existsSync(path.join(primary, "bad.js")), false);
+  assert.equal(fs.existsSync(wtC), true);
+
+  assertOk(runCliSync(primary, ["promote", "Q1"]));
+  assert.equal(fs.existsSync(path.join(primary, "bad.js")), false);
+  assert.equal(fs.existsSync(wtC), false);
+
+  // 4. Primary stacked rebase conflict -> --continue -> remap Q2 & Q3 -> reset Q3 at HEAD -> promote Q2
+  const dBase = git(primary, "rev-parse", "HEAD");
+  fs.writeFileSync(path.join(primary, "app.js"), "export const version = 3;\n", "utf8");
+  git(primary, "add", "app.js");
+  git(primary, "commit", "-q", "-m", "exp: stack Q1");
+  assertOk(runCliSync(primary, ["queue", "--name", "Stack Q1", "--what", "v3", "--base-commit", dBase]));
+
+  fs.writeFileSync(path.join(primary, "app.js"), "export const version = 4;\n", "utf8");
+  git(primary, "add", "app.js");
+  git(primary, "commit", "-q", "-m", "feat: stack Q2");
+  assertOk(runCliSync(primary, ["queue", "--name", "Stack Q2", "--what", "v4"]));
+
+  fs.writeFileSync(path.join(primary, "stack3.js"), "export const s3 = 3;\n", "utf8");
+  git(primary, "add", "stack3.js");
+  git(primary, "commit", "-q", "-m", "exp: stack Q3");
+  assertOk(runCliSync(primary, ["queue", "--name", "Stack Q3", "--what", "s3"]));
+
+  const rebConf = runCliSync(primary, ["promote", "Q1", "--dismiss"]);
+  assert.equal(rebConf.status, 2);
+  assert.match(rebConf.stderr, /rebase conflict while removing Q1/);
+
+  fs.writeFileSync(path.join(primary, "app.js"), "export const version = 4; // clean\n", "utf8");
+  git(primary, "add", "app.js");
+  const contD = assertOk(runCliSync(primary, ["promote", "Q1", "--continue"]));
+  assert.ok(contD.stdout.includes("remapped Q2, Q3"));
+
+  const qD2 = JSON.parse(assertOk(runCliSync(primary, ["find", "--id", "Q2", "--json"])).stdout);
+  assert.equal(qD2.base_commit, dBase);
+
+  assertOk(runCliSync(primary, ["promote", "Q3", "--dismiss"]));
+  assert.equal(git(primary, "rev-parse", "HEAD"), qD2.tip_commit);
+  assert.equal(fs.existsSync(path.join(primary, "stack3.js")), false);
+  assertOk(runCliSync(primary, ["promote", "Q2", "--observed", "Kept v4", "--verdict", "fixed"]));
+
+  // 5. Merge-commit rejection at `sim queue`
+  const wtE = path.join(root, "wt-e");
+  git(primary, "worktree", "add", "-q", "-b", "feat/e", wtE);
+  fs.writeFileSync(path.join(wtE, "branch.js"), "1\n", "utf8");
+  git(wtE, "add", "branch.js");
+  git(wtE, "commit", "-q", "-m", "branch work");
+
+  fs.writeFileSync(path.join(primary, "main-work.js"), "2\n", "utf8");
+  git(primary, "add", "main-work.js");
+  git(primary, "commit", "-q", "-m", "main work");
+
+  git(wtE, "merge", "--no-edit", "main");
+  const badMerge = runCliSync(wtE, ["queue", "--name", "Merge branch", "--what", "Has merge commit"]);
+  assert.equal(badMerge.status, 2);
+  assert.match(badMerge.stderr, /contains merge commit\(s\)/);
+  git(primary, "worktree", "remove", "--force", wtE);
+  git(primary, "branch", "-D", "feat/e");
+
+  // 6. Published-upstream guard refuses to rewrite commits already pushed to origin/main
+  git(primary, "add", ".sim/ledger.json");
+  git(primary, "commit", "-q", "-m", "chore: commit ledger");
+  git(primary, "push", "-q", "origin", "main");
+
+  assertOk(runCliSync(primary, ["queue", "--name", "Pushed commit", "--what", "Already on origin/main"]));
+  const blockedPush = runCliSync(primary, ["promote", "Q1", "--dismiss"]);
+  assert.equal(blockedPush.status, 2);
+  assert.match(blockedPush.stderr, /already pushed to origin\/main/);
+  assertOk(runCliSync(primary, ["promote", "Q1", "--dismiss", "--no-git"]));
+
+  assert.equal(git(primary, "status", "--porcelain"), "");
+  assert.equal(fs.existsSync(path.join(primary, ".sim", "queue.json")), false);
+  const sum = assertOk(runCliSync(primary, ["summary", "--include-queue"])).stdout;
+  for (const id of ["P1", "P2", "P3", "P4", "P5"]) {
+    assert.ok(sum.includes(`**${id}**`), `missing ${id} in summary`);
+  }
+});
