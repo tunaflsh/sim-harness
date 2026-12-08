@@ -1,0 +1,31 @@
+export declare const VERSION = "1.0.0";
+export declare const SIM_DIR = ".sim";
+export declare const CONFIG_FILE = "config.json";
+export declare const LEDGER_FILE = "ledger.json";
+export declare const QUEUE_FILE = "queue.json";
+export declare const LOCK_FILE = ".lock";
+export declare const CONFIG_VERSION = 1;
+export declare const TOOL_GATE_MODES: readonly ["enforce", "warn", "off"];
+export declare const VCS_MODES: readonly ["tracked", "local"];
+export type ToolGateMode = (typeof TOOL_GATE_MODES)[number];
+export type VcsMode = (typeof VCS_MODES)[number];
+export interface SimConfig {
+    version: number;
+    project: string;
+    tools_dir: string;
+    skills_dir: string;
+    tool_gate_mode: ToolGateMode;
+    tools_ignore: string[];
+    summary_budget_chars: number;
+    vcs_mode: VcsMode;
+    sync_targets: string[];
+}
+export declare const DEFAULT_SYNC_TARGETS: string[];
+export declare const DEFAULT_CONFIG: SimConfig;
+export declare function simDir(root: string): string;
+export declare function configPath(root: string): string;
+export declare function ledgerPath(root: string): string;
+export declare function queuePath(root: string): string;
+export declare function lockPath(root: string): string;
+export declare function isInitialized(root: string): boolean;
+export declare function defaultConfig(project?: string): SimConfig;

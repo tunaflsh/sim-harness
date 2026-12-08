@@ -440,27 +440,17 @@ test("renderSummary and renderStaticPointer escape HTML comment markers in both 
   assert.equal(ptrEscaped.includes("-->"), false);
 });
 
-test("resolveShowIds and renderShowMany preserve order, deduplicate IDs, and display lineage", () => {
+test("renderShow displays supersedes and superseded-by lineage clearly", () => {
   const ledger = led.newLedger();
   log(ledger, "falsified", 0, { name: "First bug" });
   log(ledger, "partial", 1, { name: "Related bug" });
   led.consolidateProblems(ledger, { sources: ["P1", "P2"], name: "Unified bug", now: ts(3) });
 
-  const multi = led.resolveShowIds(ledger, ["P3", "p1,P3"]);
-  assert.deepEqual(multi.tokens, ["P3", "p1", "P3"]);
-  assert.deepEqual(
-    multi.entries.map((e) => ({ asked: e.asked, id: e.problem.id })),
-    [
-      { asked: "P3", id: "P3" },
-      { asked: "P1", id: "P1" },
-    ],
-  );
-  const rendered = led.renderShowMany(ledger, multi.entries);
-  assert.ok(rendered.startsWith("P3 Unified bug\nsupersedes: P1, P2\n"));
-  assert.ok(rendered.includes("\n\nP1 [archived -> P3] First bug\nsuperseded by: P3\n"));
-  assert.equal(rendered.split("P3 Unified bug").length - 1, 1);
-
-  assert.throws(() => led.resolveShowIds(ledger, ["P1,P99"]), /unknown problem P99/);
+  const p3Show = led.renderShow(ledger, led.getProblem(ledger, "P3"));
+  assert.ok(p3Show.startsWith("P3 Unified bug\nsupersedes: P1, P2\n"));
+  const p1Show = led.renderShow(ledger, led.getProblem(ledger, "P1"));
+  assert.ok(p1Show.startsWith("P1 [archived -> P3] First bug\nsuperseded by: P3\n"));
+  assert.throws(() => led.getProblem(ledger, "P99"), /unknown problem P99/);
 });
 
 test("renderStaticPointer produces a concise static pull-pointer block and renderSummary uses Appendix D.2 rules", () => {

@@ -1,0 +1,8 @@
+export declare const EXCLUDE_LINE = ".sim/";
+export declare const EXCLUDE_COMMENT = "# sim-harness: keep SIM ledger local (vcs_mode=local)";
+export declare function gitExcludePath(root: string, options?: {
+    useGitBinary?: boolean;
+}): string | null;
+export declare function configureVcs(root: string, mode: string, options?: {
+    useGitBinary?: boolean;
+}): string[];

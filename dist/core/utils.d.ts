@@ -1,0 +1,12 @@
+export declare function isPlainObject(value: unknown): value is Record<string, unknown>;
+export declare function isStrictInt(value: unknown): value is number;
+export declare function nowIso(): string;
+export declare function oneLine(text: unknown): string;
+export declare function brief(text: unknown, limit?: number): string;
+export declare function cleanList(values?: Iterable<string> | null): string[];
+export declare function cleanPaths(values?: Iterable<string> | null): string[];
+export declare function normalizeSlashes(value: string): string;
+export declare function escapeRegex(value: string): string;
+export declare function envPositiveInt(name: string, fallback: number): number;
+export declare function sleepMs(ms: number): Promise<void>;
+export declare function isDirectMain(entryMetaUrl: string): boolean;

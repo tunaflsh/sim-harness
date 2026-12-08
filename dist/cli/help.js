@@ -1,0 +1,61 @@
+import { VERSION } from "../config/constants.js";
+export const MAIN_HELP = `sim — sim-harness: evaluated SIM ledger + tool-skill gate (v${VERSION})
+
+Usage: sim [-C DIR] <command> [options]
+
+Commands:
+  init         Create or reconfigure .sim/, sync instruction files, optionally install hook
+  queue        Queue a candidate attempt (Q#) for coordinator review or delayed feedback
+  promote      Accept or dismiss queued Q# entries and finalized .sim/skill-drafts/*.md
+  archive      Archive an obsolete problem out of default briefings (--unarchive to restore)
+  consolidate  Non-destructively generalize or re-scope problem(s) into a new entry
+  summary      Print the SIM briefing of accepted problems (--include-queue for coordinator)
+  find         Search accepted problems, or pass --id P#|Q# for full details
+  check-tools  Read-only check verifying tools_dir scripts have SKILL.md docs
+
+Global options:
+  -C, --project DIR  Project root (default: nearest parent with .sim/config.json)
+  --version          Print version
+  -h, --help         Show help (or \`sim <command> -h\`)
+`;
+export const SUB_HELP = {
+    init: `Usage: sim init [options]
+  --project-name NAME
+  --tools-dir DIR             Tools directory ('' disables the tool gate)
+  --skills-dir DIR            Skills directory (default: .agents/skills)
+  --tool-gate-mode MODE       enforce | warn | off
+  --tools-ignore GLOB         Repeatable; filename glob in tools_dir to ignore
+  --summary-budget-chars N    Char budget before switching to 1-line index (default: 16000)
+  --vcs-mode MODE             tracked (default) | local (.git/info/exclude)
+  --sync-target PATH          Repeatable; relative instruction file path (default: AGENTS.md)
+  --install-git-hook          Idempotently insert staged pre-commit hook (chains POSIX shell hooks)
+  -i, --interactive           Interactive setup prompts (requires a TTY)
+  --force                     Reset config to defaults (+flags); ledger is kept
+`,
+    queue: `Usage: sim queue (--id P# | --name "...") --what "..." [--predicted "..."]
+                 [--observed "..."] [--verdict falsified|partial|fixed|regressed]
+                 [--reopen] [--reverted | --no-reverted] [--files ...] [--evidence ...]
+                 [--tags ...] [--base-commit REV] [--tip-commit REV]
+                 [--harness NAME] [--model NAME] [--timestamp ISO]
+`,
+    promote: `Usage: sim promote <Q#> [--dismiss] [--continue] [--no-git] [--observed "..."] [--verdict V]
+                   [--problem-id P# | --name "..."] [--what "..."] [--predicted "..."]
+                   [--reopen] [--reverted | --no-reverted] [--files ...] [--evidence ...]
+                   [--tags ...] [--harness NAME] [--model NAME] [--timestamp ISO]
+       sim promote --skills [--strict] [--json]
+       sim promote --skill <stem> [--dismiss] [--strict] [--json]
+`,
+    archive: `Usage: sim archive <P#> [--unarchive]
+`,
+    consolidate: `Usage: sim consolidate <P#> [P# ...] --name "..." [--tags ...]
+`,
+    summary: `Usage: sim summary [--tag TAG]... [--budget N] [--include-queue]
+  --tag TAG                   Repeatable; require all specified tags (case-insensitive)
+  --include-queue             Coordinator option: include pending Q# queue entries
+`,
+    find: `Usage: sim find [query...] [--tag TAG]... [--verdict V]... [--include-archived] [--json]
+       sim find --id <P#|Q#> [--id ...] [--json]
+`,
+    "check-tools": `Usage: sim check-tools [--staged] [--strict] [--json]
+`,
+};

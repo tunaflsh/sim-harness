@@ -1,0 +1,24 @@
+import { type SimConfig } from "../config/constants.js";
+import { type FindMatch, type Ledger, type Problem, type SummaryOptions } from "./types.js";
+export declare const BRIEFING_TITLE = "## SIM Memory & Project Tools (managed by sim-harness \u2014 do not hand-edit)";
+export declare const BRIEFING_TITLE_MEMORY_ONLY = "## SIM Memory (managed by sim-harness \u2014 do not hand-edit)";
+export declare const SUMMARY_TITLE = "## SIM Memory Briefing";
+export declare const EXPANDED_HEADING = "### Recorded Problems";
+export declare const INDEX_HEADING = "### Recorded Problems (index)";
+export declare const PULL_RULE = "1. Call `summary` (`sim summary`) at task start and after compaction.";
+export declare const SUMMARY_RULES: string[];
+export declare function verdictCounts(problem: Problem): string;
+export declare function headerBracket(problem: Problem): string;
+export declare function renderExpanded(problem: Problem): string[];
+export declare function renderIndex(problem: Problem): string;
+export declare function renderStaticPointer(cfg: SimConfig): string;
+/**
+ * Agent-first pulled briefing of non-archived evaluated problems.
+ * Optional `tags` filters to problems carrying all requested tags (case-insensitive).
+ * Sorted deterministically by `updated_at` descending, then `idNum` descending.
+ * Renders all visible problems in full if within `budget`; otherwise renders all
+ * visible problems as 1-line index entries with a brief note.
+ */
+export declare function renderSummary(ledger: Ledger, cfg: SimConfig, options?: SummaryOptions): string;
+export declare function renderShow(_ledger: Ledger, problem: Problem): string;
+export declare function renderFind(results: FindMatch[]): string;

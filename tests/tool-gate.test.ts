@@ -46,7 +46,7 @@ test("missing SKILL.md detected then fixed", (t) => {
   makeSkill(dir, "capture-frame", "Capture frame & diff against reference");
   report = checkWith(dir);
   assert.equal(report.ok, true);
-  assert.equal(report.registered[0].description, "Capture frame & diff against reference");
+  assert.equal(report.tools[0].description, "Capture frame & diff against reference");
 });
 
 test("invalid and valid YAML frontmatter variants", (t) => {

@@ -1,0 +1,12 @@
+import { type SimRoots } from "../config/roots.js";
+import type { McpToolDefinition } from "./schemas.js";
+export declare function optString(obj: Record<string, unknown>, key: string): string | undefined;
+export declare function optNonEmptyString(obj: Record<string, unknown>, key: string): string | undefined;
+export declare function reqString(obj: Record<string, unknown>, key: string): string;
+export declare function optBool(obj: Record<string, unknown>, key: string): boolean | undefined;
+export declare function optInt(obj: Record<string, unknown>, key: string): number | undefined;
+export declare function optStringArray(obj: Record<string, unknown>, key: string, errorMessage?: string): string[] | undefined;
+export declare function rejectUnknownKeys(toolDef: McpToolDefinition, rawArgs: Record<string, unknown>): void;
+export declare function resolveStartCwd(args: Record<string, unknown>, defaultCwd?: string): string;
+export declare function requireProjectRoots(cwd: string): SimRoots;
+export declare function requireProjectRoot(cwd: string): string;

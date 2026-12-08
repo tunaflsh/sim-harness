@@ -1,0 +1,83 @@
+import { SimError } from "../core/errors.js";
+
+export interface QueueGitProvenance {
+  worktree?: string;
+  branch?: string;
+  base_commit?: string;
+  tip_commit?: string;
+}
+
+export interface PendingPromoteOverrides {
+  problem_id?: string;
+  name?: string;
+  what?: string;
+  predicted?: string;
+  observed?: string;
+  verdict?: string;
+  reverted?: boolean;
+  reopen?: boolean;
+  files?: string[];
+  evidence?: string[];
+  tags?: string[];
+  harness?: string;
+  model?: string;
+  timestamp?: string;
+}
+
+export interface PendingGitOp {
+  kind: "cherry-pick" | "rebase";
+  target_dir: string;
+  head_before: string;
+  base_commit?: string;
+  tip_commit: string;
+  dropped_commits?: string[];
+  old_after?: string[];
+  dismiss: boolean;
+  overrides?: PendingPromoteOverrides;
+}
+
+export class PromoteConflictError extends SimError {
+  readonly pendingGitOp: PendingGitOp;
+  constructor(message: string, pendingGitOp: PendingGitOp) {
+    super(message);
+    this.name = "PromoteConflictError";
+    this.pendingGitOp = pendingGitOp;
+  }
+}
+
+export interface PromoteGitActionOptions {
+  /** Primary project root owning `.sim/`. */
+  simRoot: string;
+  /** Queue entry ID (`Q#`), used in status and conflict messages. */
+  qid: string;
+  /** Recorded git provenance on the queued entry. */
+  provenance: QueueGitProvenance;
+  /** `"land"` merges unmerged commits into primary; `"drop"` removes linked worktree/branch or removes commits via reset/rebase. */
+  mode: "land" | "drop";
+  /** Other pending queue items (excluding this one) to avoid removing shared worktrees/branches and to remap commits after rebase. */
+  otherPending: Array<{
+    id: string;
+    worktree?: string;
+    branch?: string;
+    base_commit?: string;
+    tip_commit?: string;
+  }>;
+}
+
+export interface PromoteGitActionResult {
+  notes: string[];
+  /** Updated `base_commit` / `tip_commit` for remaining pending queue items remapped by a rebase. */
+  remappedCommits?: Map<string, { base_commit?: string; tip_commit?: string }>;
+}
+
+export interface ContinuePromoteGitOptions {
+  simRoot: string;
+  qid: string;
+  provenance: QueueGitProvenance;
+  pendingOp: PendingGitOp;
+  otherPending: PromoteGitActionOptions["otherPending"];
+}
+
+export interface ContinuePromoteGitResult extends PromoteGitActionResult {
+  aborted?: boolean;
+}

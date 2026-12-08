@@ -749,6 +749,7 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
     tools_dir: "scripts",
     skills_dir: "docs/skills",
     tool_gate_mode: "warn",
+    tools_ignore: ["common_*", "*.tmp"],
     summary_budget_chars: 8192,
     vcs_mode: "local",
     sync_targets: ["AGENTS.md", "CLAUDE.md"],
@@ -760,6 +761,7 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
   assert.equal(cfg1.tools_dir, "scripts");
   assert.equal(cfg1.skills_dir, "docs/skills");
   assert.equal(cfg1.tool_gate_mode, "warn");
+  assert.deepEqual(cfg1.tools_ignore, ["common_*", "*.tmp"]);
   assert.equal(cfg1.summary_budget_chars, 8192);
   assert.equal(cfg1.vcs_mode, "local");
   assert.deepEqual(cfg1.sync_targets, ["AGENTS.md", "CLAUDE.md"]);
@@ -782,6 +784,7 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
   const cfg2 = JSON.parse(fs.readFileSync(path.join(project, ".sim", "config.json"), "utf8"));
   assert.equal(cfg2.project, "reset-proj");
   assert.equal(cfg2.tools_dir, "tools");
+  assert.deepEqual(cfg2.tools_ignore, []);
   assert.equal(cfg2.summary_budget_chars, 16000);
   assert.equal(cfg2.vcs_mode, "tracked");
 

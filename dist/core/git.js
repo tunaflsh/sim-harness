@@ -1,0 +1,159 @@
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { SimError } from "./errors.js";
+import { isExistingFile, realpathSafe } from "./fs.js";
+export const COMMIT_HASH_RE = /^[0-9a-f]{40,64}$/i;
+export const COMMIT_SHA_RE = /^[0-9a-f]{7,64}$/i;
+export function runGit(cwd, args, extraEnv, options = {}) {
+    const res = spawnSync("git", args, {
+        cwd,
+        encoding: "utf8",
+        ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
+        ...(options.input !== undefined ? { input: options.input } : {}),
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...(extraEnv ?? {}) },
+    });
+    if (res.error) {
+        return { ok: false, missingGit: true, stdout: "", stderr: res.error.message };
+    }
+    const trimOutput = options.trim ?? true;
+    const rawOut = res.stdout ?? "";
+    const rawErr = res.stderr ?? "";
+    return {
+        ok: res.status === 0,
+        missingGit: false,
+        stdout: trimOutput ? rawOut.trim() : rawOut,
+        stderr: trimOutput ? rawErr.trim() : rawErr,
+    };
+}
+export function runGitReadOnly(cwd, args, options) {
+    const res = runGit(cwd, args, undefined, options);
+    return { ok: res.ok, missingGit: res.missingGit, stdout: res.stdout };
+}
+/**
+ * Resolve `.git` (directory or gitfile) in `worktreeDir` to its `gitDir` and `commonDir`.
+ * Returns `null` if `.git` is a file without a valid `gitdir:` header.
+ */
+export function resolveGitDirFromDotGit(worktreeDir) {
+    const dotGit = path.join(worktreeDir, ".git");
+    const st = fs.statSync(dotGit);
+    if (st.isDirectory()) {
+        return { gitDir: dotGit, commonDir: dotGit, hasCommonDir: false };
+    }
+    if (st.isFile()) {
+        const raw = fs.readFileSync(dotGit, "utf8");
+        const m = /^gitdir:\s*(.+)\s*$/m.exec(raw);
+        if (!m)
+            return null;
+        const gitDir = path.resolve(worktreeDir, m[1].trim());
+        const commonFile = path.join(gitDir, "commondir");
+        if (!isExistingFile(commonFile)) {
+            return { gitDir, commonDir: gitDir, hasCommonDir: false };
+        }
+        const commonRel = fs.readFileSync(commonFile, "utf8").split(/\r?\n/)[0].trim();
+        if (!commonRel) {
+            return { gitDir, commonDir: null, hasCommonDir: true };
+        }
+        return {
+            gitDir,
+            commonDir: path.resolve(gitDir, commonRel),
+            hasCommonDir: true,
+        };
+    }
+    return null;
+}
+/**
+ * Pure-fs detection of whether `start` lies inside a Git worktree, and if linked,
+ * which primary worktree owns `.git/`. Returns `null` outside Git repos or for bare-only common dirs.
+ */
+export function detectGitWorktree(start) {
+    let cur = path.resolve(start || process.cwd());
+    while (true) {
+        try {
+            const resolved = resolveGitDirFromDotGit(cur);
+            if (resolved) {
+                if (resolved.commonDir === null) {
+                    return null;
+                }
+                if (!resolved.hasCommonDir ||
+                    realpathSafe(resolved.commonDir) === realpathSafe(resolved.gitDir) ||
+                    path.basename(resolved.commonDir) !== ".git") {
+                    return { worktreeTop: cur, primaryTop: cur, isLinked: false };
+                }
+                return {
+                    worktreeTop: cur,
+                    primaryTop: path.dirname(resolved.commonDir),
+                    isLinked: true,
+                };
+            }
+            // If `.git` existed as a file without a valid `gitdir:` header, return null immediately.
+            if (fs.existsSync(path.join(cur, ".git"))) {
+                return null;
+            }
+        }
+        catch {
+            // No .git at this level; keep walking up.
+        }
+        const parent = path.dirname(cur);
+        if (parent === cur) {
+            return null;
+        }
+        cur = parent;
+    }
+}
+export function resolveGitDir(worktreeDir) {
+    const gitDirRes = runGit(worktreeDir, ["rev-parse", "--git-dir"]);
+    return gitDirRes.ok ? path.resolve(worktreeDir, gitDirRes.stdout) : path.join(worktreeDir, ".git");
+}
+export function verifyGitCommit(gitDir, ref, fieldName) {
+    const trimmed = ref.trim();
+    if (!trimmed || trimmed.startsWith("-")) {
+        throw new SimError(`invalid ${fieldName} ${JSON.stringify(ref)}: not a valid commit in this repository`);
+    }
+    const res = runGitReadOnly(gitDir, ["rev-parse", "--verify", "--quiet", `${trimmed}^{commit}`]);
+    if (res.missingGit) {
+        throw new SimError(`cannot verify '${fieldName}': git is not available`);
+    }
+    if (!res.ok || !COMMIT_HASH_RE.test(res.stdout)) {
+        throw new SimError(`invalid ${fieldName} ${JSON.stringify(ref)}: not a valid commit in this repository`);
+    }
+    return res.stdout.toLowerCase();
+}
+export function listConflictedFiles(gitDir) {
+    const res = runGit(gitDir, ["diff", "--name-only", "--diff-filter=U"]);
+    if (!res.ok || !res.stdout)
+        return [];
+    return res.stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+}
+export function commitPatchId(worktreeDir, sha) {
+    const show = runGit(worktreeDir, ["show", "--format=", "--patch", sha], undefined, { trim: false });
+    if (!show.ok || !show.stdout)
+        return "";
+    const pid = runGit(worktreeDir, ["patch-id", "--stable"], undefined, { input: show.stdout });
+    if (!pid.ok || !pid.stdout)
+        return "";
+    return pid.stdout.split(/\s+/)[0] ?? "";
+}
+export function parsePorcelainZPaths(stdout) {
+    if (!stdout)
+        return [];
+    const tokens = stdout.split("\0");
+    const paths = [];
+    for (let i = 0; i < tokens.length; i++) {
+        const entry = tokens[i];
+        if (!entry || entry.length < 4)
+            continue;
+        const x = entry[0];
+        const y = entry[1];
+        const filePath = entry.slice(3);
+        if (x === "R" || x === "C" || y === "R" || y === "C") {
+            // Rename/copy emits a second NUL-terminated original path right after.
+            i += 1;
+        }
+        paths.push(filePath);
+    }
+    return paths;
+}
