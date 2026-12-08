@@ -163,7 +163,7 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
   assert.ok(summary.includes("Cache invalidation bug"));
   assert.ok(summary.includes("Imported regression"));
   assert.equal(summary.includes("tools/diff-frames.sh"), false);
-  assert.ok(okTools.stdout.includes("tools/diff-frames.sh"));
+  assert.ok(okTools.stdout.includes("OK: 1 tool(s) documented in tools/."));
 });
 
 test("sync preserves bytes and mtime across CRLF AGENTS.md, peer GEMINI.md, and symlinked CLAUDE.md", (t) => {
@@ -379,14 +379,13 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
   makeTool(p, "capture-frame.py", "#!/usr/bin/env python3\nprint('capture')\n");
   const failTools = runCliSync(p, ["check-tools"]);
   assert.equal(failTools.status, 1);
-  assert.ok(failTools.stdout.includes("Undocumented tool(s) in tools/: capture-frame."));
+  assert.ok(failTools.stdout.includes("[FAIL] tools/capture-frame.py: missing .agents/skills/capture-frame/SKILL.md"));
   assert.equal(summaryOf(p).includes("UNDOCUMENTED"), false);
   assert.equal(summaryOf(p).includes("tools/capture-frame.py"), false);
 
   makeSkill(p, "capture-frame", "Capture frame & diff against reference");
   const okTools = assertOk(runCliSync(p, ["check-tools"]));
-  assert.ok(okTools.stdout.includes("OK: all 1 tool(s)"));
-  assert.ok(okTools.stdout.includes("tools/capture-frame.py"));
+  assert.ok(okTools.stdout.includes("OK: 1 tool(s) documented in tools/."));
   const summaryWithTool = summaryOf(p);
   assert.equal(summaryWithTool.includes("tools/capture-frame.py"), false);
   assert.equal(summaryWithTool.includes("UNDOCUMENTED"), false);

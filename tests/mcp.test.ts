@@ -407,7 +407,7 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   makeTool(project, "inspect.sh", "#!/bin/sh\necho ok\n");
   const badTools = await client.callSim({ action: "check_tools", cwd: project });
   assert.equal(badTools.isError, true);
-  assert.ok(badTools.text.includes("Undocumented tool(s) in tools/: inspect."));
+  assert.ok(badTools.text.includes("[FAIL] tools/inspect.sh: missing .agents/skills/inspect/SKILL.md"));
   const sumUndoc = await client.callSim({ action: "summary", cwd: project });
   assert.equal(sumUndoc.isError, false, sumUndoc.text);
   assert.equal(sumUndoc.text.includes("UNDOCUMENTED"), false);
@@ -416,7 +416,7 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   makeSkill(project, "inspect", "Inspect build state");
   const goodTools = await client.callSim({ action: "check_tools", cwd: project });
   assert.equal(goodTools.isError, false, goodTools.text);
-  assert.ok(goodTools.text.includes("OK: all 1 tool(s)"));
+  assert.ok(goodTools.text.includes("OK: 1 tool(s) documented in tools/."));
   const sumDoc = await client.callSim({ action: "summary", cwd: project });
   assert.equal(sumDoc.isError, false, sumDoc.text);
   assert.equal(sumDoc.text.includes("tools/inspect.sh"), false);
@@ -445,7 +445,7 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
       encoding: "utf8",
     });
     assert.notEqual(commitBlocked.status, 0, "hook must block undocumented staged tool via embedded dist/cli.js");
-    assert.match(commitBlocked.stdout + commitBlocked.stderr, /Undocumented tool\(s\) in tools\/: undoc-hook/);
+    assert.match(commitBlocked.stdout + commitBlocked.stderr, /\[FAIL\] tools\/undoc-hook\.sh: missing/);
   }
 
   // 11. JSON-RPC & tool error paths
@@ -690,7 +690,7 @@ test("MCP server input validation, protocol fallback, split >64KB UTF-8 EOF, and
       encoding: "utf8",
     });
     assert.notEqual(blocked.status, 0);
-    assert.match(blocked.stdout + blocked.stderr, /Undocumented tool\(s\) in tools\/: quoted-path-tool/);
+    assert.match(blocked.stdout + blocked.stderr, /\[FAIL\] tools\/quoted-path-tool\.sh: missing/);
   }
 });
 

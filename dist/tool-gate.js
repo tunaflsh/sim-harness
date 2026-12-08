@@ -64,11 +64,7 @@ export class ToolReport {
         const names = bad
             .map((t) => (t.problem === "missing SKILL.md" ? t.name : `${t.name} (${t.problem})`))
             .join(", ");
-        const hasReadyDraft = bad.some((t) => t.draft?.ok);
-        const hint = hasReadyDraft
-            ? `Run \`sim check-tools --promote\` (or MCP \`check_tools\` with \`promote: true\`) to promote finalized drafts from ${SKILL_DRAFTS_DIR}/, or add ${this.skills_dir}/<name>/SKILL.md before committing.`
-            : `Add ${this.skills_dir}/<name>/SKILL.md (or draft in ${SKILL_DRAFTS_DIR}/<name>.md and run \`sim check-tools --promote\`) before committing.`;
-        return `Undocumented tool(s) in ${this.tools_dir}/: ${names}. ${hint}`;
+        return `Undocumented tool(s) in ${this.tools_dir}/: ${names}.`;
     }
     toDict() {
         return {
@@ -625,38 +621,45 @@ export function formatToolReport(report) {
         lines.push(`Promoted ${p.from} -> ${p.to}`);
     }
     if (report.tools.length === 0) {
-        lines.push(report.staged
-            ? `OK: no staged tools in ${report.tools_dir}/.`
-            : `OK: no tools found in ${report.tools_dir}/.`);
+        lines.push(`OK: no ${report.staged ? "staged " : ""}tools in ${report.tools_dir}/.`);
         if (report.orphan_drafts.length > 0) {
-            lines.push(`Orphan draft(s) in ${SKILL_DRAFTS_DIR}/ (no matching tool): ${report.orphan_drafts.join(", ")}`);
+            lines.push(`Orphan draft(s): ${report.orphan_drafts.join(", ")}`);
         }
         return lines.join("\n");
     }
     for (const t of report.tools) {
-        const mark = t.ok ? "ok  " : "FAIL";
-        let detail = t.ok ? t.skill_path : `${t.problem} -> expected ${t.skill_path}`;
-        if (t.draft) {
-            if (t.draft.ok) {
-                detail += t.ok
-                    ? ` (pending update draft: ${t.draft.path} — run with --promote / promote: true)`
-                    : ` (draft ready: ${t.draft.path} — run with --promote / promote: true)`;
+        if (!t.ok) {
+            let detail = t.problem === "missing SKILL.md" ? `missing ${t.skill_path}` : `${t.problem} (${t.skill_path})`;
+            if (t.draft) {
+                detail += t.draft.ok
+                    ? ` (draft ready: ${t.draft.path})`
+                    : ` (draft invalid: ${t.draft.path} — ${t.draft.problem})`;
             }
-            else {
-                detail += ` (draft invalid: ${t.draft.path} — ${t.draft.problem})`;
-            }
+            lines.push(`[FAIL] ${t.path}: ${detail}`);
         }
-        lines.push(`[${mark}] ${t.path}: ${detail}`);
+        else if (t.draft) {
+            const status = t.draft.ok ? `pending draft ${t.draft.path}` : `invalid draft ${t.draft.path} — ${t.draft.problem}`;
+            lines.push(`[ok  ] ${t.path}: ${status}`);
+        }
     }
     if (report.orphan_drafts.length > 0) {
-        lines.push(`Orphan draft(s) in ${SKILL_DRAFTS_DIR}/ (no matching tool): ${report.orphan_drafts.join(", ")}`);
+        lines.push(`Orphan draft(s): ${report.orphan_drafts.join(", ")}`);
     }
     if (report.ok) {
         const scope = report.staged ? "staged tool(s)" : "tool(s)";
-        lines.push(`OK: all ${report.tools.length} ${scope} in ${report.tools_dir}/ have a valid SKILL.md.`);
+        lines.push(`OK: ${report.tools.length} ${scope} documented in ${report.tools_dir}/.`);
     }
     else {
-        lines.push(report.failureMessage());
+        const readyCount = report.failing.filter((t) => t.draft?.ok).length;
+        if (readyCount === report.failing.length) {
+            lines.push("Promote ready drafts with `sim check-tools --promote` (`promote: true`).");
+        }
+        else if (readyCount > 0) {
+            lines.push("Promote ready drafts with `sim check-tools --promote` (`promote: true`), or add missing SKILL.md files.");
+        }
+        else {
+            lines.push(`Add missing ${report.skills_dir}/<name>/SKILL.md (or draft in ${SKILL_DRAFTS_DIR}/<name>.md and promote).`);
+        }
     }
     return lines.join("\n");
 }

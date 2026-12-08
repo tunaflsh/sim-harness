@@ -300,7 +300,7 @@ test("install-git-hook preserves existing hook, is idempotent, and enforces stag
     encoding: "utf8",
   });
   assert.notEqual(c2.status, 0, "expected pre-commit hook to reject undocumented staged tool");
-  assert.match(c2.stdout + c2.stderr, /Undocumented tool\(s\) in tools\/: bad-staged/);
+  assert.match(c2.stdout + c2.stderr, /\[FAIL\] tools\/bad-staged\.sh: missing/);
 
   // 3. Add matching SKILL.md and commit -> MUST SUCCEED (even while unstaged wip-local.py still exists!)
   makeSkill(dir, "bad-staged", "Now documented");
@@ -366,7 +366,7 @@ test("install-git-hook runs before exit 0 / exec hooks, rejects non-shell hooks,
     encoding: "utf8",
   });
   assert.notEqual(blocked.status, 0, "hook ending with exit 0 must still block undocumented staged tool");
-  assert.match(blocked.stdout + blocked.stderr, /Undocumented tool\(s\) in scripts\/my tools\/: helper/);
+  assert.match(blocked.stdout + blocked.stderr, /\[FAIL\] scripts\/my tools\/helper\.sh: missing/);
   assert.equal(fs.existsSync(markerPath), false);
 
   makeSkill(app, "helper", "Documented helper");

@@ -156,9 +156,9 @@ test("tools_ignore globs, disabled gate, custom dirs, and formatToolReport", (t)
   const report = tg.checkTools(dir, cfg);
   assert.equal(report.ok, false);
   const formatted = tg.formatToolReport(report);
-  assert.ok(formatted.includes("[ok  ] tools/real.sh: .agents/skills/real/SKILL.md"));
-  assert.ok(formatted.includes("[FAIL] tools/common_lib.py: missing SKILL.md -> expected .agents/skills/common_lib/SKILL.md"));
-  assert.ok(formatted.includes(report.failureMessage()));
+  assert.equal(formatted.includes("tools/real.sh"), false);
+  assert.ok(formatted.includes("[FAIL] tools/common_lib.py: missing .agents/skills/common_lib/SKILL.md"));
+  assert.ok(formatted.includes("Add missing .agents/skills/<name>/SKILL.md"));
 });
 
 test("check-tools --staged ignores unstaged WIP tools and checks only staged tools", (t) => {
@@ -201,7 +201,7 @@ test("check-tools --staged ignores unstaged WIP tools and checks only staged too
   // Add SKILL.md for new-tool -> --staged passes even though wip-scratch.py is still undocumented!
   makeSkill(dir, "new-tool", "Documented staged tool");
   const stagedPass = assertOk(runCliSync(dir, ["check-tools", "--staged", "--strict"]));
-  assert.match(stagedPass.stdout, /OK: all 1 staged tool\(s\)/);
+  assert.match(stagedPass.stdout, /OK: 1 staged tool\(s\) documented in tools\//);
 
   // Packaged tool dir staged via inner file
   const pkg = path.join(dir, "tools", "pkgtool");
@@ -301,7 +301,7 @@ test("check-tools reports drafts in .sim/skill-drafts/ and --promote determinist
   const promo2 = assertOk(runCliSync(dir, ["check-tools", "--promote"]));
   assert.ok(promo2.stdout.includes("Promoted .sim/skill-drafts/capture.md -> .agents/skills/capture/SKILL.md"));
   assert.ok(promo2.stdout.includes("Promoted .sim/skill-drafts/broken.md -> .agents/skills/broken/SKILL.md"));
-  assert.ok(promo2.stdout.includes("OK: all 2 tool(s) in tools/ have a valid SKILL.md."));
+  assert.ok(promo2.stdout.includes("OK: 2 tool(s) documented in tools/."));
   assert.equal(fs.readFileSync(path.join(dir, ".agents", "skills", "capture", "SKILL.md"), "utf8"), updatedCapture);
   assert.equal(fs.existsSync(draftsDir), false); // empty drafts dir removed cleanly
 
