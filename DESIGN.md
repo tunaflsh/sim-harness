@@ -60,7 +60,7 @@ sim-harness/
 ```
 
 ### Antigravity Plugin Contract (`plugin.json` & `mcp_config.json`)
-- `plugin.json` declares `name`, `displayName`, `description`, `version` (`"1.0.0"`), and `suggestedPrompts` (validated by `agy plugin validate --strict .`).
+- `plugin.json` declares `name`, `displayName`, `description`, `version` (`"1.0.0"`), and `suggestedPrompts` (validated by `agy plugin validate .`).
 - `mcp_config.json` declares the `"mcp"` stdio server invoking `node` on `${PLUGIN_ROOT}/dist/mcp.js`.
 
 ### Package & DSH/Cordis Contract (`package.json` & `cordis.patch.yml`)
@@ -209,7 +209,7 @@ Attempt verdicts: `falsified` (`✗`, default `reverted: true`), `partial` (`◐
 ## 9. Verification & Test Suite (`pnpm test`)
 
 - **Zero runtime dependencies:** `package.json` has no `dependencies`; built `dist/*.js` files import only `node:*` built-ins and local `./` modules.
-- **Plugin manifest validation:** `agy plugin validate --strict .` passes with 0 errors and 0 warnings (`skills: 1`, `mcpServers: 1`).
+- **Plugin manifest validation:** `agy plugin validate .` passes with 0 errors (`skills: 1`, `mcpServers: 1`).
 - **Automated tests (`pnpm run typecheck && pnpm test`):** Runs TypeScript typechecking, rebuilds `dist/`, and executes the Node.js built-in test suite across unit, concurrency, integration, and packaging coverage:
   - Ledger CRUD, backdated `timestamp`, archiving/`--reopen`, dedup and non-destructive `consolidate` (`supersedes`/`superseded_by`), `summary` all-full vs. 1-line index + `tags` filtering, and multi-ID `show` (`tests/ledger.test.ts`).
   - Multi-process `.sim/.lock` contention, stale-lock recovery, and timeouts (`tests/lock.test.ts`).

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "project": "sim-harness",
+  "tools_dir": "",
+  "skills_dir": ".agents/skills",
+  "tool_gate_mode": "enforce",
+  "tools_ignore": [],
+  "summary_budget_chars": 16000,
+  "vcs_mode": "tracked",
+  "sync_targets": [
+    "AGENTS.md"
+  ]
+}
