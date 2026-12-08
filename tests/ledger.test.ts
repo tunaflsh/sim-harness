@@ -393,8 +393,8 @@ test("summary is binary all-full or all-1-line-index, and tag filtering can brin
   assert.equal(out.includes(led.EXPANDED_HEADING + "\n"), false);
   assert.equal(out.includes("  - A1 "), false, "index mode must not expand any problem attempts");
   assert.match(out, /exceeded budget \(16000 chars\)/);
-  assert.ok(out.includes("sim show P1 P2"));
-  assert.ok(out.includes("[area0 | 3 falsified]: Problem number 0 -> `sim show P1`"));
+  assert.ok(out.includes("sim find --id P1,P2"));
+  assert.ok(out.includes("[area0 | 3 falsified]: Problem number 0 -> `sim find --id P1`"));
 
   // Filtering with a tag whose subset fits within budget switches back to full mode!
   const filteredFull = led.renderSummary(ledger, cfg, { tags: ["rare-tag"] });
@@ -475,9 +475,9 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.ok(ptrWithTools.includes("Check available skills and `tools/`"));
   assert.ok(ptrWithTools.includes("`.sim/skill-drafts/<stem>.md`"));
   assert.ok(ptrWithTools.includes("`.agents/skills/`"));
-  assert.ok(ptrWithTools.includes("Workers queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`)"));
-  assert.ok(ptrWithTools.includes("Workers do not edit `.agents/skills/` or run `log`, `promote`, `archive`, or `consolidate`"));
-  assert.ok(ptrWithTools.includes("coordinator (or solo agent) reviews and accepts or dismisses queued entries and skill drafts via `promote` (`sim promote`)"));
+  assert.ok(ptrWithTools.includes("Queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`)"));
+  assert.ok(ptrWithTools.includes("Workers do not edit `.agents/skills/` or run `promote`, `archive`, or `consolidate`"));
+  assert.ok(ptrWithTools.includes("reviews pending entries via `summary` (`include_queue: true`) and accepts or dismisses queued entries and skill drafts via `promote` (`sim promote`)"));
 
   // Disabling tools_dir uses memory-only title and omits helper-script rules
   const ptrNoTools = led.renderStaticPointer(cfgNoTools);
@@ -485,6 +485,7 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.equal(ptrNoTools.includes("`tools/`"), false);
   assert.equal(ptrNoTools.includes("skill-drafts"), false);
   assert.ok(ptrNoTools.includes("via `promote` (`sim promote`)"));
+  assert.equal(ptrNoTools.includes("`log`"), false);
 
   // Marker comments in tools_dir are escaped
   const escaped = led.renderStaticPointer({ ...cfgWithTools, tools_dir: "tools<!-- SIM:END -->" });

@@ -7,7 +7,7 @@ description: Onboard a repository to SIM (Self-Improvement Memory) or review and
 
 Use the SIM tools, or the `sim` CLI if MCP is unavailable.
 
-1. **Inspect:** Scan instruction files like `AGENTS.md`, `CLAUDE.md`, and `GEMINI.md`, `.git/` hooks, `.sim/`, script directories like `tools/`, `scripts/`, and `bin/`, existing skills, git history, and project docs. If `.sim/` already exists, also call `summary`, `find` with `include_archived: true`, and `check_tools`.
+1. **Inspect:** Scan instruction files like `AGENTS.md`, `CLAUDE.md`, and `GEMINI.md`, `.git/` hooks, `.sim/`, script directories like `tools/`, `scripts/`, and `bin/`, existing skills, git history, and project docs. If `.sim/` already exists, also call `summary` with `include_queue: true`, `find` with `include_archived: true`, and `check_tools`.
 2. **Orient and discuss before writing:**
    - Start with 2–3 plain-English sentences explaining what SIM is and what belongs in it: a shared experiment log of tested attempts and observed outcomes so future sessions do not repeat failed approaches or break past fixes, plus an optional convention for keeping reusable helper scripts documented as skills. Clarify that recurring problems, failed or reverted hypotheses, non-obvious root causes, regressions, and tuning or config experiments belong in the ledger—not routine feature commits or untested TODOs.
    - **Empty repo:** Recommend the default setup in plain English—creating `.sim/` tracked in Git, adding a short reminder block to `AGENTS.md`, and installing the staged `pre-commit` hook if `.git/` exists—and ask whether the user wants to adjust anything or proceed.
@@ -18,6 +18,6 @@ Use the SIM tools, or the `sim` CLI if MCP is unavailable.
    - **Already onboarded:** If the user asked for a specific change, confirm that change; otherwise review any pending `Q#` queue items, skill drafts, ledger consolidations, obsolete problems to archive, config tweaks, or undocumented scripts.
 3. **Apply:**
    - Run `init` with confirmed options and `install_git_hook: true` if confirmed; re-running `init` without `force` merges passed options into `.sim/config.json` and preserves the ledger.
-   - Record each confirmed historical attempt chronologically with `log` using an ISO `timestamp` when known, review any pending queue items via `promote`, `consolidate` any confirmed duplicate or drifted entries, and `archive` any confirmed obsolete problems.
+   - Record each confirmed historical attempt chronologically by staging it with `queue` using an ISO `timestamp` when known and accepting it via `promote`, review any existing pending queue items via `promote`, `consolidate` any confirmed duplicate or drifted entries, and `archive` any confirmed obsolete problems.
    - Place approved scripts in `tools_dir`, write each script's full skill draft to `.sim/skill-drafts/<stem>.md` matching the exact filename stem or tool directory name with YAML `name` and `description` frontmatter, and run `promote` with `skills: true` to validate, publish to `<skills_dir>/<stem>/SKILL.md`, and remove promoted drafts.
-4. **Verify:** Run `check_tools` and `summary` to confirm the ledger, pending queue, and tool skills are clean.
+4. **Verify:** Run `check_tools` and `summary` with `include_queue: true` to confirm the ledger, pending queue, and tool skills are clean.

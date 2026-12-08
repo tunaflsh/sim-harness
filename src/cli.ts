@@ -90,12 +90,10 @@ Commands:
   init         Create or reconfigure .sim/, sync instruction files, optionally install hook
   queue        Queue a candidate attempt (Q#) for coordinator review or delayed feedback
   promote      Accept or dismiss queued Q# entries and finalized .sim/skill-drafts/*.md
-  log          Directly record an evaluated attempt (coordinator / solo agent)
   archive      Archive an obsolete problem out of default briefings (--unarchive to restore)
   consolidate  Non-destructively generalize or re-scope problem(s) into a new entry
-  summary      Print the SIM briefing of evaluated problems and pending queue
-  show         Show full history of one or more problems (P#) or queued entries (Q#)
-  find         Search problems and attempts
+  summary      Print the SIM briefing of accepted problems (--include-queue for coordinator)
+  find         Search accepted problems, or pass --id P#|Q# for full details
   check-tools  Read-only check verifying tools_dir scripts have SKILL.md docs
 
 Global options:
@@ -129,21 +127,16 @@ const COMMAND_HELP: Record<string, string> = {
        sim promote --skills [--strict] [--json]
        sim promote --skill <stem> [--dismiss] [--strict] [--json]
 `,
-  log: `Usage: sim log (--id P# | --name "...") --what "..." --observed "..."
-               --verdict falsified|partial|fixed|regressed [--predicted "..."]
-               [--reopen] [--reverted | --no-reverted] [--files ...] [--evidence ...]
-               [--tags ...] [--harness NAME] [--model NAME] [--timestamp ISO]
-`,
   archive: `Usage: sim archive <P#> [--unarchive]
 `,
   consolidate: `Usage: sim consolidate <P#> [P# ...] --name "..." [--tags ...]
 `,
-  summary: `Usage: sim summary [--tag TAG]... [--budget N]
+  summary: `Usage: sim summary [--tag TAG]... [--budget N] [--include-queue]
   --tag TAG                   Repeatable; require all specified tags (case-insensitive)
-`,
-  show: `Usage: sim show <P#|Q#> [P#|Q# ...] [--json]
+  --include-queue             Coordinator option: include pending Q# queue entries
 `,
   find: `Usage: sim find [query...] [--tag TAG]... [--verdict V]... [--include-archived] [--json]
+       sim find --id <P#|Q#> [--id ...] [--json]
 `,
   "check-tools": `Usage: sim check-tools [--staged] [--strict] [--json]
 `,
@@ -536,92 +529,6 @@ async function cmdInit(args: string[], globalProject: string | undefined, io: Cl
   return outcome.failed ? 2 : 0;
 }
 
-async function cmdLog(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
-  const parsed = parseSubArgs(args, {
-    booleans: new Set(["reverted", "no-reverted", "reopen"]),
-    strings: new Set([
-      "id",
-      "name",
-      "what",
-      "predicted",
-      "observed",
-      "verdict",
-      "harness",
-      "model",
-      "timestamp",
-    ]),
-    multi: new Set(["files", "evidence", "tags"]),
-  });
-  if (parsed.help) {
-    io.stdout(COMMAND_HELP.log);
-    return 0;
-  }
-  if (parsed.positionals.length > 0) {
-    throw new UsageError(`unexpected positional argument(s): ${parsed.positionals.join(" ")}`);
-  }
-
-  const pid = parsed.flags.id as string | undefined;
-  const name = parsed.flags.name as string | undefined;
-  if (pid === undefined && name === undefined) {
-    throw new UsageError("one of --id or --name is required");
-  }
-  if (pid !== undefined && name !== undefined) {
-    throw new UsageError("pass either --id or --name, not both");
-  }
-
-  if (parsed.flags.reverted && parsed.flags["no-reverted"]) {
-    throw new UsageError("pass either --reverted or --no-reverted, not both");
-  }
-
-  const required = ["what", "observed", "verdict"] as const;
-  for (const req of required) {
-    if (parsed.flags[req] === undefined) {
-      throw new UsageError(`--${req} is required`);
-    }
-  }
-  const verdict = parsed.flags.verdict as string;
-  if (!(VERDICTS as readonly string[]).includes(verdict)) {
-    throw new UsageError(`--verdict must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(verdict)}`);
-  }
-
-  const reverted = parsed.flags.reverted ? true : parsed.flags["no-reverted"] ? false : undefined;
-  const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
-
-  await withProjectLock(root, () => {
-    const ledger = loadLedger(root);
-    const res = logAttempt(ledger, {
-      pid,
-      name,
-      what: parsed.flags.what as string,
-      predicted: parsed.flags.predicted as string | undefined,
-      observed: parsed.flags.observed as string,
-      verdict,
-      reopen: Boolean(parsed.flags.reopen),
-      reverted,
-      files: (parsed.flags.files as string[] | undefined) ?? [],
-      evidence: (parsed.flags.evidence as string[] | undefined) ?? [],
-      tags: splitCsv((parsed.flags.tags as string[] | undefined) ?? []),
-      harness:
-        parsed.flags.harness !== undefined ? (parsed.flags.harness as string) : (io.env.SIM_HARNESS ?? ""),
-      model: parsed.flags.model !== undefined ? (parsed.flags.model as string) : (io.env.SIM_MODEL ?? ""),
-      timestamp: parsed.flags.timestamp as string | undefined,
-    });
-    saveLedger(root, ledger);
-    for (const w of res.warnings) {
-      printErr(io, `warning: ${w}`);
-    }
-    const reopenedNote = res.reopened ? " (reopened)" : "";
-    const revertedNote = res.attempt.reverted ? " (reverted)" : "";
-    const verb = res.created ? "Created" : "Updated";
-    printLine(
-      io,
-      `${verb} ${res.problem.id}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`,
-    );
-  });
-
-  return 0;
-}
-
 async function cmdArchive(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
   const parsed = parseSubArgs(args, {
     booleans: new Set(["unarchive"]),
@@ -682,6 +589,7 @@ async function cmdConsolidate(args: string[], globalProject: string | undefined,
 
 async function cmdSummary(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
   const parsed = parseSubArgs(args, {
+    booleans: new Set(["include-queue"]),
     strings: new Set(["budget"]),
     repeatableStrings: new Set(["tag"]),
   });
@@ -704,66 +612,21 @@ async function cmdSummary(args: string[], globalProject: string | undefined, io:
   const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
   const cfg = loadConfig(root);
   const ledger = loadLedger(root);
-  const queue = loadQueue(root);
+  const pendingLines = parsed.flags["include-queue"] ? renderQueueSummary(loadQueue(root)) : [];
   io.stdout(
     renderSummary(ledger, cfg, {
       tags: splitCsv((parsed.flags.tag as string[] | undefined) ?? []),
       budget,
-      pendingLines: renderQueueSummary(queue),
+      pendingLines,
     }),
   );
-  return 0;
-}
-
-async function cmdShow(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
-  const parsed = parseSubArgs(args, {
-    booleans: new Set(["json"]),
-  });
-  if (parsed.help) {
-    io.stdout(COMMAND_HELP.show);
-    return 0;
-  }
-  if (parsed.positionals.length === 0) {
-    throw new UsageError("usage: sim show <P#|Q#> [P#|Q# ...] [--json]");
-  }
-  const rawTokens = splitCsv(parsed.positionals);
-  if (rawTokens.length === 0) {
-    throw new UsageError("usage: sim show <P#|Q#> [P#|Q# ...] [--json]");
-  }
-  const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
-  const ledger = loadLedger(root);
-  const queue = loadQueue(root);
-  const seen = new Set<string>();
-  const jsonItems: unknown[] = [];
-  const textBlocks: string[] = [];
-  for (const tok of rawTokens) {
-    if (isQueueId(tok)) {
-      const item = getQueueItem(queue, tok);
-      if (seen.has(item.id)) continue;
-      seen.add(item.id);
-      jsonItems.push(item);
-      textBlocks.push(renderQueueShow(item));
-    } else {
-      const problem = getProblem(ledger, tok);
-      if (seen.has(problem.id)) continue;
-      seen.add(problem.id);
-      jsonItems.push(problem);
-      textBlocks.push(renderShow(ledger, problem));
-    }
-  }
-  if (parsed.flags.json) {
-    const out = rawTokens.length === 1 ? jsonItems[0] : jsonItems;
-    printLine(io, JSON.stringify(out, null, 2));
-    return 0;
-  }
-  io.stdout(textBlocks.join("\n"));
   return 0;
 }
 
 async function cmdFind(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
   const parsed = parseSubArgs(args, {
     booleans: new Set(["include-archived", "json"]),
-    repeatableStrings: new Set(["tag", "verdict"]),
+    repeatableStrings: new Set(["id", "tag", "verdict"]),
   });
   if (parsed.help) {
     io.stdout(COMMAND_HELP.find);
@@ -771,6 +634,48 @@ async function cmdFind(args: string[], globalProject: string | undefined, io: Cl
   }
   const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
   const ledger = loadLedger(root);
+
+  const rawIdFlags = parsed.flags.id as string[] | undefined;
+  if (rawIdFlags !== undefined) {
+    if (
+      parsed.positionals.length > 0 ||
+      parsed.flags.tag !== undefined ||
+      parsed.flags.verdict !== undefined
+    ) {
+      throw new UsageError("cannot combine --id lookup with query, --tag, or --verdict");
+    }
+    const rawTokens = splitCsv(rawIdFlags);
+    if (rawTokens.length === 0) {
+      throw new UsageError("usage: sim find --id <P#|Q#> [--id ...] [--json]");
+    }
+    const queue = loadQueue(root);
+    const seen = new Set<string>();
+    const jsonItems: unknown[] = [];
+    const textBlocks: string[] = [];
+    for (const tok of rawTokens) {
+      if (isQueueId(tok)) {
+        const item = getQueueItem(queue, tok);
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        jsonItems.push(item);
+        textBlocks.push(renderQueueShow(item));
+      } else {
+        const problem = getProblem(ledger, tok);
+        if (seen.has(problem.id)) continue;
+        seen.add(problem.id);
+        jsonItems.push(problem);
+        textBlocks.push(renderShow(ledger, problem));
+      }
+    }
+    if (parsed.flags.json) {
+      const out = rawTokens.length === 1 ? jsonItems[0] : jsonItems;
+      printLine(io, JSON.stringify(out, null, 2));
+      return 0;
+    }
+    io.stdout(textBlocks.join("\n"));
+    return 0;
+  }
+
   const results = find(ledger, parsed.positionals.join(" "), {
     tags: splitCsv((parsed.flags.tag as string[] | undefined) ?? []),
     verdicts: splitCsv((parsed.flags.verdict as string[] | undefined) ?? []),
@@ -1113,16 +1018,12 @@ export async function runCli(argv: string[], ioOverride?: Partial<CliIO>): Promi
         return await cmdQueue(rest, globalProject, io);
       case "promote":
         return await cmdPromote(rest, globalProject, io);
-      case "log":
-        return await cmdLog(rest, globalProject, io);
       case "archive":
         return await cmdArchive(rest, globalProject, io);
       case "consolidate":
         return await cmdConsolidate(rest, globalProject, io);
       case "summary":
         return await cmdSummary(rest, globalProject, io);
-      case "show":
-        return await cmdShow(rest, globalProject, io);
       case "find":
         return await cmdFind(rest, globalProject, io);
       case "check-tools":

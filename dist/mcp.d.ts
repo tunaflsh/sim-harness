@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-export declare const SIM_TOOL_NAMES: readonly ["summary", "show", "find", "check_tools", "queue", "promote", "log", "archive", "consolidate", "init"];
+export declare const SIM_TOOL_NAMES: readonly ["summary", "find", "check_tools", "queue", "promote", "archive", "consolidate", "init"];
 export type SimToolName = (typeof SIM_TOOL_NAMES)[number];
 export declare const READ_ONLY_SIM_TOOLS: ReadonlySet<SimToolName>;
 export interface McpToolInputSchema {

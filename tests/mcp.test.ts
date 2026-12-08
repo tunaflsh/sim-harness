@@ -120,7 +120,30 @@ class McpStdioClient {
   }
 }
 
-test("stdio MCP server handles initialize, tools/list (10 focused tools), and full workflow via explicit cwd", async (t) => {
+async function recordViaClient(
+  client: McpStdioClient,
+  queueArgs: Record<string, unknown>,
+  promoteExtra: Record<string, unknown> = {},
+): Promise<{ text: string; isError: boolean }> {
+  const q = await client.callTool("queue", queueArgs);
+  assert.equal(q.isError, false, q.text);
+  const match = q.text.match(/Queued (Q\d+)/);
+  assert.ok(match, `expected Queued Q# in output, got: ${q.text}`);
+  return client.callTool("promote", { cwd: queueArgs.cwd, id: match[1], ...promoteExtra });
+}
+
+async function recordDirect(
+  queueArgs: Record<string, unknown>,
+  promoteExtra: Record<string, unknown> = {},
+): Promise<{ text: string; isError?: boolean }> {
+  const q = await executeSimTool("queue", queueArgs);
+  assert.equal(Boolean(q.isError), false, q.text);
+  const match = q.text.match(/Queued (Q\d+)/);
+  assert.ok(match, `expected Queued Q# in output, got: ${q.text}`);
+  return executeSimTool("promote", { cwd: queueArgs.cwd, id: match[1], ...promoteExtra });
+}
+
+test("stdio MCP server handles initialize, tools/list (8 focused tools), and full workflow via explicit cwd", async (t) => {
   const project = makeTempDir("sim-mcp-");
   t.after(() => rmDir(project));
   copyToyProject(project, true);
@@ -150,7 +173,7 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
   const pingRpc = await client.request("ping");
   assert.deepEqual(pingRpc.result, {});
 
-  // 2. tools/list exposes all 9 focused tools with strict typed schemas & required `cwd`
+  // 2. tools/list exposes all 8 focused tools with strict typed schemas & required `cwd`
   const listRpc = await client.request("tools/list");
   assert.equal(listRpc.error, undefined);
   const tools = (listRpc.result as { tools: McpToolDefinition[] }).tools;
@@ -158,6 +181,7 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
     tools.map((tool) => tool.name),
     [...SIM_TOOL_NAMES],
   );
+  assert.equal(tools.length, 8);
   assert.equal(tools.length, SIM_TOOL_DEFINITIONS.length);
   for (const tool of tools) {
     assert.equal(tool.inputSchema.type, "object");
@@ -188,8 +212,8 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
   assert.equal(cfg.summary_budget_chars, 16000);
   assert.equal(cfg.project, "demo");
 
-  // 4. log: falsified defaults reverted=true; reverted=false overrides; partial/fixed default reverted=false
-  const l1 = await client.callTool("log", {
+  // 4. queue -> promote: falsified defaults reverted=true; reverted=false overrides; partial/fixed default reverted=false
+  const l1 = await recordViaClient(client, {
     cwd: project,
     name: "Reflections dark on case_04",
     what: "Flipped projection Y suspecting missing Vulkan viewport Y-flip",
@@ -200,9 +224,9 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
     evidence: ["captures/a1.png"],
   });
   assert.equal(l1.isError, false, l1.text);
-  assert.ok(l1.text.includes("Created P1: attempt 1 falsified (reverted)"));
+  assert.ok(l1.text.includes("Promoted Q1 -> Created P1: attempt 1 falsified (reverted)"));
 
-  const l2 = await client.callTool("log", {
+  const l2 = await recordViaClient(client, {
     cwd: project,
     id: "P1",
     what: "Added diagnostic counter in reflection shader",
@@ -212,10 +236,10 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
     reverted: false,
   });
   assert.equal(l2.isError, false, l2.text);
-  assert.ok(l2.text.includes("Updated P1: attempt 2 falsified"));
+  assert.ok(l2.text.includes("Promoted Q1 -> Updated P1: attempt 2 falsified"));
   assert.equal(l2.text.includes("(reverted)"), false);
 
-  const l3 = await client.callTool("log", {
+  const l3 = await recordViaClient(client, {
     cwd: project,
     id: "P1",
     what: "Switched target to sRGB format",
@@ -225,8 +249,8 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
   assert.equal(l3.isError, false, l3.text);
   assert.equal(l3.text.includes("(reverted)"), false);
 
-  // 5. show (JSON + text) verifies reverted flags and optional predicted
-  const showJson = await client.callTool("show", { cwd: project, id: "P1", json: true });
+  // 5. find(id: ...) (JSON + text) verifies reverted flags and optional predicted; rejects combining id with search filters
+  const showJson = await client.callTool("find", { cwd: project, id: "P1", json: true });
   assert.equal(showJson.isError, false, showJson.text);
   const p1 = JSON.parse(showJson.text);
   assert.equal(p1.attempts[0].reverted, true);
@@ -235,11 +259,15 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
   assert.equal(p1.attempts[1].predicted, "Draw count is zero");
   assert.equal(p1.attempts[2].reverted, false);
 
-  const showText = await client.callTool("show", { cwd: path.join(project, "src"), id: "p1" });
+  const showText = await client.callTool("find", { cwd: path.join(project, "src"), id: "p1" });
   assert.equal(showText.isError, false, showText.text);
   assert.ok(showText.text.includes("#1 falsified (reverted)"));
   assert.ok(showText.text.includes("#2 falsified —"));
   assert.ok(showText.text.includes("predicted: Draw count is zero"));
+
+  const badFindCombo = await client.callTool("find", { cwd: project, id: "P1", query: "reflection" });
+  assert.equal(badFindCombo.isError, true);
+  assert.match(badFindCombo.text, /cannot combine 'id' lookup with/);
 
   // 6. summary (full, tag filtering, and binary 1-line index overflow)
   const summary = await client.callTool("summary", { cwd: project });
@@ -253,7 +281,7 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
   assert.equal(summaryTinyBudget.isError, false, summaryTinyBudget.text);
   assert.ok(summaryTinyBudget.text.includes("### Recorded Problems (index)"));
   assert.equal(summaryTinyBudget.text.includes("  - A1 "), false);
-  assert.ok(summaryTinyBudget.text.includes("-> `sim show P1`"));
+  assert.ok(summaryTinyBudget.text.includes("-> `sim find --id P1`"));
 
   const summaryAllTags = await client.callTool("summary", { cwd: project, tags: ["vulkan", "reflections"] });
   assert.equal(summaryAllTags.isError, false, summaryAllTags.text);
@@ -263,32 +291,28 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
   assert.equal(summaryMissingOneTag.isError, false, summaryMissingOneTag.text);
   assert.equal(summaryMissingOneTag.text.includes("Reflections dark"), false);
 
-  // 7. archive -> blocked log -> reopen -> archive -> archive(archived: false)
+  // 7. archive -> blocked promote -> reopen -> archive -> archive(archived: false)
   const arch = await client.callTool("archive", { cwd: project, id: "P1" });
   assert.equal(arch.isError, false, arch.text);
   assert.ok(arch.text.includes("P1: archived"));
 
-  const blocked = await client.callTool("log", {
+  const qReopen = await client.callTool("queue", {
     cwd: project,
     id: "P1",
     what: "Retested after refactor",
     observed: "Dark again",
     verdict: "regressed",
+    reverted: true,
   });
+  assert.equal(qReopen.isError, false, qReopen.text);
+
+  const blocked = await client.callTool("promote", { cwd: project, id: "Q1" });
   assert.equal(blocked.isError, true);
   assert.match(blocked.text, /P1 is archived.*--reopen/);
 
-  const reopened = await client.callTool("log", {
-    cwd: project,
-    id: "P1",
-    what: "Retested after refactor",
-    observed: "Dark again",
-    verdict: "regressed",
-    reopen: true,
-    reverted: true,
-  });
+  const reopened = await client.callTool("promote", { cwd: project, id: "Q1", reopen: true });
   assert.equal(reopened.isError, false, reopened.text);
-  assert.ok(reopened.text.includes("Updated P1 (reopened): attempt 4 regressed (reverted)"));
+  assert.ok(reopened.text.includes("Promoted Q1 -> Updated P1 (reopened): attempt 4 regressed (reverted)"));
 
   await client.callTool("archive", { cwd: project, id: "P1" });
   const findHidden = await client.callTool("find", { cwd: project, query: "reflections" });
@@ -307,8 +331,8 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
   assert.equal(unarch.isError, false, unarch.text);
   assert.ok(unarch.text.includes("P1: unarchived"));
 
-  // 8. non-destructive consolidate, multi-ID show, & historical timestamp
-  await client.callTool("log", {
+  // 8. non-destructive consolidate, multi-ID find, & historical timestamp
+  await recordViaClient(client, {
     cwd: project,
     name: "Duplicate reflection issue",
     what: "Tried disabling mipmaps",
@@ -316,12 +340,12 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
     verdict: "falsified",
   });
 
-  const multiShowText = await client.callTool("show", { cwd: project, id: "P2,P1" });
+  const multiShowText = await client.callTool("find", { cwd: project, id: "P2,P1" });
   assert.equal(multiShowText.isError, false, multiShowText.text);
   assert.ok(multiShowText.text.startsWith("P2 Duplicate reflection issue\n"));
   assert.ok(multiShowText.text.includes("\n\nP1 Reflections dark on case_04\n"));
 
-  const multiShowJson = await client.callTool("show", { cwd: project, id: "P1, P2", json: true });
+  const multiShowJson = await client.callTool("find", { cwd: project, id: "P1, P2", json: true });
   assert.equal(multiShowJson.isError, false, multiShowJson.text);
   const multiArr = JSON.parse(multiShowJson.text);
   assert.equal(Array.isArray(multiArr), true);
@@ -330,7 +354,7 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
     ["P1", "P2"],
   );
 
-  const emptyShow = await client.callTool("show", { cwd: project, id: " , " });
+  const emptyShow = await client.callTool("find", { cwd: project, id: " , " });
   assert.equal(emptyShow.isError, true);
 
   const consolidated = await client.callTool("consolidate", {
@@ -343,12 +367,12 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
   assert.ok(consolidated.text.includes("Consolidated P1, P2 -> P3 (5 attempts); archived P1, P2"));
 
   // Originals remain intact and archived with superseded_by; P3 shows supersedes
-  const lineageShow = await client.callTool("show", { cwd: project, id: "P3,P2" });
+  const lineageShow = await client.callTool("find", { cwd: project, id: "P3,P2" });
   assert.equal(lineageShow.isError, false, lineageShow.text);
   assert.ok(lineageShow.text.startsWith("P3 Vulkan reflection targets default to UNORM\nsupersedes: P1, P2\n"));
   assert.ok(lineageShow.text.includes("\n\nP2 [archived -> P3] Duplicate reflection issue\nsuperseded by: P3\n"));
 
-  const historical = await client.callTool("log", {
+  const historical = await recordViaClient(client, {
     cwd: project,
     name: "Historical timeout bug",
     what: "Fixed timeout",
@@ -357,7 +381,7 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
     timestamp: "2025-05-01T12:00:00Z",
   });
   assert.equal(historical.isError, false, historical.text);
-  const showHist = await client.callTool("show", { cwd: project, id: "P4", json: true });
+  const showHist = await client.callTool("find", { cwd: project, id: "P4", json: true });
   assert.equal(JSON.parse(showHist.text).attempts[0].timestamp, "2025-05-01T12:00:00Z");
 
   // 9. check_tools (failing -> documented -> passing; summary omits tools) & re-init sync
@@ -404,12 +428,14 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
     assert.match(commitBlocked.stdout + commitBlocked.stderr, /\[FAIL\] tools\/undoc-hook\.sh: missing/);
   }
 
-  // 11. JSON-RPC error paths
+  // 11. JSON-RPC error paths (including removed log / show tools)
   const unknownMethod = await client.request("nonexistent/method");
   assert.equal(unknownMethod.error?.code, -32601);
 
-  const unknownTool = await client.request("tools/call", { name: "sim", arguments: {} });
-  assert.equal(unknownTool.error?.code, -32602);
+  for (const removedName of ["sim", "log", "show"]) {
+    const unknownTool = await client.request("tools/call", { name: removedName, arguments: {} });
+    assert.equal(unknownTool.error?.code, -32602);
+  }
 
   client.sendRaw("{not valid json");
   const parseErr = await client.waitForParseError();
@@ -449,15 +475,25 @@ test("stdio MCP server requires cwd, supports queue/promote/dismiss, staged chec
   const hostFallback = await executeSimTool("summary", {}, { defaultCwd: project });
   assert.equal(Boolean(hostFallback.isError), false, hostFallback.text);
 
-  // Parallel writes from two independent MCP server processes coordinate via .sim/.lock
-  const writes = await Promise.all([
-    c1.callTool("log", { cwd: project, name: "Concurrent A", what: "A1", observed: "O1", verdict: "falsified" }),
-    c2.callTool("log", { cwd: project, name: "Concurrent B", what: "B1", observed: "O2", verdict: "partial" }),
-    c1.callTool("log", { cwd: project, name: "Concurrent C", what: "C1", observed: "O3", verdict: "fixed" }),
-    c2.callTool("log", { cwd: project, name: "Concurrent D", what: "D1", observed: "O4", verdict: "regressed" }),
+  // Parallel queue + parallel promote from two independent MCP server processes coordinate via .sim/.lock
+  const queuedWrites = await Promise.all([
+    c1.callTool("queue", { cwd: project, name: "Concurrent A", what: "A1", observed: "O1", verdict: "falsified" }),
+    c2.callTool("queue", { cwd: project, name: "Concurrent B", what: "B1", observed: "O2", verdict: "partial" }),
+    c1.callTool("queue", { cwd: project, name: "Concurrent C", what: "C1", observed: "O3", verdict: "fixed" }),
+    c2.callTool("queue", { cwd: project, name: "Concurrent D", what: "D1", observed: "O4", verdict: "regressed" }),
   ]);
-  for (const w of writes) {
+  const qids = queuedWrites.map((w) => {
     assert.equal(w.isError, false, w.text);
+    const m = w.text.match(/Queued (Q\d+)/);
+    assert.ok(m, w.text);
+    return m[1];
+  });
+  assert.equal(new Set(qids).size, 4);
+  const promotedWrites = await Promise.all(
+    qids.map((qid, i) => (i % 2 === 0 ? c1 : c2).callTool("promote", { cwd: project, id: qid })),
+  );
+  for (const pRes of promotedWrites) {
+    assert.equal(pRes.isError, false, pRes.text);
   }
   const summary = await c1.callTool("summary", { cwd: project });
   assert.equal(summary.isError, false);
@@ -465,7 +501,7 @@ test("stdio MCP server requires cwd, supports queue/promote/dismiss, staged chec
     assert.ok(summary.text.includes(label), `missing ${label} in summary`);
   }
 
-  // Queue candidate attempts (one awaiting feedback, one pre-tested by worker) -> show -> promote / dismiss
+  // Queue candidate attempts (one awaiting feedback, one pre-tested by worker) -> find(id) -> promote / dismiss
   const q1 = await c1.callTool("queue", {
     cwd: project,
     name: "Delayed feedback experiment",
@@ -486,13 +522,24 @@ test("stdio MCP server requires cwd, supports queue/promote/dismiss, staged chec
   assert.equal(q2.isError, false, q2.text);
   assert.ok(q2.text.includes("Queued Q2 (-> P1 | falsified)"));
 
-  // Pending queue is visible in summary and inspectable via show
-  const sumWithQueue = await c1.callTool("summary", { cwd: project });
+  // Default summary hides unaccepted queue from workers; find search also excludes unaccepted queue
+  const sumDefault = await c1.callTool("summary", { cwd: project });
+  assert.equal(sumDefault.isError, false, sumDefault.text);
+  assert.equal(sumDefault.text.includes("### Pending Queue"), false);
+  assert.equal(sumDefault.text.includes("Q1"), false);
+  assert.equal(sumDefault.text.includes("Delayed feedback experiment"), false);
+
+  const findQueuedQuery = await c1.callTool("find", { cwd: project, query: "Delayed" });
+  assert.equal(findQueuedQuery.isError, false, findQueuedQuery.text);
+  assert.equal(findQueuedQuery.text, "No matching problems.");
+
+  // Coordinator summary(include_queue: true) shows pending queue; find(id: "Q1") inspects details
+  const sumWithQueue = await c1.callTool("summary", { cwd: project, include_queue: true });
   assert.ok(sumWithQueue.text.includes("### Pending Queue"));
   assert.ok(sumWithQueue.text.includes("**Q1** [new: Delayed feedback experiment | awaiting feedback]"));
   assert.ok(sumWithQueue.text.includes("**Q2** [-> P1 | ✗ falsified]"));
 
-  const showQ1 = await c1.callTool("show", { cwd: project, id: "Q1" });
+  const showQ1 = await c1.callTool("find", { cwd: project, id: "Q1" });
   assert.equal(showQ1.isError, false, showQ1.text);
   assert.ok(showQ1.text.includes("Q1 [queued | awaiting feedback] Delayed feedback experiment"));
   assert.ok(showQ1.text.includes("predicted: Fixes dark specular on hardware"));
@@ -565,7 +612,7 @@ test("MCP server input validation, protocol fallback, split >64KB UTF-8 EOF, and
   await executeSimTool("init", { cwd: project });
 
   // Malformed types return isError: true cleanly
-  const badFiles = await executeSimTool("log", {
+  const badFiles = await executeSimTool("queue", {
     cwd: project,
     name: "Bad files",
     what: "w",
@@ -580,7 +627,7 @@ test("MCP server input validation, protocol fallback, split >64KB UTF-8 EOF, and
   assert.equal(badBudget.isError, true);
 
   // Blank optional id: "" alongside name does not collide; find does not mutate caller's verdicts array
-  const blankIdLog = await executeSimTool("log", {
+  const blankIdPromo = await recordDirect({
     cwd: project,
     id: "",
     name: "Blank id test",
@@ -588,7 +635,7 @@ test("MCP server input validation, protocol fallback, split >64KB UTF-8 EOF, and
     observed: "Worked",
     verdict: "fixed",
   });
-  assert.equal(Boolean(blankIdLog.isError), false, blankIdLog.text);
+  assert.equal(Boolean(blankIdPromo.isError), false, blankIdPromo.text);
 
   const verdictsArr = ["fixed"];
   const findRes = await executeSimTool("find", { cwd: project, verdicts: verdictsArr });
@@ -610,7 +657,7 @@ test("MCP server input validation, protocol fallback, split >64KB UTF-8 EOF, and
       id: 42,
       method: "tools/call",
       params: {
-        name: "log",
+        name: "queue",
         arguments: {
           cwd: project,
           name: "Large UTF-8 chunk test",
@@ -630,7 +677,10 @@ test("MCP server input validation, protocol fallback, split >64KB UTF-8 EOF, and
   assert.equal(err, "");
   const bigResp = JSON.parse(out.trim()) as JsonRpcResponse;
   assert.equal(bigResp.id, 42);
-  assert.ok(((bigResp.result as { content: Array<{ text: string }> }).content[0].text).includes("Created P2"));
+  assert.ok(((bigResp.result as { content: Array<{ text: string }> }).content[0].text).includes("Queued Q1"));
+  const bigPromo = await executeSimTool("promote", { cwd: project, id: "Q1" });
+  assert.equal(Boolean(bigPromo.isError), false, bigPromo.text);
+  assert.ok(bigPromo.text.includes("Created P2"));
 
   // Plugin copied into directory with spaces & single quote: init(install_git_hook: true) embeds working dist/cli.js fallback
   if (gitAvailable()) {
@@ -714,8 +764,8 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
   assert.equal(cfg1.vcs_mode, "local");
   assert.deepEqual(cfg1.sync_targets, ["AGENTS.md", "CLAUDE.md"]);
 
-  // Log an entry, then re-init with force: true resets config to defaults while keeping ledger
-  await executeSimTool("log", {
+  // Record an entry, then re-init with force: true resets config to defaults while keeping ledger
+  await recordDirect({
     cwd: project,
     name: "Survives force reinit",
     what: "Tested reset",
@@ -749,7 +799,7 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
   assert.match(unknownToolName.text, /unknown tool/);
 });
 
-test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across queue/promote/log/archive/consolidate/check_tools/init", async (t) => {
+test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across queue/promote/archive/consolidate/check_tools/init", async (t) => {
   const project = makeTempDir("sim-mcp-invariance-");
   t.after(() => rmDir(project));
   copyToyProject(project, true);
@@ -770,26 +820,32 @@ test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across queue/promot
     assert.equal(st.ino, initialStat.ino, `AGENTS.md inode changed after ${step}`);
   };
 
-  // log (create + update)
-  const l1 = await executeSimTool("log", {
+  // queue + promote (create + update)
+  const q1 = await executeSimTool("queue", {
     cwd: project,
     name: "MCP cache bug",
     what: "Tried bypass",
     observed: "Still broken",
     verdict: "falsified",
   });
-  assert.equal(Boolean(l1.isError), false, l1.text);
-  assertAgentsUntouched("log (create)");
+  assert.equal(Boolean(q1.isError), false, q1.text);
+  assertAgentsUntouched("queue (create)");
+  const p1 = await executeSimTool("promote", { cwd: project, id: "Q1" });
+  assert.equal(Boolean(p1.isError), false, p1.text);
+  assertAgentsUntouched("promote (create)");
 
-  const l2 = await executeSimTool("log", {
+  const q2 = await executeSimTool("queue", {
     cwd: project,
     id: "P1",
     what: "Tried key prefix",
     observed: "Partially fixed",
     verdict: "partial",
   });
-  assert.equal(Boolean(l2.isError), false, l2.text);
-  assertAgentsUntouched("log (update)");
+  assert.equal(Boolean(q2.isError), false, q2.text);
+  assertAgentsUntouched("queue (update)");
+  const p2 = await executeSimTool("promote", { cwd: project, id: "Q1" });
+  assert.equal(Boolean(p2.isError), false, p2.text);
+  assertAgentsUntouched("promote (update)");
 
   // archive & unarchive
   assert.equal(Boolean((await executeSimTool("archive", { cwd: project, id: "P1" })).isError), false);
@@ -798,7 +854,7 @@ test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across queue/promot
   assertAgentsUntouched("unarchive");
 
   // consolidate
-  await executeSimTool("log", {
+  await recordDirect({
     cwd: project,
     name: "Duplicate MCP cache bug",
     what: "Another check",
@@ -910,7 +966,7 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   // 1. Tracked mode: initialize primary, commit .sim/, create linked worktree wt
   const initRes = await executeSimTool("init", { cwd: primary });
   assert.equal(Boolean(initRes.isError), false, initRes.text);
-  await executeSimTool("log", {
+  await recordDirect({
     cwd: primary,
     name: "Baseline bug",
     what: "Initial check",
@@ -930,11 +986,11 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   const wtLedgerPath = path.join(wt, ".sim", "ledger.json");
   const wtLedgerBefore = fs.readFileSync(wtLedgerPath, "utf8");
 
-  // Log P2 on primary AFTER wt branched — summary from wt must immediately see P2!
-  await executeSimTool("log", {
+  // Record P2 on primary AFTER wt branched — summary from wt must immediately see P2!
+  await recordDirect({
     cwd: primary,
     name: "Post-branch primary bug",
-    what: "Logged on main",
+    what: "Recorded on main",
     observed: "Seen on main",
     verdict: "fixed",
   });
@@ -942,16 +998,28 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   assert.equal(Boolean(wtSummary.isError), false, wtSummary.text);
   assert.ok(wtSummary.text.includes("Post-branch primary bug"), wtSummary.text);
 
-  // Logging from wt writes to primary's .sim/ledger.json and leaves wt's copy untouched
-  const wtLog = await executeSimTool("log", {
+  // Queueing from wt writes to primary's .sim/queue.json and promoting from primary leaves wt's ledger untouched
+  const wtQueued = await executeSimTool("queue", {
     cwd: path.join(wt, "src"),
     name: "Worktree discovery",
     what: "Tested in worktree",
     observed: "Recorded on primary",
     verdict: "partial",
   });
-  assert.equal(Boolean(wtLog.isError), false, wtLog.text);
-  assert.ok(wtLog.text.includes("Created P3"));
+  assert.equal(Boolean(wtQueued.isError), false, wtQueued.text);
+  assert.equal(fs.existsSync(path.join(primary, ".sim", "queue.json")), true);
+  assert.equal(fs.existsSync(path.join(wt, ".sim", "queue.json")), false);
+
+  // Default summary from wt or primary hides unaccepted queue; primary summary(include_queue: true) sees it
+  assert.equal((await executeSimTool("summary", { cwd: wt })).text.includes("Worktree discovery"), false);
+  assert.equal((await executeSimTool("summary", { cwd: primary })).text.includes("Worktree discovery"), false);
+  assert.ok(
+    (await executeSimTool("summary", { cwd: primary, include_queue: true })).text.includes("Worktree discovery"),
+  );
+
+  const promotedWt = await executeSimTool("promote", { cwd: primary, id: "Q1" });
+  assert.equal(Boolean(promotedWt.isError), false, promotedWt.text);
+  assert.ok(promotedWt.text.includes("Created P3"));
   assert.equal(fs.readFileSync(wtLedgerPath, "utf8"), wtLedgerBefore, "linked worktree .sim/ledger.json must not be modified");
   const primarySummary = await executeSimTool("summary", { cwd: primary });
   assert.ok(primarySummary.text.includes("Worktree discovery"));
@@ -962,7 +1030,7 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   assert.match(wtInit.text, /cannot run 'init' inside a linked git worktree/);
   assert.ok(wtInit.text.includes(primary));
 
-  // check_tools & promote_skills in wt inspect/promote wt's own tools/ & .sim/skill-drafts/
+  // check_tools & promote(skills: true) in wt inspect/promote wt's own tools/ & .sim/skill-drafts/
   makeTool(wt, "wt-probe.sh", "#!/bin/sh\necho wt\n");
   const wtCheckFail = await executeSimTool("check_tools", { cwd: wt });
   assert.equal(wtCheckFail.isError, true);
@@ -983,7 +1051,7 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   assert.equal(fs.existsSync(path.join(wt, ".agents", "skills", "wt-probe", "SKILL.md")), true);
   assert.equal(fs.existsSync(path.join(primary, ".agents", "skills", "wt-probe", "SKILL.md")), false);
 
-  // Queueing from linked worktree writes to primary's .sim/queue.json (no worktree metadata, visible from primary)
+  // Queueing from linked worktree writes to primary's .sim/queue.json (no worktree metadata, dismissible from primary)
   const wtQueue = await executeSimTool("queue", {
     cwd: wt,
     name: "Queued from linked worktree",
@@ -993,21 +1061,29 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   assert.equal(Boolean(wtQueue.isError), false, wtQueue.text);
   assert.equal(fs.existsSync(path.join(primary, ".sim", "queue.json")), true);
   assert.equal(fs.existsSync(path.join(wt, ".sim", "queue.json")), false);
-  assert.ok((await executeSimTool("summary", { cwd: primary })).text.includes("Queued from linked worktree"));
+  assert.equal((await executeSimTool("summary", { cwd: primary })).text.includes("Queued from linked worktree"), false);
+  assert.ok(
+    (await executeSimTool("summary", { cwd: primary, include_queue: true })).text.includes(
+      "Queued from linked worktree",
+    ),
+  );
   assert.equal(Boolean((await executeSimTool("promote", { cwd: primary, id: "Q1", dismiss: true })).isError), false);
 
-  // 2. Local mode: even when linked worktree has NO .sim/ directory at all, summary & log still work!
+  // 2. Local mode: even when linked worktree has NO .sim/ directory at all, summary & queue still work!
   fs.rmSync(path.join(wt, ".sim"), { recursive: true, force: true });
   const localSummary = await executeSimTool("summary", { cwd: wt });
   assert.equal(Boolean(localSummary.isError), false, localSummary.text);
   assert.ok(localSummary.text.includes("Worktree discovery"));
-  const localLog = await executeSimTool("log", {
+  const localQueue = await executeSimTool("queue", {
     cwd: wt,
-    name: "Local mode worktree log",
-    what: "Logged with no local .sim dir",
+    name: "Local mode worktree queue",
+    what: "Queued with no local .sim dir",
     observed: "Resolved to primary",
     verdict: "fixed",
   });
-  assert.equal(Boolean(localLog.isError), false, localLog.text);
+  assert.equal(Boolean(localQueue.isError), false, localQueue.text);
+  assert.equal(fs.existsSync(path.join(wt, ".sim")), false, "linked worktree must not create a local .sim/");
+  const localPromote = await executeSimTool("promote", { cwd: primary, id: "Q1" });
+  assert.equal(Boolean(localPromote.isError), false, localPromote.text);
   assert.equal(fs.existsSync(path.join(wt, ".sim")), false, "linked worktree must not create a local .sim/");
 });

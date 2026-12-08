@@ -37,7 +37,7 @@ function proseOutsideBlock(project: string): string {
   return text.slice(0, start) + text.slice(end);
 }
 
-function logArgs(
+function queueArgs(
   opts: {
     name?: string;
     pid?: string;
@@ -50,7 +50,7 @@ function logArgs(
   } = {},
 ): string[] {
   const i = opts.i ?? 0;
-  const args = ["log"];
+  const args = ["queue"];
   if (opts.pid) {
     args.push("--id", opts.pid);
   } else {
@@ -69,6 +69,29 @@ function logArgs(
   }
   if (opts.more) args.push(...opts.more);
   return args;
+}
+
+function recordAttempt(
+  project: string | null,
+  opts: {
+    name?: string;
+    pid?: string;
+    verdict?: string;
+    i?: number;
+    what?: string;
+    predicted?: string;
+    observed?: string;
+    more?: string[];
+    reopen?: boolean;
+  } = {},
+  runOpts: { cwd?: string; env?: Record<string, string | undefined> } = {},
+) {
+  const queued = assertOk(runCliSync(project, queueArgs(opts), runOpts));
+  const match = queued.stdout.match(/Queued (Q\d+)/);
+  assert.ok(match, `expected Queued Q# in output, got: ${queued.stdout}`);
+  const promoteArgs = ["promote", match[1]];
+  if (opts.reopen) promoteArgs.push("--reopen");
+  return assertOk(runCliSync(project, promoteArgs, runOpts));
 }
 
 test("AGENTS.md stays byte-identical with zero mtime change across all writes and tool changes", (t) => {
@@ -103,11 +126,15 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
     }
   };
 
-  // 1. sim log (create + update)
-  const l1 = assertOk(runCliSync(p, logArgs({ name: "Cache invalidation bug", i: 1 })));
-  assertAgentsUntouched("sim log (create P1)", l1.stdout);
-  const l2 = assertOk(runCliSync(p, logArgs({ pid: "P1", verdict: "partial", i: 2 })));
-  assertAgentsUntouched("sim log (update P1)", l2.stdout);
+  // 1. sim queue + sim promote (create + update)
+  const q1 = assertOk(runCliSync(p, queueArgs({ name: "Cache invalidation bug", i: 1 })));
+  assertAgentsUntouched("sim queue (create P1)", q1.stdout);
+  const p1 = assertOk(runCliSync(p, ["promote", "Q1"]));
+  assertAgentsUntouched("sim promote (create P1)", p1.stdout);
+  const q2 = assertOk(runCliSync(p, queueArgs({ pid: "P1", verdict: "partial", i: 2 })));
+  assertAgentsUntouched("sim queue (update P1)", q2.stdout);
+  const p2 = assertOk(runCliSync(p, ["promote", "Q1"]));
+  assertAgentsUntouched("sim promote (update P1)", p2.stdout);
 
   // 2. sim archive / sim archive --unarchive
   const arch = assertOk(runCliSync(p, ["archive", "P1"]));
@@ -116,7 +143,7 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
   assertAgentsUntouched("sim archive --unarchive", unarch.stdout);
 
   // 3. sim consolidate (non-destructive)
-  assertOk(runCliSync(p, logArgs({ name: "Duplicate cache bug", i: 3 })));
+  recordAttempt(p, { name: "Duplicate cache bug", i: 3 });
   const consolidated = assertOk(
     runCliSync(p, ["consolidate", "P1", "P2", "--name", "Cache invalidation root cause"]),
   );
@@ -190,8 +217,8 @@ test("sync preserves bytes and mtime across CRLF AGENTS.md, peer GEMINI.md, and 
     assert.equal(fs.statSync(geminiPath).ino, geminiBefore.st.ino, `GEMINI.md inode changed after ${step}`);
   };
 
-  assertOk(runCliSync(p, logArgs({ name: "CRLF peer invariance bug", i: 1 })));
-  assertAllUntouched("sim log");
+  recordAttempt(p, { name: "CRLF peer invariance bug", i: 1 });
+  assertAllUntouched("sim queue + sim promote");
 
   makeTool(p, "probe.sh", "#!/bin/sh\necho ok\n");
   makeSkill(p, "probe", "Probe helper");
@@ -205,7 +232,7 @@ test("sync preserves bytes and mtime across CRLF AGENTS.md, peer GEMINI.md, and 
   assertAllUntouched("sim init");
 });
 
-test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools -> archive/reopen -> re-init", (t) => {
+test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -> tools -> archive/reopen -> re-init", (t) => {
   const p = makeTempDir();
   t.after(() => rmDir(p));
   copyToyProject(p);
@@ -218,51 +245,41 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
   assert.ok(blockOf(p).includes("1. Call `summary` (`sim summary`) at task start and after compaction."));
   assert.ok(summaryOf(p).includes("(none yet"));
 
-  // log falsified attempt: reverted defaults to true without passing --reverted
-  const firstLog = assertOk(
-    runCliSync(
-      p,
-      logArgs({
-        name: "Reflection pass output inverted and dark on case_04",
-        i: 1,
-        what: "Flipped projection Y suspecting missing Vulkan viewport Y-flip",
-        predicted: "Reflections match reference orientation",
-        more: [
-          "--files",
-          "src/app.py",
-          "--evidence",
-          "captures/p1_a1_diff.png",
-          "--tags",
-          "vulkan",
-          "reflections",
-          "--harness",
-          "dsh",
-          "--model",
-          "deepseek-v4.1-flash-1017",
-        ],
-      }),
-    ),
-  );
-  assert.ok(firstLog.stdout.includes("Created P1: attempt 1 falsified (reverted)"));
+  // queue + promote falsified attempt: reverted defaults to true without passing --reverted
+  const firstPromo = recordAttempt(p, {
+    name: "Reflection pass output inverted and dark on case_04",
+    i: 1,
+    what: "Flipped projection Y suspecting missing Vulkan viewport Y-flip",
+    predicted: "Reflections match reference orientation",
+    more: [
+      "--files",
+      "src/app.py",
+      "--evidence",
+      "captures/p1_a1_diff.png",
+      "--tags",
+      "vulkan",
+      "reflections",
+      "--harness",
+      "dsh",
+      "--model",
+      "deepseek-v4.1-flash-1017",
+    ],
+  });
+  assert.ok(firstPromo.stdout.includes("Promoted Q1 -> Created P1: attempt 1 falsified (reverted)"));
 
   // falsified with --no-reverted keeps reverted: false
-  const dup = assertOk(
-    runCliSync(
-      p,
-      logArgs({
-        name: "reflection pass output INVERTED and dark on case_04!",
-        i: 2,
-        what: "Added reflection draw counter for diagnostics",
-        more: ["--no-reverted"],
-      }),
-    ),
-  );
-  assert.ok(dup.stdout.includes("Updated P1: attempt 2 falsified"));
+  const dup = recordAttempt(p, {
+    name: "reflection pass output INVERTED and dark on case_04!",
+    i: 2,
+    what: "Added reflection draw counter for diagnostics",
+    more: ["--no-reverted"],
+  });
+  assert.ok(dup.stdout.includes("Promoted Q1 -> Updated P1: attempt 2 falsified"));
   assert.equal(dup.stdout.includes("(reverted)"), false);
 
   // Passing both --reverted and --no-reverted fails cleanly
   assert.equal(
-    runCliSync(p, logArgs({ pid: "P1", i: 99, more: ["--reverted", "--no-reverted"] })).status,
+    runCliSync(p, queueArgs({ pid: "P1", i: 99, more: ["--reverted", "--no-reverted"] })).status,
     2,
   );
 
@@ -278,25 +295,25 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
   assert.ok(s.includes("`captures/p1_a1_diff.png`"));
   assert.equal(proseOutsideBlock(p).trimEnd(), FIXTURE_PROSE.trimEnd());
 
-  const show = assertOk(runCliSync(p, ["show", "p1"])).stdout;
+  const show = assertOk(runCliSync(p, ["find", "--id", "p1"])).stdout;
   assert.ok(show.includes("#1 falsified (reverted)"));
   assert.ok(show.includes("#2 falsified —"));
   assert.ok(show.includes("predicted: Reflections match reference orientation"));
   assert.ok(show.includes("harness=dsh model=deepseek-v4.1-flash-1017"));
   assert.ok(show.includes("evidence: captures/p1_a1_diff.png"));
 
+  // Combining --id with search filters fails cleanly
+  assert.equal(runCliSync(p, ["find", "--id", "P1", "reflection"]).status, 2);
+  assert.equal(runCliSync(p, ["find", "--id", "P1", "--tag", "vulkan"]).status, 2);
+  assert.equal(runCliSync(p, ["find", "--id", "P1", "--verdict", "falsified"]).status, 2);
+
   // Over-budget summary switches ALL non-archived problems to 1-line index entries
   for (let i = 2; i <= 25; i++) {
-    assertOk(
-      runCliSync(
-        p,
-        logArgs({
-          name: `Distinct problem ${i}`,
-          i,
-          what: `Approach ${i} ` + "with plenty of supporting detail ".repeat(4),
-        }),
-      ),
-    );
+    recordAttempt(p, {
+      name: `Distinct problem ${i}`,
+      i,
+      what: `Approach ${i} ` + "with plenty of supporting detail ".repeat(4),
+    });
   }
   s = summaryOf(p);
   const ids = Array.from(s.matchAll(/^- \*\*(P\d+)\*\*/gm), (m) => m[1]);
@@ -311,7 +328,7 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
   assert.ok(
     s.includes(
       "- **P1** [vulkan, reflections | 2 falsified]: " +
-        "Reflection pass output inverted and dark on case_04 -> `sim show P1`",
+        "Reflection pass output inverted and dark on case_04 -> `sim find --id P1`",
     ),
   );
 
@@ -321,22 +338,22 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
   assert.ok(byTag.includes("Flipped projection Y"));
   assert.equal(byTag.includes("Distinct problem 2"), false);
 
-  // Multi-ID `sim show` (space-separated text, comma-separated JSON, single-ID JSON preserved)
-  const singleJson = JSON.parse(assertOk(runCliSync(p, ["show", "P1", "--json"])).stdout);
+  // Multi-ID `sim find --id` (repeatable --id text, comma-separated JSON, single-ID JSON preserved)
+  const singleJson = JSON.parse(assertOk(runCliSync(p, ["find", "--id", "P1", "--json"])).stdout);
   assert.equal(Array.isArray(singleJson), false);
   assert.equal(singleJson.id, "P1");
 
-  const multiText = assertOk(runCliSync(p, ["show", "P2", "P1"])).stdout;
+  const multiText = assertOk(runCliSync(p, ["find", "--id", "P2", "--id", "P1"])).stdout;
   assert.ok(multiText.startsWith("P2 Distinct problem 2\n"));
   assert.ok(multiText.includes("\n\nP1 Reflection pass output inverted and dark on case_04\n"));
 
-  const multiJson = JSON.parse(assertOk(runCliSync(p, ["show", "P1,P2", "--json"])).stdout);
+  const multiJson = JSON.parse(assertOk(runCliSync(p, ["find", "--id", "P1,P2", "--json"])).stdout);
   assert.equal(Array.isArray(multiJson), true);
   assert.deepEqual(
     multiJson.map((x: { id: string }) => x.id),
     ["P1", "P2"],
   );
-  assert.equal(runCliSync(p, ["show", ","]).status, 2);
+  assert.equal(runCliSync(p, ["find", "--id", ","]).status, 2);
 
   // Tool gate (verified via check-tools, not duplicated in summary)
   makeTool(p, "capture-frame.py", "#!/usr/bin/env python3\nprint('capture')\n");
@@ -353,20 +370,21 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
   assert.equal(summaryWithTool.includes("tools/capture-frame.py"), false);
   assert.equal(summaryWithTool.includes("UNDOCUMENTED"), false);
 
-  // Archive -> hidden from briefing, log fails without --reopen, succeeds with --reopen
+  // Archive -> hidden from briefing, promote fails without --reopen, succeeds with --reopen
   assertOk(runCliSync(p, ["archive", "P1"]));
   assert.equal(summaryOf(p).includes("**P1**"), false);
   assert.equal(runCliSync(p, ["find", "reflection"]).status, 1);
   const found = assertOk(runCliSync(p, ["find", "reflection", "--include-archived"])).stdout;
   assert.ok(found.startsWith("P1 [archived | vulkan, reflections"));
-  assert.ok(assertOk(runCliSync(p, ["show", "P1"])).stdout.startsWith("P1 [archived]"));
+  assert.ok(assertOk(runCliSync(p, ["find", "--id", "P1"])).stdout.startsWith("P1 [archived]"));
 
-  const blocked = runCliSync(p, logArgs({ pid: "P1", verdict: "regressed", i: 99 }));
+  assertOk(runCliSync(p, queueArgs({ pid: "P1", verdict: "regressed", i: 99 })));
+  const blocked = runCliSync(p, ["promote", "Q1"]);
   assert.equal(blocked.status, 2);
   assert.match(blocked.stderr, /P1 is archived.*--reopen/);
 
-  const reopened = assertOk(runCliSync(p, logArgs({ pid: "P1", verdict: "regressed", i: 99, more: ["--reopen"] })));
-  assert.ok(reopened.stdout.includes("Updated P1 (reopened): attempt 3 regressed"));
+  const reopened = assertOk(runCliSync(p, ["promote", "Q1", "--reopen"]));
+  assert.ok(reopened.stdout.includes("Promoted Q1 -> Updated P1 (reopened): attempt 3 regressed"));
   assert.ok(summaryOf(p).includes("**P1**"));
 
   // Re-archive and explicitly unarchive
@@ -387,54 +405,60 @@ test("consolidate, lineage pointers, env provenance, repeatable list flags, and 
   copyToyProject(p);
   assertOk(runCliSync(p, ["init"]));
 
-  assertOk(
-    runCliSync(
-      null,
-      logArgs({
-        name: "Loader crash",
-        i: 1,
-        more: [
-          "--files",
-          "a.py",
-          "--files",
-          "b.py",
-          "c.py",
-          "--evidence",
-          "e1.png",
-          "--evidence",
-          "e2.png",
-          "--tags",
-          "t1",
-          "--tags",
-          "t2,t3",
-        ],
-      }),
-      { cwd: path.join(p, "src"), env: { SIM_HARNESS: "dsh", SIM_MODEL: "m-9" } },
-    ),
+  recordAttempt(
+    null,
+    {
+      name: "Loader crash",
+      i: 1,
+      more: [
+        "--files",
+        "a.py",
+        "--files",
+        "b.py",
+        "c.py",
+        "--evidence",
+        "e1.png",
+        "--evidence",
+        "e2.png",
+        "--tags",
+        "t1",
+        "--tags",
+        "t2,t3",
+      ],
+    },
+    { cwd: path.join(p, "src"), env: { SIM_HARNESS: "dsh", SIM_MODEL: "m-9" } },
   );
-  assertOk(runCliSync(p, logArgs({ name: "Crash in loader on start", i: 2 })));
+  recordAttempt(p, { name: "Crash in loader on start", i: 2 });
   const consolidated = assertOk(
     runCliSync(p, ["consolidate", "P1", "P2", "--name", "Startup loader race", "--tags", "startup"]),
   );
   assert.ok(consolidated.stdout.includes("Consolidated P1, P2 -> P3 (2 attempts); archived P1, P2"));
 
-  // Logging against archived source P2 fails with pointer to P3; logging against P3 succeeds
-  const blockedP2 = runCliSync(p, logArgs({ pid: "P2", verdict: "fixed", i: 3 }));
+  // Promoting against archived source P2 fails with pointer to P3; promoting against P3 succeeds
+  assertOk(runCliSync(p, queueArgs({ pid: "P2", verdict: "fixed", i: 3 })));
+  const blockedP2 = runCliSync(p, ["promote", "Q1"]);
   assert.equal(blockedP2.status, 2);
   assert.match(blockedP2.stderr, /P2 is archived \(superseded by P3\)/);
+  assertOk(runCliSync(p, ["promote", "Q1", "--dismiss"]));
 
-  const onP3 = assertOk(runCliSync(p, logArgs({ pid: "P3", verdict: "fixed", i: 3 })));
-  assert.ok(onP3.stdout.includes("Updated P3: attempt 3 fixed"));
-  assert.ok(assertOk(runCliSync(p, ["show", "P2"])).stdout.startsWith("P2 [archived -> P3] Crash in loader on start\nsuperseded by: P3"));
+  const onP3 = recordAttempt(p, { pid: "P3", verdict: "fixed", i: 3 });
+  assert.ok(onP3.stdout.includes("Promoted Q1 -> Updated P3: attempt 3 fixed"));
+  assert.ok(
+    assertOk(runCliSync(p, ["find", "--id", "P2"])).stdout.startsWith(
+      "P2 [archived -> P3] Crash in loader on start\nsuperseded by: P3",
+    ),
+  );
 
-  // Multi-ID show deduplicates repeated IDs while preserving order
-  assertOk(runCliSync(p, logArgs({ name: "Separate renderer crash", i: 4 })));
-  const dedupText = assertOk(runCliSync(p, ["show", "P3", "P3", "P4"])).stdout;
+  // Multi-ID find --id deduplicates repeated IDs while preserving order
+  recordAttempt(p, { name: "Separate renderer crash", i: 4 });
+  const dedupText = assertOk(runCliSync(p, ["find", "--id", "P3", "--id", "P3", "--id", "P4"])).stdout;
   assert.ok(dedupText.startsWith("P3 Startup loader race\nsupersedes: P1, P2\n"));
   assert.equal(dedupText.split("P3 Startup loader race").length - 1, 1);
   assert.ok(dedupText.includes("\n\nP4 Separate renderer crash\n"));
 
-  const dedupMultiJson = JSON.parse(assertOk(runCliSync(p, ["show", "P3,P3", "P4", "--json"])).stdout);
+  const dedupMultiJson = JSON.parse(
+    assertOk(runCliSync(p, ["find", "--id", "P3,P3", "--id", "P4", "--json"])).stdout,
+  );
   assert.deepEqual(
     dedupMultiJson.map((x: { id: string }) => x.id),
     ["P3", "P4"],
@@ -458,9 +482,7 @@ test("sim summary pulls all problems while AGENTS.md stays static, and oversized
   assertOk(runCliSync(p, ["init"]));
 
   for (let i = 1; i <= 20; i++) {
-    assertOk(
-      runCliSync(p, logArgs({ name: `Tracked problem ${i}`, i, what: `Approach ${i} ` + "detail ".repeat(20) })),
-    );
+    recordAttempt(p, { name: `Tracked problem ${i}`, i, what: `Approach ${i} ` + "detail ".repeat(20) });
   }
   const b = blockOf(p);
   assert.ok(b.includes("1. Call `summary` (`sim summary`) at task start and after compaction.") && !/- \*\*P\d+\*\*/.test(b));
@@ -470,25 +492,25 @@ test("sim summary pulls all problems while AGENTS.md stays static, and oversized
   assert.equal(ids.length, 20);
   assert.equal(summary.includes("Call `summary` (`sim summary`) at task start"), false);
 
-  // Oversized AGENTS.md warns on init, while log leaves AGENTS.md untouched
+  // Oversized AGENTS.md warns on init, while queue/promote leaves AGENTS.md untouched
   const agents = path.join(p, "AGENTS.md");
   fs.appendFileSync(agents, "\n## Huge appendix\n\n" + "lorem ipsum ".repeat(2600), "utf8");
   const syncRes = assertOk(runCliSync(p, ["init"]));
   assert.ok(syncRes.stdout.includes("sync: AGENTS.md (unchanged)"));
   assert.ok(syncRes.stderr.includes("warning: AGENTS.md is ") && syncRes.stderr.includes("> 24 KB"));
-  const logRes = assertOk(runCliSync(p, logArgs({ name: "Still recorded", i: 21 })));
-  assert.ok(logRes.stdout.includes("Created P21"));
-  assert.equal(logRes.stderr, "");
+  const promoRes = recordAttempt(p, { name: "Still recorded", i: 21 });
+  assert.ok(promoRes.stdout.includes("Created P21"));
+  assert.equal(promoRes.stderr, "");
 });
 
-test("broken sync target fails sim init without affecting sim log, and reinit preserves ledger", (t) => {
+test("broken sync target fails sim init without affecting sim queue/promote, and reinit preserves ledger", (t) => {
   const p = makeTempDir();
   t.after(() => rmDir(p));
   copyToyProject(p);
   assertOk(runCliSync(p, ["init", "--sync-target", "CLAUDE.md", "--sync-target", "AGENTS.md"]));
   fs.writeFileSync(path.join(p, "CLAUDE.md"), "<!-- SIM:START -->\nhalf\n", "utf8");
 
-  const r = assertOk(runCliSync(p, logArgs({ name: "Saved despite broken target", i: 1 })));
+  const r = recordAttempt(p, { name: "Saved despite broken target", i: 1 });
   assert.ok(r.stdout.includes("Created P1"));
   assert.equal(r.stderr, "");
   assert.equal(runCliSync(p, ["init"]).status, 2);
@@ -633,11 +655,19 @@ test("CLI init emits a non-fatal warning for undocumented tools and no warning w
   assert.equal(docInit.stderr, "");
 });
 
-test("CLI queue -> show Q# -> promote / dismiss lifecycle", (t) => {
+test("CLI queue -> find --id Q# -> promote / dismiss lifecycle (default summary hides queue)", (t) => {
   const p = makeTempDir();
   t.after(() => rmDir(p));
   copyToyProject(p);
   assertOk(runCliSync(p, ["init"]));
+
+  // Removed commands fail cleanly
+  const badLog = runCliSync(p, ["log"]);
+  assert.equal(badLog.status, 2);
+  assert.match(badLog.stderr, /unknown command/);
+  const badShow = runCliSync(p, ["show", "P1"]);
+  assert.equal(badShow.status, 2);
+  assert.match(badShow.stderr, /unknown command/);
 
   // Queue Q1 awaiting feedback and Q2 with local verdict
   const q1 = assertOk(
@@ -672,13 +702,20 @@ test("CLI queue -> show Q# -> promote / dismiss lifecycle", (t) => {
   );
   assert.ok(q2.stdout.includes("Queued Q2 (new: Throwaway noise | falsified)"));
 
-  // summary shows both pending items; show Q1 prints details
-  const sum1 = assertOk(runCliSync(p, ["summary"])).stdout;
-  assert.ok(sum1.includes("### Pending Queue"));
-  assert.ok(sum1.includes("**Q1** [new: Onboarding tone | awaiting feedback]"));
-  assert.ok(sum1.includes("**Q2** [new: Throwaway noise | ✗ falsified]"));
+  // Default summary hides unaccepted queue (workers never see pending queue); find search also excludes queue
+  const defaultSum = assertOk(runCliSync(p, ["summary"])).stdout;
+  assert.equal(defaultSum.includes("### Pending Queue"), false);
+  assert.equal(defaultSum.includes("Q1"), false);
+  assert.equal(defaultSum.includes("Onboarding tone"), false);
+  assert.equal(runCliSync(p, ["find", "Onboarding"]).status, 1);
 
-  const showQ1 = assertOk(runCliSync(p, ["show", "Q1"])).stdout;
+  // summary --include-queue shows both pending items; find --id Q1 prints full details
+  const sumWithQueue = assertOk(runCliSync(p, ["summary", "--include-queue"])).stdout;
+  assert.ok(sumWithQueue.includes("### Pending Queue"));
+  assert.ok(sumWithQueue.includes("**Q1** [new: Onboarding tone | awaiting feedback]"));
+  assert.ok(sumWithQueue.includes("**Q2** [new: Throwaway noise | ✗ falsified]"));
+
+  const showQ1 = assertOk(runCliSync(p, ["find", "--id", "Q1"])).stdout;
   assert.ok(showQ1.includes("Q1 [queued | awaiting feedback] Onboarding tone"));
   assert.ok(showQ1.includes("predicted: Feels collaborative instead of a form"));
 
@@ -694,7 +731,7 @@ test("CLI queue -> show Q# -> promote / dismiss lifecycle", (t) => {
   assert.equal(dismissed.stdout.trim(), "Dismissed Q2");
   assert.equal(fs.existsSync(path.join(p, ".sim", "queue.json")), false);
 
-  const sum2 = assertOk(runCliSync(p, ["summary"])).stdout;
+  const sum2 = assertOk(runCliSync(p, ["summary", "--include-queue"])).stdout;
   assert.equal(sum2.includes("### Pending Queue"), false);
   assert.ok(sum2.includes("**P1** [ux | 1 fixed]: Onboarding tone"));
   assert.equal(sum2.includes("Throwaway noise"), false);

@@ -54,12 +54,10 @@ import { checkTools, dismissSkillDraft, formatToolReport } from "./tool-gate.js"
 
 export const SIM_TOOL_NAMES = [
   "summary",
-  "show",
   "find",
   "check_tools",
   "queue",
   "promote",
-  "log",
   "archive",
   "consolidate",
   "init",
@@ -69,7 +67,6 @@ export type SimToolName = (typeof SIM_TOOL_NAMES)[number];
 
 export const READ_ONLY_SIM_TOOLS: ReadonlySet<SimToolName> = new Set([
   "summary",
-  "show",
   "find",
   "check_tools",
 ]);
@@ -96,8 +93,8 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "summary",
     description:
-      "Pull the SIM experiment briefing (full entries within budget, or a 1-line index when over budget). " +
-      "Call at task start and after compaction.",
+      "Pull the SIM experiment briefing of accepted entries (full within budget, or a 1-line index when over budget). " +
+      "Call at task start and after compaction. Pending Q# queue items are hidden by default; coordinators pass include_queue=true to review them.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -109,13 +106,19 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           description: "Filter briefing to problems carrying all specified tags (case-insensitive).",
         },
         budget: { type: "integer", description: "Char budget override before switching to a 1-line index." },
+        include_queue: {
+          type: "boolean",
+          description: "Coordinator option: include pending Q# queue entries awaiting review or feedback (default false).",
+        },
       },
       required: ["cwd"],
     },
   },
   {
-    name: "show",
-    description: "Show full attempt history, files, evidence paths, and provenance for one or more problem (P#) or queued (Q#) IDs.",
+    name: "find",
+    description:
+      "Search accepted SIM problems and attempts, OR pass id (P# or Q#, or comma-separated e.g. \"P1,P3\") " +
+      "for exact full details (attempt history, files, evidence paths, provenance, and lineage).",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -123,21 +126,9 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         cwd: CWD_PROP,
         id: {
           type: "string",
-          description: 'Problem or queue ID (P# or Q#), or comma-separated IDs (e.g. "P1,Q1").',
+          description:
+            'Exact problem or queue ID (P# or Q#), or comma-separated IDs (e.g. "P1,P3") returning full details. Cannot be combined with query/tags/verdicts.',
         },
-        json: { type: "boolean", description: "Return JSON output." },
-      },
-      required: ["cwd", "id"],
-    },
-  },
-  {
-    name: "find",
-    description: "Search SIM problems and attempts across active and archived history.",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        cwd: CWD_PROP,
         query: { type: "string", description: "Space-separated search terms (all terms must match)." },
         tags: {
           type: "array",
@@ -149,7 +140,7 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           items: { type: "string", enum: [...VERDICTS] },
           description: "Filter to attempts matching any of these verdicts.",
         },
-        include_archived: { type: "boolean", description: "Include archived problems." },
+        include_archived: { type: "boolean", description: "Include archived problems in search results." },
         json: { type: "boolean", description: "Return JSON output." },
       },
       required: ["cwd"],
@@ -176,8 +167,8 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "queue",
     description:
-      "Queue a candidate SIM attempt (Q#) for coordinator review or delayed feedback. Workers always use queue instead of log; " +
-      "coordinator/solo agents also use queue when awaiting delayed feedback (omit observed/verdict until feedback arrives). " +
+      "Queue a candidate SIM attempt (Q#) for coordinator review or delayed feedback. All new attempts enter via queue " +
+      "(omit observed/verdict if awaiting delayed feedback) and are later accepted into .sim/ledger.json or dismissed via promote. " +
       "Pass either id (existing P#) or name (not both).",
     inputSchema: {
       type: "object",
@@ -243,48 +234,6 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         json: { type: "boolean", description: "For skill promotion: return JSON output." },
       },
       required: ["cwd"],
-    },
-  },
-  {
-    name: "log",
-    description:
-      "Coordinator (or solo agent) tool: directly record one substantive, immediately verified attempt and its observed outcome. " +
-      "Workers use queue instead. Pass either id or name (not both); name reuses a case/punctuation-normalized match on active problems or creates a new P#. " +
-      "falsified defaults reverted=true (other verdicts including regressed default reverted=false); pass reopen=true to log against an archived problem.",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        cwd: CWD_PROP,
-        id: { type: "string", description: "Existing problem ID (P#). Pass either id or name (not both)." },
-        name: {
-          type: "string",
-          description: "Problem title (reuses case/punctuation-normalized match or creates P#). Pass either id or name (not both).",
-        },
-        what: { type: "string", description: "What was tried and why (1-2 sentences)." },
-        observed: { type: "string", description: "Actual observed outcome (1-2 sentences)." },
-        verdict: { type: "string", enum: [...VERDICTS], description: "Evaluated outcome." },
-        predicted: { type: "string", description: "Optional predicted outcome." },
-        reverted: {
-          type: "boolean",
-          description: "Whether changes were reverted (default: true for falsified; false for partial, fixed, and regressed).",
-        },
-        reopen: { type: "boolean", description: "Unarchive an archived problem when logging against it." },
-        files: { type: "array", items: { type: "string" }, description: "Repo-relative modified or inspected file paths." },
-        evidence: {
-          type: "array",
-          items: { type: "string" },
-          description: "Repo-relative paths to logs, diffs, or captures (or commit refs for historical backfills).",
-        },
-        tags: { type: "array", items: { type: "string" }, description: "Tags to append to the problem." },
-        harness: { type: "string", description: "Optional harness audit tag (falls back to SIM_HARNESS env var)." },
-        model: { type: "string", description: "Optional model audit tag (falls back to SIM_MODEL env var)." },
-        timestamp: {
-          type: "string",
-          description: "Optional ISO-8601 timestamp (e.g. 2025-05-01T12:00:00Z) for backdating a historical attempt.",
-        },
-      },
-      required: ["cwd", "what", "observed", "verdict"],
     },
   },
   {
@@ -612,10 +561,10 @@ export async function executeSimTool(
         const root = requireProjectRoot(cwd);
         const tags = asOptionalStringArray(rawArgs, "tags") ?? [];
         const budget = asOptionalInt(rawArgs, "budget");
+        const includeQueue = asOptionalBoolean(rawArgs, "include_queue") ?? false;
         const cfg = loadConfig(root);
         const ledger = loadLedger(root);
-        const queue = loadQueue(root);
-        const pendingLines = renderQueueSummary(queue);
+        const pendingLines = includeQueue ? renderQueueSummary(loadQueue(root)) : [];
         return { text: renderSummary(ledger, cfg, { tags, budget, pendingLines }).trimEnd() };
       }
 
@@ -802,105 +751,53 @@ export async function executeSimTool(
         return { text: formatToolReport(report), isError };
       }
 
-      case "log": {
-        const root = requireProjectRoot(cwd);
-        const rawPid = asOptionalString(rawArgs, "id");
-        const rawName = asOptionalString(rawArgs, "name");
-        const pid = rawPid && rawPid.trim() ? rawPid : undefined;
-        const name = rawName && rawName.trim() ? rawName : undefined;
-        const what = asRequiredString(rawArgs, "what");
-        const observed = asRequiredString(rawArgs, "observed");
-        const verdict = asRequiredString(rawArgs, "verdict");
-        const predicted = asOptionalString(rawArgs, "predicted");
-        const reverted = asOptionalBoolean(rawArgs, "reverted");
-        const reopen = asOptionalBoolean(rawArgs, "reopen") ?? false;
-        const files = asOptionalStringArray(rawArgs, "files") ?? [];
-        const evidence = asOptionalStringArray(rawArgs, "evidence") ?? [];
-        const tags = asOptionalStringArray(rawArgs, "tags") ?? [];
-        const harness = asOptionalString(rawArgs, "harness") ?? env.SIM_HARNESS ?? "";
-        const model = asOptionalString(rawArgs, "model") ?? env.SIM_MODEL ?? "";
-        const timestamp = asOptionalString(rawArgs, "timestamp");
-
-        const lines = await withProjectLock(root, () => {
-          const ledger = loadLedger(root);
-          const res = logAttempt(ledger, {
-            pid,
-            name,
-            what,
-            predicted,
-            observed,
-            verdict,
-            reopen,
-            reverted,
-            files,
-            evidence,
-            tags,
-            harness,
-            model,
-            timestamp,
-          });
-          saveLedger(root, ledger);
-          const out: string[] = [];
-          const reopenedNote = res.reopened ? " (reopened)" : "";
-          const revertedNote = res.attempt.reverted ? " (reverted)" : "";
-          const verb = res.created ? "Created" : "Updated";
-          out.push(
-            `${verb} ${res.problem.id}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`,
-          );
-          for (const w of res.warnings) {
-            out.push(`warning: ${w}`);
-          }
-          return out;
-        });
-        return { text: lines.join("\n") };
-      }
-
-      case "show": {
-        const root = requireProjectRoot(cwd);
-        const rawId = asRequiredString(rawArgs, "id");
-        const asJson = asOptionalBoolean(rawArgs, "json") ?? false;
-        const tokens = rawId
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean);
-        if (tokens.length === 0) {
-          throw new SimError("'id' must contain at least one problem or queue ID");
-        }
-        const ledger = loadLedger(root);
-        const queue = loadQueue(root);
-        const seen = new Set<string>();
-        const jsonItems: unknown[] = [];
-        const textBlocks: string[] = [];
-        for (const tok of tokens) {
-          if (isQueueId(tok)) {
-            const item = getQueueItem(queue, tok);
-            if (seen.has(item.id)) continue;
-            seen.add(item.id);
-            jsonItems.push(item);
-            textBlocks.push(renderQueueShow(item));
-          } else {
-            const problem = getProblem(ledger, tok);
-            if (seen.has(problem.id)) continue;
-            seen.add(problem.id);
-            jsonItems.push(problem);
-            textBlocks.push(renderShow(ledger, problem));
-          }
-        }
-        if (asJson) {
-          const out = tokens.length === 1 ? jsonItems[0] : jsonItems;
-          return { text: JSON.stringify(out, null, 2) };
-        }
-        return { text: textBlocks.join("\n").trimEnd() };
-      }
-
       case "find": {
         const root = requireProjectRoot(cwd);
+        const rawId = asOptionalString(rawArgs, "id");
         const query = asOptionalString(rawArgs, "query") ?? "";
         const tags = asOptionalStringArray(rawArgs, "tags") ?? [];
         const verdicts = [...(asOptionalStringArray(rawArgs, "verdicts") ?? [])];
         const includeArchived = asOptionalBoolean(rawArgs, "include_archived") ?? false;
         const asJson = asOptionalBoolean(rawArgs, "json") ?? false;
         const ledger = loadLedger(root);
+
+        if (rawId !== undefined) {
+          if (query.trim() || tags.length > 0 || verdicts.length > 0) {
+            throw new SimError("cannot combine 'id' lookup with 'query', 'tags', or 'verdicts'");
+          }
+          const tokens = rawId
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+          if (tokens.length === 0) {
+            throw new SimError("'id' must contain at least one problem or queue ID");
+          }
+          const queue = loadQueue(root);
+          const seen = new Set<string>();
+          const jsonItems: unknown[] = [];
+          const textBlocks: string[] = [];
+          for (const tok of tokens) {
+            if (isQueueId(tok)) {
+              const item = getQueueItem(queue, tok);
+              if (seen.has(item.id)) continue;
+              seen.add(item.id);
+              jsonItems.push(item);
+              textBlocks.push(renderQueueShow(item));
+            } else {
+              const problem = getProblem(ledger, tok);
+              if (seen.has(problem.id)) continue;
+              seen.add(problem.id);
+              jsonItems.push(problem);
+              textBlocks.push(renderShow(ledger, problem));
+            }
+          }
+          if (asJson) {
+            const out = tokens.length === 1 ? jsonItems[0] : jsonItems;
+            return { text: JSON.stringify(out, null, 2) };
+          }
+          return { text: textBlocks.join("\n").trimEnd() };
+        }
+
         const results = find(ledger, query, { tags, verdicts, includeArchived });
         if (asJson) {
           return {

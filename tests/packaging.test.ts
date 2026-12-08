@@ -117,11 +117,12 @@ test("skills/sim/SKILL.md validates and stays focused on /sim onboarding", () =>
       body.includes("**Apply:**") &&
       body.includes("**Verify:**"),
   );
-  assert.ok(body.includes("`log`") && body.includes("`timestamp`") && body.includes("`consolidate`") && body.includes("`archive`"));
+  assert.ok(body.includes("`queue`") && body.includes("`timestamp`") && body.includes("`consolidate`") && body.includes("`archive`"));
   assert.ok(
     body.includes(".sim/skill-drafts/<stem>.md") &&
       body.includes("`promote`") &&
       body.includes("`skills: true`") &&
+      body.includes("`include_queue: true`") &&
       body.includes("`install_git_hook: true`"),
   );
 
@@ -154,7 +155,7 @@ function assertBooleanAdditionalProperties(node: unknown, schemaPath: string): v
   }
 }
 
-test("Cordis/DSH apply() registers SkillProvider and 10 native sim_* tools without shadowing /sim", async (t) => {
+test("Cordis/DSH apply() registers SkillProvider and 8 native sim_* tools without shadowing /sim", async (t) => {
   assert.equal(pluginName, "sim-harness");
   assert.deepEqual([...inject], ["skills", "tools"]);
   assert.equal(BUNDLED_SKILL_RANK, 600);
@@ -196,7 +197,7 @@ test("Cordis/DSH apply() registers SkillProvider and 10 native sim_* tools witho
   } as Parameters<typeof apply>[0]);
 
   assert.equal(registeredProviders.length, 1);
-  assert.equal(registeredTools.length, 10);
+  assert.equal(registeredTools.length, 8);
   // Never register on ctx.commands so `/sim` always invokes the `/sim` skill.
   assert.equal(registeredCommands.length, 0);
 
@@ -225,19 +226,17 @@ test("Cordis/DSH apply() registers SkillProvider and 10 native sim_* tools witho
     registeredTools.map((tool) => tool.name),
     [
       "sim_summary",
-      "sim_show",
       "sim_find",
       "sim_check_tools",
       "sim_queue",
       "sim_promote",
-      "sim_log",
       "sim_archive",
       "sim_consolidate",
       "sim_init",
     ],
   );
 
-  const readOnlyNames = new Set(["sim_summary", "sim_show", "sim_find", "sim_check_tools"]);
+  const readOnlyNames = new Set(["sim_summary", "sim_find", "sim_check_tools"]);
   for (const tool of registeredTools) {
     assert.deepEqual(tool.output.schema, { type: "string" });
     assert.deepEqual(tool.output.render({}, "hello"), [{ type: "text", text: "hello" }]);
@@ -251,7 +250,7 @@ test("Cordis/DSH apply() registers SkillProvider and 10 native sim_* tools witho
   const initOut = await byName.get("sim_init")!.execute({}, { agent: { session: fakeSession } });
   assert.ok(initOut.includes("Initialized sim-harness"), initOut);
 
-  const logOut = await byName.get("sim_log")!.execute(
+  const queueOut = await byName.get("sim_queue")!.execute(
     {
       name: "DSH tool bug",
       what: "Tested via DSH ctx.tools",
@@ -260,7 +259,10 @@ test("Cordis/DSH apply() registers SkillProvider and 10 native sim_* tools witho
     },
     { agent: { session: fakeSession } },
   );
-  assert.ok(logOut.includes("Created P1: attempt 1 falsified (reverted)"));
+  assert.ok(queueOut.includes("Queued Q1"));
+
+  const promoOut = await byName.get("sim_promote")!.execute({ id: "Q1" }, { agent: { session: fakeSession } });
+  assert.ok(promoOut.includes("Promoted Q1 -> Created P1: attempt 1 falsified (reverted)"));
 
   const summaryOut = await byName.get("sim_summary")!.execute({}, { agent: { session: fakeSession } });
   assert.ok(summaryOut.includes("DSH tool bug"));

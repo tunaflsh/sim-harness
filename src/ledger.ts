@@ -31,7 +31,7 @@ export const PULL_RULE = "1. Call `summary` (`sim summary`) at task start and af
 export const SUMMARY_RULES = [
   "How to use these entries:",
   "1. Treat entries as prior experience, not rigid rules.",
-  "2. Check an entry's context via `show` for files, evidence, harness, and model before relying on or overriding it.",
+  "2. Check an entry's context via `find` (`id`) for files, evidence, harness, and model before relying on or overriding it.",
   "3. Start from an existing problem when it explains the current failure; open a new problem only when existing entries do not.",
   "4. Revisit a `falsified` attempt only when new evidence or changed code or context justifies it.",
   "5. Revise, replace, or override a `fixed` change when new evidence warrants it, and record the new outcome.",
@@ -783,7 +783,7 @@ export function renderExpanded(problem: Problem): string[] {
 }
 
 export function renderIndex(problem: Problem): string {
-  return `- **${problem.id}** [${headerBracket(problem)}]: ${brief(problem.name)}${supersedesSuffix(problem)} -> \`sim show ${problem.id}\``;
+  return `- **${problem.id}** [${headerBracket(problem)}]: ${brief(problem.name)}${supersedesSuffix(problem)} -> \`sim find --id ${problem.id}\``;
 }
 
 function buildPointerRules(cfg: SimConfig): string[] {
@@ -792,15 +792,15 @@ function buildPointerRules(cfg: SimConfig): string[] {
     const sd = brief(cfg.skills_dir || ".agents/skills", 200);
     return [
       PULL_RULE,
-      `2. Workers queue substantive tested or awaiting-feedback attempts via \`queue\` (\`sim queue\`) and draft new or updated tool skills in \`.sim/skill-drafts/<stem>.md\` (matching the script filename stem or tool dir name, with \`name\` and \`description\` frontmatter). Workers do not edit \`${sd}/\` or run \`log\`, \`promote\`, \`archive\`, or \`consolidate\`.`,
+      `2. Queue substantive tested or awaiting-feedback attempts via \`queue\` (\`sim queue\`), and draft new or updated tool skills in \`.sim/skill-drafts/<stem>.md\` (matching the script filename stem or tool dir name, with \`name\` and \`description\` frontmatter).`,
       `3. Check available skills and \`${td}/\` before writing a helper script.`,
-      "4. The coordinator (or solo agent) reviews and accepts or dismisses queued entries and skill drafts via `promote` (`sim promote`), logs directly verified attempts via `log` (`sim log`), and uses `queue` when awaiting delayed feedback.",
+      `4. Workers do not edit \`${sd}/\` or run \`promote\`, \`archive\`, or \`consolidate\`; the coordinator (or solo agent) reviews pending entries via \`summary\` (\`include_queue: true\`) and accepts or dismisses queued entries and skill drafts via \`promote\` (\`sim promote\`) before committing.`,
     ];
   }
   return [
     PULL_RULE,
-    "2. Workers queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`) and do not run `log`, `promote`, `archive`, or `consolidate`.",
-    "3. The coordinator (or solo agent) reviews and accepts or dismisses queued entries via `promote` (`sim promote`), logs directly verified attempts via `log` (`sim log`), and uses `queue` when awaiting delayed feedback.",
+    "2. Queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`).",
+    "3. Workers do not run `promote`, `archive`, or `consolidate`; the coordinator (or solo agent) reviews pending entries via `summary` (`include_queue: true`) and accepts or dismisses queued entries via `promote` (`sim promote`).",
   ];
 }
 
@@ -866,7 +866,7 @@ export function renderSummary(
     const tagList = requestedTags.map((t) => brief(t, 40)).join(", ");
     fullLines.push(`- (no non-archived problems match tags: ${tagList})`);
   } else {
-    fullLines.push("- (none yet — record tested attempts with `log` / `sim log` or `queue` / `sim queue`)");
+    fullLines.push("- (none yet — queue tested attempts with `queue` / `sim queue` and accept via `promote` / `sim promote`)");
   }
   const full = [...fullLines, ...pendingSuffix].join("\n") + "\n";
 
@@ -877,7 +877,7 @@ export function renderSummary(
   const indexLines = [
     ...header,
     INDEX_HEADING,
-    `Note: full output (${full.length} chars) exceeded budget (${budget} chars); showing all ${visible.length} problem(s) as 1-line index entries. Inspect entries with \`show\` (\`sim show P1 P2\`), or filter with \`tags\` / \`find\`.`,
+    `Note: full output (${full.length} chars) exceeded budget (${budget} chars); showing all ${visible.length} problem(s) as 1-line index entries. Inspect entries with \`find\` (\`sim find --id P1,P2\`), or filter with \`tags\` / \`query\`.`,
     ...visible.map((p) => renderIndex(p)),
     ...pendingSuffix,
   ];

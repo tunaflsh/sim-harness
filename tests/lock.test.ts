@@ -6,20 +6,21 @@ import { test } from "node:test";
 
 import { lockPath, SimError, withProjectLock } from "../src/config.js";
 import * as led from "../src/ledger.js";
+import * as q from "../src/queue.js";
 import { END, extractBlock, START } from "../src/sync.js";
 import { assertOk, copyToyProject, makeTempDir, rmDir, runCliAsync, runCliSync } from "./helpers.js";
 
-test("parallel sim log processes do not clobber next_id or ledger.json", async (t) => {
+test("parallel sim queue and sim promote processes do not clobber next_id, queue.json, or ledger.json", async (t) => {
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
   copyToyProject(dir, false);
   assertOk(runCliSync(dir, ["init"]));
 
   const N = 12;
-  const results = await Promise.all(
+  const queued = await Promise.all(
     Array.from({ length: N }, (_, i) =>
       runCliAsync(dir, [
-        "log",
+        "queue",
         "--name",
         `Parallel problem ${i}`,
         "--what",
@@ -32,8 +33,19 @@ test("parallel sim log processes do not clobber next_id or ledger.json", async (
     ),
   );
 
-  for (const r of results) {
+  for (const r of queued) {
     assert.equal(r.status, 0, `parallel worker failed:\nstdout: ${r.stdout}\nstderr: ${r.stderr}`);
+  }
+
+  const queue = q.loadQueue(dir);
+  assert.equal(queue.items.length, N);
+  assert.equal(queue.next_id, N + 1);
+
+  const promoted = await Promise.all(
+    Array.from({ length: N }, (_, i) => runCliAsync(dir, ["promote", `Q${i + 1}`])),
+  );
+  for (const r of promoted) {
+    assert.equal(r.status, 0, `parallel promote failed:\nstdout: ${r.stdout}\nstderr: ${r.stderr}`);
   }
 
   const ledger = led.loadLedger(dir);
@@ -55,14 +67,14 @@ test("parallel sim log processes do not clobber next_id or ledger.json", async (
   assert.equal(fs.existsSync(lockPath(dir)), false);
 });
 
-test("parallel sim log processes updating the same problem preserve every attempt", async (t) => {
+test("parallel sim promote processes updating the same problem preserve every attempt", async (t) => {
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
   copyToyProject(dir, false);
   assertOk(runCliSync(dir, ["init"]));
   assertOk(
     runCliSync(dir, [
-      "log",
+      "queue",
       "--name",
       "Shared contention bug",
       "--what",
@@ -73,12 +85,13 @@ test("parallel sim log processes updating the same problem preserve every attemp
       "falsified",
     ]),
   );
+  assertOk(runCliSync(dir, ["promote", "Q1"]));
 
   const N = 8;
-  const results = await Promise.all(
+  const queued = await Promise.all(
     Array.from({ length: N }, (_, i) =>
       runCliAsync(dir, [
-        "log",
+        "queue",
         "--id",
         "P1",
         "--what",
@@ -89,6 +102,13 @@ test("parallel sim log processes updating the same problem preserve every attemp
         "partial",
       ]),
     ),
+  );
+  for (const r of queued) {
+    assert.equal(r.status, 0, r.stderr);
+  }
+
+  const results = await Promise.all(
+    Array.from({ length: N }, (_, i) => runCliAsync(dir, ["promote", `Q${i + 1}`])),
   );
 
   for (const r of results) {
