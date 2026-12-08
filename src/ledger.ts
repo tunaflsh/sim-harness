@@ -35,7 +35,7 @@ export const SUMMARY_RULES = [
   "4. Revisit a `falsified` attempt only when new evidence or changed code or context justifies it.",
   "5. Revise, replace, or override a `fixed` change when new evidence warrants it, and record the new outcome.",
   "6. Weight entries more heavily when code and conditions still match, and less after major refactors or environment changes.",
-  "7. Merge duplicate problems via `merge` and archive settled ones via `archive` to keep the briefing focused.",
+  "7. Consolidate entries via `consolidate` only when they share a verified root cause or an entry's framing has drifted—not into broad categories; archive standalone entries via `archive` only when settled or obsolete.",
 ];
 
 export interface Attempt {
@@ -62,13 +62,14 @@ export interface Problem {
   updated_at: string;
   attempts: Attempt[];
   aka?: string[];
+  supersedes?: string[];
+  superseded_by?: string;
 }
 
 export interface Ledger {
   version: number;
   project: string;
   next_id: number;
-  aliases: Record<string, string>;
   problems: Problem[];
   [key: string]: unknown;
 }
@@ -96,8 +97,14 @@ export interface LogResult {
   attempt: Attempt;
   created: boolean;
   reopened: boolean;
-  resolvedFrom: string | null;
   warnings: string[];
+}
+
+export interface ConsolidateInput {
+  sources: string[];
+  name: string;
+  tags?: string[];
+  now?: string;
 }
 
 export interface SummaryOptions {
@@ -199,7 +206,6 @@ export function newLedger(project = ""): Ledger {
     version: LEDGER_VERSION,
     project,
     next_id: 1,
-    aliases: {},
     problems: [],
   };
 }
@@ -234,11 +240,6 @@ export function normalizeLedger(data: unknown): Ledger {
     throw new SimError("ledger.json must contain a JSON object");
   }
   const led = newLedger(typeof data.project === "string" ? data.project : String(data.project ?? ""));
-  for (const [k, v] of Object.entries(data)) {
-    if (!(k in led)) {
-      led[k] = v;
-    }
-  }
 
   const version = data.version === undefined ? LEDGER_VERSION : data.version;
   if (!isStrictInt(version) || version < 1 || version > LEDGER_VERSION) {
@@ -248,11 +249,6 @@ export function normalizeLedger(data: unknown): Ledger {
   const rawProblems = data.problems === undefined ? [] : data.problems;
   if (!Array.isArray(rawProblems)) {
     throw new SimError("ledger.json 'problems' must be a list");
-  }
-
-  const rawAliases = data.aliases === undefined ? {} : data.aliases;
-  if (!isPlainObject(rawAliases)) {
-    throw new SimError("ledger.json 'aliases' must be an object");
   }
 
   const clean: Problem[] = [];
@@ -293,6 +289,12 @@ export function normalizeLedger(data: unknown): Ledger {
     if (Array.isArray(raw.aka) && raw.aka.length > 0) {
       prob.aka = raw.aka.map((x) => String(x));
     }
+    if (Array.isArray(raw.supersedes) && raw.supersedes.length > 0) {
+      prob.supersedes = raw.supersedes.map((x) => canonicalId(x));
+    }
+    if (typeof raw.superseded_by === "string" && raw.superseded_by.trim()) {
+      prob.superseded_by = canonicalId(raw.superseded_by);
+    }
     clean.push(prob);
   }
 
@@ -301,20 +303,9 @@ export function normalizeLedger(data: unknown): Ledger {
     throw new SimError("ledger.json contains duplicate problem ids");
   }
 
-  const aliases: Record<string, string> = {};
-  for (const [k, v] of Object.entries(rawAliases)) {
-    aliases[canonicalId(k)] = canonicalId(v);
-  }
-
-  const used = [
-    ...ids.map(idNum),
-    ...Object.keys(aliases).map(idNum),
-    ...Object.values(aliases).map(idNum),
-  ];
-
+  const used = ids.map(idNum);
   const nxt = isStrictInt(data.next_id) ? data.next_id : 1;
   led.problems = clean;
-  led.aliases = aliases;
   led.next_id = Math.max(nxt, 1, ...used.map((u) => u + 1));
   led.version = LEDGER_VERSION;
   return led;
@@ -334,24 +325,12 @@ export function saveLedger(root: string, ledger: Ledger): void {
 
 // --------------------------------------------------------------------------- lookup
 
-export function resolveAliasChain(ledger: Ledger, pid: string): string {
-  let cur = pid;
-  const seen = new Set<string>();
-  const aliases = ledger.aliases ?? {};
-  while (cur in aliases && !seen.has(cur)) {
-    seen.add(cur);
-    cur = aliases[cur];
-  }
-  return cur;
-}
-
 export function resolveId(ledger: Ledger, pid: unknown): string {
   const asked = canonicalId(pid);
-  const cur = resolveAliasChain(ledger, asked);
-  if (!ledger.problems.some((p) => p.id === cur)) {
+  if (!ledger.problems.some((p) => p.id === asked)) {
     throw new SimError(`unknown problem ${asked}`);
   }
-  return cur;
+  return asked;
 }
 
 export function getProblem(ledger: Ledger, pid: unknown): Problem {
@@ -363,23 +342,26 @@ export function getProblem(ledger: Ledger, pid: unknown): Problem {
   return found;
 }
 
+function problemMatchesName(p: Problem, key: string): boolean {
+  return normalizeName(p.name) === key || (p.aka ?? []).some((a) => normalizeName(a) === key);
+}
+
 export function findByName(ledger: Ledger, name: string): Problem | null {
   const key = normalizeName(name);
   if (!key) {
     return null;
   }
+  // Prefer active problems over archived ones, and non-superseded over superseded.
   for (const p of ledger.problems) {
-    if (normalizeName(p.name) === key || (p.aka ?? []).some((a) => normalizeName(a) === key)) {
-      return p;
-    }
+    if (!p.archived && problemMatchesName(p, key)) return p;
+  }
+  for (const p of ledger.problems) {
+    if (p.archived && !p.superseded_by && problemMatchesName(p, key)) return p;
+  }
+  for (const p of ledger.problems) {
+    if (p.archived && p.superseded_by && problemMatchesName(p, key)) return p;
   }
   return null;
-}
-
-export function aliasesOf(ledger: Ledger, pid: string): string[] {
-  return Object.keys(ledger.aliases ?? {})
-    .filter((a) => resolveAliasChain(ledger, a) === pid)
-    .sort((a, b) => idNum(a) - idNum(b));
 }
 
 function touch(problem: Problem, now: string): void {
@@ -446,15 +428,10 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
 
   let created = false;
   let reopened = false;
-  let resolvedFrom: string | null = null;
   let problem: Problem;
 
   if (input.pid !== undefined) {
     problem = getProblem(ledger, input.pid);
-    const asked = canonicalId(input.pid);
-    if (problem.id !== asked) {
-      resolvedFrom = asked;
-    }
   } else {
     const existing = findByName(ledger, input.name!);
     if (existing) {
@@ -478,11 +455,17 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
 
   if (!created && problem.archived) {
     if (!input.reopen) {
+      if (problem.superseded_by) {
+        throw new SimError(
+          `${problem.id} is archived (superseded by ${problem.superseded_by}); log against ${problem.superseded_by} or pass reopen (--reopen / reopen: true)`,
+        );
+      }
       throw new SimError(
         `${problem.id} is archived; pass reopen (--reopen / reopen: true) to log against and unarchive it (or unarchive ${problem.id} first)`,
       );
     }
     problem.archived = false;
+    delete problem.superseded_by;
     reopened = true;
   }
 
@@ -514,7 +497,7 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
   if (!problem.updated_at || now > problem.updated_at) {
     touch(problem, now);
   }
-  return { problem, attempt, created, reopened, resolvedFrom, warnings };
+  return { problem, attempt, created, reopened, warnings };
 }
 
 export function setArchived(
@@ -528,6 +511,9 @@ export function setArchived(
     return { problem, changed: false };
   }
   problem.archived = archived;
+  if (!archived) {
+    delete problem.superseded_by;
+  }
   touch(problem, now || nowIso());
   return { problem, changed: true };
 }
@@ -540,74 +526,113 @@ export function unarchiveProblem(ledger: Ledger, pid: string, now?: string): { p
   return setArchived(ledger, pid, false, now);
 }
 
-export function merge(ledger: Ledger, src: string, dst: string, now?: string): Problem {
-  const ts = now || nowIso();
-  const sId = resolveId(ledger, src);
-  const dId = resolveId(ledger, dst);
-  if (sId === dId) {
-    throw new SimError(`${canonicalId(src)} and ${canonicalId(dst)} are already the same problem (${dId})`);
+/**
+ * Non-destructively generalize or re-scope one or more existing problems into a new active problem.
+ * All source attempts and metadata are merged deterministically; source problems remain intact on
+ * disk, marked `archived: true` with `superseded_by` pointing to the new problem.
+ */
+export function consolidateProblems(ledger: Ledger, input: ConsolidateInput): Problem {
+  const ts = input.now || nowIso();
+  const title = oneLine(input.name);
+  const titleKey = normalizeName(title);
+  if (!title || !titleKey) {
+    throw new SimError("'name' must contain at least one letter or digit");
   }
-  const s = getProblem(ledger, sId);
-  const d = getProblem(ledger, dId);
+  if (!Array.isArray(input.sources) || input.sources.length === 0) {
+    throw new SimError("'sources' must contain at least one problem ID");
+  }
+
+  const sourceIds: string[] = [];
+  const sourceSet = new Set<string>();
+  const sourceProblems: Problem[] = [];
+  for (const raw of input.sources) {
+    const id = resolveId(ledger, raw);
+    if (sourceSet.has(id)) {
+      throw new SimError(`duplicate source problem ${id}`);
+    }
+    const prob = getProblem(ledger, id);
+    if (prob.superseded_by) {
+      throw new SimError(`${prob.id} was already superseded by ${prob.superseded_by}; consolidate ${prob.superseded_by} instead`);
+    }
+    sourceSet.add(id);
+    sourceIds.push(id);
+    sourceProblems.push(prob);
+  }
+
+  for (const p of ledger.problems) {
+    if (!p.archived && !sourceSet.has(p.id) && problemMatchesName(p, titleKey)) {
+      throw new SimError(`name matches existing active problem ${p.id}; include ${p.id} in sources or choose a distinct name`);
+    }
+  }
 
   const tagged: Array<{ ts: string; order: number; attempt: Attempt }> = [];
-  d.attempts.forEach((a, order) => {
-    tagged.push({ ts: a.timestamp || "", order, attempt: { ...a } });
-  });
-  const base = tagged.length;
-  s.attempts.forEach((a, order) => {
-    const moved: Attempt = { ...a };
-    if (!moved.origin) {
-      moved.origin = `${sId}#${a.attempt ?? order + 1}`;
-    }
-    tagged.push({ ts: a.timestamp || "", order: base + order, attempt: moved });
-  });
+  let order = 0;
+  for (const s of sourceProblems) {
+    s.attempts.forEach((a, idx) => {
+      const copied: Attempt = {
+        ...a,
+        files: [...(a.files ?? [])],
+        evidence: [...(a.evidence ?? [])],
+      };
+      if (!copied.origin) {
+        copied.origin = `${s.id}#${a.attempt ?? idx + 1}`;
+      }
+      tagged.push({ ts: copied.timestamp || "", order: order++, attempt: copied });
+    });
+  }
   tagged.sort((a, b) => {
     if (a.ts !== b.ts) return a.ts < b.ts ? -1 : 1;
     return a.order - b.order;
   });
-  d.attempts = tagged.map((entry, idx) => ({ ...entry.attempt, attempt: idx + 1 }));
+  const attempts = tagged.map((entry, idx) => ({ ...entry.attempt, attempt: idx + 1 }));
 
-  for (const t of s.tags) {
-    if (!d.tags.includes(t)) {
-      d.tags.push(t);
+  const tags: string[] = [];
+  for (const s of sourceProblems) {
+    for (const t of s.tags) {
+      if (!tags.includes(t)) tags.push(t);
+    }
+  }
+  for (const t of cleanList(input.tags)) {
+    if (!tags.includes(t)) tags.push(t);
+  }
+
+  const aka: string[] = [];
+  const seenNames = new Set<string>([titleKey]);
+  for (const s of sourceProblems) {
+    for (const n of [s.name, ...(s.aka ?? [])]) {
+      const key = normalizeName(n);
+      if (key && !seenNames.has(key)) {
+        seenNames.add(key);
+        aka.push(n);
+      }
     }
   }
 
-  const aka = d.aka ? [...d.aka] : [];
-  const seenNames = new Set<string>([normalizeName(d.name), ...aka.map(normalizeName)]);
-  for (const n of [s.name, ...(s.aka ?? [])]) {
-    const key = normalizeName(n);
-    if (key && !seenNames.has(key)) {
-      seenNames.add(key);
-      aka.push(n);
-    }
-  }
-  if (aka.length > 0) {
-    d.aka = aka;
-  } else {
-    delete d.aka;
+  const openedCandidates = sourceProblems.map((s) => s.opened_at).filter(Boolean).sort();
+  const openedAt = openedCandidates[0] ?? ts;
+
+  const newId = `P${ledger.next_id}`;
+  ledger.next_id += 1;
+
+  const created: Problem = {
+    id: newId,
+    name: title,
+    archived: false,
+    tags,
+    opened_at: openedAt,
+    updated_at: ts,
+    attempts,
+    supersedes: sourceIds,
+    ...(aka.length > 0 ? { aka } : {}),
+  };
+
+  for (const s of sourceProblems) {
+    s.archived = true;
+    s.superseded_by = newId;
   }
 
-  const opened = [d.opened_at, s.opened_at].filter(Boolean);
-  if (opened.length > 0) {
-    opened.sort();
-    d.opened_at = opened[0];
-  }
-  // Remain unarchived if either problem was unarchived.
-  d.archived = Boolean(s.archived && d.archived);
-  touch(d, ts);
-
-  ledger.problems = ledger.problems.filter((p) => p.id !== sId);
-  const aliases = ledger.aliases ?? {};
-  for (const [k, v] of Object.entries(aliases)) {
-    if (v === sId) {
-      aliases[k] = dId;
-    }
-  }
-  aliases[sId] = dId;
-  ledger.aliases = aliases;
-  return d;
+  ledger.problems.push(created);
+  return created;
 }
 
 // --------------------------------------------------------------------------- search
@@ -626,14 +651,15 @@ function attemptText(a: Attempt): string {
   return parts.join(" ").toLowerCase();
 }
 
-function problemText(ledger: Ledger, p: Problem): string {
+function problemText(p: Problem): string {
   const parts = [
     p.id,
     p.name,
     p.archived ? "archived" : "",
+    p.superseded_by ?? "",
+    ...(p.supersedes ?? []),
     ...(p.aka ?? []),
     ...p.tags,
-    ...aliasesOf(ledger, p.id),
   ];
   return parts.join(" ").toLowerCase();
 }
@@ -674,7 +700,7 @@ export function find(ledger: Ledger, query = "", options: FindOptions = {}): Fin
       if (attempts.length === 0) continue;
     }
 
-    const ptext = problemText(ledger, p);
+    const ptext = problemText(p);
     const atexts = attempts.map(attemptText);
     const haystack = ptext + " " + atexts.join(" ");
     if (!tokens.every((t) => haystack.includes(t))) {
@@ -718,13 +744,18 @@ export function verdictCounts(problem: Problem): string {
 export function headerBracket(problem: Problem): string {
   const parts: string[] = [];
   if (problem.archived) {
-    parts.push("archived");
+    parts.push(problem.superseded_by ? `archived -> ${problem.superseded_by}` : "archived");
   }
   if (problem.tags.length > 0) {
     parts.push(problem.tags.map((t) => brief(t, 40)).join(", "));
   }
   parts.push(verdictCounts(problem));
   return parts.join(" | ");
+}
+
+function supersedesSuffix(problem: Problem): string {
+  if (!problem.supersedes || problem.supersedes.length === 0) return "";
+  return ` (supersedes ${problem.supersedes.join(", ")})`;
 }
 
 function evidenceSuffix(a: Attempt): string {
@@ -734,7 +765,7 @@ function evidenceSuffix(a: Attempt): string {
 }
 
 export function renderExpanded(problem: Problem): string[] {
-  const lines = [`- **${problem.id}** [${headerBracket(problem)}]: ${brief(problem.name)}`];
+  const lines = [`- **${problem.id}** [${headerBracket(problem)}]: ${brief(problem.name)}${supersedesSuffix(problem)}`];
 
   for (const a of problem.attempts) {
     const verdict = a.verdict ?? "?";
@@ -750,7 +781,7 @@ export function renderExpanded(problem: Problem): string[] {
 }
 
 export function renderIndex(problem: Problem): string {
-  return `- **${problem.id}** [${headerBracket(problem)}]: ${brief(problem.name)} -> \`sim show ${problem.id}\``;
+  return `- **${problem.id}** [${headerBracket(problem)}]: ${brief(problem.name)}${supersedesSuffix(problem)} -> \`sim show ${problem.id}\``;
 }
 
 function buildPointerRules(cfg: SimConfig): string[] {
@@ -874,20 +905,21 @@ export function resolveShowIds(
 }
 
 export function renderShowMany(ledger: Ledger, entries: ShowEntry[]): string {
-  return entries
-    .map(({ asked, problem }) => {
-      const prefix = asked !== problem.id ? `(${asked} is an alias of ${problem.id})\n` : "";
-      return prefix + renderShow(ledger, problem);
-    })
-    .join("\n");
+  return entries.map(({ problem }) => renderShow(ledger, problem)).join("\n");
 }
 
-export function renderShow(ledger: Ledger, problem: Problem): string {
-  const arch = problem.archived ? " [archived]" : "";
+export function renderShow(_ledger: Ledger, problem: Problem): string {
+  const arch = problem.archived
+    ? problem.superseded_by
+      ? ` [archived -> ${problem.superseded_by}]`
+      : " [archived]"
+    : "";
   const lines = [`${problem.id}${arch} ${problem.name}`];
-  const al = aliasesOf(ledger, problem.id);
-  if (al.length > 0) {
-    lines.push(`aliases: ${al.join(", ")}`);
+  if (problem.supersedes && problem.supersedes.length > 0) {
+    lines.push(`supersedes: ${problem.supersedes.join(", ")}`);
+  }
+  if (problem.superseded_by) {
+    lines.push(`superseded by: ${problem.superseded_by}`);
   }
   if (problem.aka && problem.aka.length > 0) {
     lines.push(`also known as: ${problem.aka.join("; ")}`);

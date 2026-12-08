@@ -10,7 +10,7 @@ Long-running engineering projects fail in two recurring ways across sessions and
 
 `sim-harness` solves both with **zero runtime dependencies and minimal surface area**:
 - **Experiment log (observed outcomes only):** Entries record the observed outcome of a tested attempt (`what`, `observed`, `verdict`: `falsified | partial | fixed | regressed`, optional `predicted`) grouped by problem, specifically to prevent **repetition** and **regression**. `falsified` attempts default to `reverted: true` (with `--no-reverted` / `reverted: false` opt-out); other verdicts default to `reverted: false` (with `--reverted` opt-in).
-- **Focused 9-tool surface with 1:1 CLI parity:** `src/mcp.ts` (`dist/mcp.js`) implements a zero-dependency JSON-RPC 2.0 stdio MCP server exposing 9 focused tools with narrow typed schemas (`additionalProperties: false`): 4 read-only (`summary`, `show`, `find`, `check_tools`) and 5 mutating (`log`, `archive`, `merge`, `promote_skills`, `init`), each requiring `cwd`. In DSH/Cordis, `src/index.ts` registers the `/sim` skill (`ctx.skills.registerProvider`) and all 9 native tools prefixed as `sim_<name>` (`ctx.tools.register`, where `cwd` is optional and defaults to the active session workspace via `ctx.get("workingDirectory")`, and `isConcurrencySafe` is statically `true` for the 4 read-only tools). The `sim` CLI (`src/cli.ts`) exposes the exact same 9 commands for human terminal use and Git hooks.
+- **Focused 9-tool surface with 1:1 CLI parity:** `src/mcp.ts` (`dist/mcp.js`) implements a zero-dependency JSON-RPC 2.0 stdio MCP server exposing 9 focused tools with narrow typed schemas (`additionalProperties: false`): 4 read-only (`summary`, `show`, `find`, `check_tools`) and 5 mutating (`log`, `archive`, `consolidate`, `promote_skills`, `init`), each requiring `cwd`. In DSH/Cordis, `src/index.ts` registers the `/sim` skill (`ctx.skills.registerProvider`) and all 9 native tools prefixed as `sim_<name>` (`ctx.tools.register`, where `cwd` is optional and defaults to the active session workspace via `ctx.get("workingDirectory")`, and `isConcurrencySafe` is statically `true` for the 4 read-only tools). The `sim` CLI (`src/cli.ts`) exposes the exact same 9 commands for human terminal use and Git hooks.
 - **Explicit archiving (`archived: boolean`):** Problems stay visible with their verdict counts (`2 falsified, 1 fixed`) until explicitly archived via `archive` (restored via `archive` with `archived: false` / `--unarchive`). Logging against an archived problem fails with a clear hint unless `reopen` / `--reopen` is passed.
 - **Cache-friendly pull-first briefing (`summary`) + 4-line static pointer in instruction files:** `summary` prints the SIM briefing headed by 7 crisp usage rules modeled on Appendix D.2 of arXiv:2611.18856. Always-on instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) receive only a short 4-line static fenced pointer block (`<!-- SIM:START --> ... <!-- SIM:END -->`) written on `init`—avoiding instruction duplication while keeping instruction files unchanged during ledger updates (§6.1).
 - **Budget-aware full or 1-line index (`summary_budget_chars: 16000`):** Small and medium ledgers (~10–15 problems, ~4k tokens) render in full; when the full briefing exceeds `summary_budget_chars`, `summary` renders every visible problem as a 1-line index entry (`-> sim show P#`) so agents can pull one or more full histories in a single `show` call or filter by `tags` / `find`.
@@ -40,7 +40,7 @@ sim-harness/
 ├── src/                      # TypeScript source (Node.js 20+ built-ins only)
 │   ├── index.ts              # Public library exports + Cordis/DSH apply() (skills, tools)
 │   ├── config.ts             # .sim/config.json load/validate/write, atomicWrite, .sim/.lock
-│   ├── ledger.ts             # Evaluated-only ledger CRUD, archive/--reopen, dedup/merge/aliases, summary
+│   ├── ledger.ts             # Evaluated-only ledger CRUD, archive/--reopen, non-destructive consolidate, summary
 │   ├── tool-gate.ts          # tools_dir <-> skills_dir/<name>/SKILL.md check, draft promotion, --staged git diff
 │   ├── sync.ts               # Fenced sync, instruction-file size warnings, VCS mode, install-git-hook
 │   ├── cli.ts                # `sim` CLI entry point (9 commands, #!/usr/bin/env node)
@@ -116,9 +116,6 @@ Strictly stores **evaluated attempts** grouped by problem (`P#`), matching Appen
   "version": 1,
   "project": "my-project",
   "next_id": 2,
-  "aliases": {
-    "P4": "P1"
-  },
   "problems": [
     {
       "id": "P1",
@@ -148,13 +145,13 @@ Strictly stores **evaluated attempts** grouped by problem (`P#`), matching Appen
 ```
 
 ### Ledger Invariants
-1. **No unattempted entries:** A problem `P#` is created only by `log` with at least one evaluated attempt.
-2. **Explicit archiving (`archived: boolean`):** Non-archived problems remain visible with their verdict counts until explicitly archived via `archive` (restored via `archive` with `archived: false` / `--unarchive`). Logging against an archived problem fails with a clear hint unless `reopen` / `--reopen` is passed.
+1. **No unattempted entries:** A problem `P#` is created only by `log` with at least one evaluated attempt (or by `consolidate` from existing evaluated problems).
+2. **Explicit archiving (`archived: boolean`):** Non-archived problems remain visible with their verdict counts until archived via `archive` (restored via `archive` with `archived: false` / `--unarchive`) or superseded via `consolidate`. Logging against an archived problem fails with a clear hint (pointing to `superseded_by` when applicable) unless `reopen` / `--reopen` is passed.
 3. **Concise by construction:** `what` (what was tried and why) and `observed` are required 1–2 sentence summaries; `predicted` is optional (all soft-warn > 280 chars). Raw logs, diffs, and traces live as path pointers in `evidence[]`.
 4. **`reverted` defaults:** `verdict === "falsified"` defaults to `reverted: true` (opt out via `reverted: false` / `--no-reverted`); `partial`, `fixed`, and `regressed` default to `reverted: false` (opt in via `reverted: true` / `--reverted`).
-5. **Deterministic dedup & semantic merging (`merge` + `aliases`):** Logging a normalized duplicate name reuses the existing `P#`. Because long-running sessions span drifting goals and model swaps, `merge` lets the coordinator semantically consolidate duplicate problems (`merge P4 P1`), combining attempts chronologically and recording `"P4": "P1"` in `aliases` so historical references stay valid.
+5. **Zero destructive operations & non-destructive `consolidate`:** Logging a normalized duplicate name reuses the existing active `P#`. Because long-running projects experience goal drift and model swaps, `consolidate` lets the coordinator generalize multiple related problems (or re-scope a single drifted entry) into a new active `P#`: attempts are copied chronologically (with `origin` provenance), `tags`/`aka`/`opened_at` are merged deterministically, `supersedes` lists the source IDs, and every source entry remains intact on disk marked `archived: true` with `superseded_by` pointing to the new `P#`. No entry is ever deleted.
 6. **Optional audit provenance:** `harness` and `model` are optional strings on attempts (omitted from compact briefings, shown in `show`).
-7. **Advisory multi-agent locking (`.sim/.lock`):** All mutating operations across MCP, DSH, and CLI (`init`, `log`, `archive`, `merge`, `promote_skills`) acquire `.sim/.lock` with atomic `O_CREAT | O_EXCL`, jittered retry, timeout, and race-safe stale-lock recovery (dead local PID or expired mtime/age).
+7. **Advisory multi-agent locking (`.sim/.lock`):** All mutating operations across MCP, DSH, and CLI (`init`, `log`, `archive`, `consolidate`, `promote_skills`) acquire `.sim/.lock` with atomic `O_CREAT | O_EXCL`, jittered retry, timeout, and race-safe stale-lock recovery (dead local PID or expired mtime/age).
 
 ---
 
@@ -168,7 +165,7 @@ Strictly stores **evaluated attempts** grouped by problem (`P#`), matching Appen
 - **All-full or all-1-line index:**
   - If rendering all visible problems in full fits within `budget` (`options.budget ?? cfg.summary_budget_chars ?? 16000`), `summary` renders every visible problem in full.
   - If it exceeds `budget`, `summary` renders every visible problem as a 1-line index entry (`-> sim show P#`) preceded by a brief note explaining that full output exceeded the budget and suggesting `show` (which accepts multiple IDs in one call: `sim show P1 P3` / `sim show P1,P3` or `id: "P1,P3"`) or filtering with `tags` / `find`.
-- **Appendix D.2 briefing instructions:** `summary` includes 7 concise numbered rules (`How to use these entries:`) modeled on Appendix D.2 of arXiv:2611.18856: respect falsified attempts unless proposing a meaningfully different approach, check `partial`/`fixed`/`regressed` history before changing files, record every tested attempt via `log`, do not re-log unchanged failures, cite problem IDs when relevant, and let the coordinator archive settled problems or merge semantic duplicates.
+- **Appendix D.2 briefing instructions:** `summary` includes 7 concise numbered rules (`How to use these entries:`) modeled on Appendix D.2 of arXiv:2611.18856: treat entries as prior experience, check context via `show`, match existing problems first, revisit `falsified` or override `fixed` when warranted by new evidence, weight entries by code/environment freshness, and use `consolidate` only for verified shared root causes or drifted framing (not broad categories) and `archive` only for settled/obsolete standalone entries.
 - **Static pointer block (`renderStaticPointer`):** Synced instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) hold a 4-line static fenced block leading with `PULL_RULE` (`1. Call \`summary\` (\`sim summary\`) at task start and after compaction.`), plus logging, tool-skill drafting, and worker/coordinator promotion boundaries (omitting lines 3–4 when `tools_dir` is disabled). The block changes only when config changes, so re-running `init` is a no-op (`"unchanged"`) during normal development.
 
 ### 6.1 Prompt-Cache Preservation & Instruction-File Size Limits
@@ -201,7 +198,7 @@ All 9 operations have exact 1:1 parity across MCP tools (`dist/mcp.js`), native 
 | `check_tools` | `sim_check_tools` | `sim check-tools [--staged] [--strict] [--json]` | Read-only (all agents & Git hook): verify scripts in `tools_dir` have valid `SKILL.md` frontmatter and report pending/invalid/orphan drafts in `.sim/skill-drafts/`. |
 | `log` | `sim_log` | `sim log (--id P# \| --name "...") --what ... --observed ... --verdict ...` | Write (workers + coordinator): record one tested attempt (`falsified` defaults `reverted: true`; optional `predicted`, `reopen`, `timestamp`). |
 | `archive` | `sim_archive` | `sim archive <P#> [--unarchive]` | Coordinator: hide a settled problem from default briefings (`archived: true`), or restore it (`archived: false` / `--unarchive`). |
-| `merge` | `sim_merge` | `sim merge <src> <dst>` | Coordinator: semantically merge duplicate problem `src` chronologically into `dst` and record alias `src -> dst`. |
+| `consolidate` | `sim_consolidate` | `sim consolidate <P#> [P# ...] --name "..." [--tags ...]` | Coordinator: non-destructively generalize or re-scope one or more problems into a new active `P#`, merging attempts/tags/aka deterministically while archiving sources intact with `superseded_by` pointers. |
 | `promote_skills` | `sim_promote_skills` | `sim promote-skills [--strict] [--json]` | Coordinator: validate finalized drafts in `.sim/skill-drafts/<name>.md` and atomically promote them into `<skills_dir>/<name>/SKILL.md` under `.sim/.lock`. |
 | `init` | `sim_init` | `sim init [options] [--install-git-hook] [-i] [--force]` | Setup/reconfigure: create or update `.sim/config.json` + `.sim/ledger.json` (never overwriting ledger), apply VCS mode, sync static pointer blocks, warn on oversized instruction files or undocumented scripts, and optionally install the staged `pre-commit` hook. |
 
@@ -214,7 +211,7 @@ Attempt verdicts: `falsified` (`✗`, default `reverted: true`), `partial` (`◐
 - **Zero runtime dependencies:** `package.json` has no `dependencies`; built `dist/*.js` files import only `node:*` built-ins and local `./` modules.
 - **Plugin manifest validation:** `agy plugin validate --strict .` passes with 0 errors and 0 warnings (`skills: 1`, `mcpServers: 1`).
 - **Automated tests (`pnpm run typecheck && pnpm test`):** Runs TypeScript typechecking, rebuilds `dist/`, and executes the Node.js built-in test suite across unit, concurrency, integration, and packaging coverage:
-  - Ledger CRUD, backdated `timestamp`, archiving/`--reopen`, dedup/merge/aliases, `summary` all-full vs. 1-line index + `tags` filtering, and multi-ID `show` (`tests/ledger.test.ts`).
+  - Ledger CRUD, backdated `timestamp`, archiving/`--reopen`, dedup and non-destructive `consolidate` (`supersedes`/`superseded_by`), `summary` all-full vs. 1-line index + `tags` filtering, and multi-ID `show` (`tests/ledger.test.ts`).
   - Multi-process `.sim/.lock` contention, stale-lock recovery, and timeouts (`tests/lock.test.ts`).
   - `tools/` → `SKILL.md` discovery, frontmatter validation, `.sim/skill-drafts/` promotion, `--staged` filtering, fenced sync, instruction-file size warnings, VCS modes, and real `git commit` `pre-commit` hook E2E (`tests/tool-gate.test.ts`, `tests/sync.test.ts`).
   - End-to-end CLI workflows, stdio MCP JSON-RPC protocol & action validation, prompt-cache invariance of `AGENTS.md`, Cordis/DSH `apply(ctx)`, and plugin packaging (`tests/cli-e2e.test.ts`, `tests/mcp.test.ts`, `tests/packaging.test.ts`).

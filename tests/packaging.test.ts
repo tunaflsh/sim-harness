@@ -220,7 +220,7 @@ test("Cordis/DSH apply() registers SkillProvider and 9 native sim_* tools withou
       "sim_check_tools",
       "sim_log",
       "sim_archive",
-      "sim_merge",
+      "sim_consolidate",
       "sim_promote_skills",
       "sim_init",
     ],

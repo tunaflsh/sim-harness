@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CONFIG_FILE, defaultConfig, findProjectRoot, isInitialized, LEDGER_FILE, ledgerPath, loadConfig, SIM_DIR, SimError, TOOL_GATE_MODES, validateConfig, VCS_MODES, VERSION, withProjectLock, writeConfig, } from "./config.js";
-import { find, loadLedger, logAttempt, merge, newLedger, renderFind, renderShowMany, renderSummary, resolveId, resolveShowIds, saveLedger, setArchived, VERDICTS, } from "./ledger.js";
+import { consolidateProblems, find, loadLedger, logAttempt, newLedger, renderFind, renderShowMany, renderSummary, resolveShowIds, saveLedger, setArchived, VERDICTS, } from "./ledger.js";
 import { configureVcs, contextWarnings, installGitHook, syncAll, SyncError } from "./sync.js";
 import { checkTools, formatToolReport } from "./tool-gate.js";
 export const SIM_TOOL_NAMES = [
@@ -13,7 +13,7 @@ export const SIM_TOOL_NAMES = [
     "check_tools",
     "log",
     "archive",
-    "merge",
+    "consolidate",
     "promote_skills",
     "init",
 ];
@@ -53,7 +53,7 @@ export const SIM_TOOL_DEFINITIONS = [
                 cwd: CWD_PROP,
                 id: {
                     type: "string",
-                    description: 'Problem ID (P#, follows aliases), or comma-separated IDs (e.g. "P1,P3").',
+                    description: 'Problem ID (P#), or comma-separated IDs (e.g. "P1,P3").',
                 },
                 json: { type: "boolean", description: "Return JSON output." },
             },
@@ -102,7 +102,7 @@ export const SIM_TOOL_DEFINITIONS = [
             additionalProperties: false,
             properties: {
                 cwd: CWD_PROP,
-                id: { type: "string", description: "Existing problem ID (P#, follows aliases). Pass either id or name." },
+                id: { type: "string", description: "Existing problem ID (P#). Pass either id or name." },
                 name: { type: "string", description: "Problem title (reuses normalized match or creates P#). Pass either id or name." },
                 what: { type: "string", description: "What was tried and why (1-2 sentences)." },
                 observed: { type: "string", description: "Actual observed outcome (1-2 sentences)." },
@@ -131,24 +131,30 @@ export const SIM_TOOL_DEFINITIONS = [
             additionalProperties: false,
             properties: {
                 cwd: CWD_PROP,
-                id: { type: "string", description: "Problem ID (P#, follows aliases)." },
+                id: { type: "string", description: "Problem ID (P#)." },
                 archived: { type: "boolean", description: "True to archive (default), false to unarchive." },
             },
             required: ["cwd", "id"],
         },
     },
     {
-        name: "merge",
-        description: "Semantically merge duplicate problem src chronologically into dst and record alias src -> dst.",
+        name: "consolidate",
+        description: "Non-destructively generalize or re-scope one or more problems into a new active problem. " +
+            "Merges attempts chronologically and unions tags/aka deterministically; source problems remain intact and archived with superseded_by pointing to the new ID.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
             properties: {
                 cwd: CWD_PROP,
-                src: { type: "string", description: "Source problem ID to merge from." },
-                dst: { type: "string", description: "Destination problem ID to merge into." },
+                sources: {
+                    type: "array",
+                    items: { type: "string" },
+                    description: 'One or more source problem IDs (e.g. ["P1", "P3"]) to supersede and archive.',
+                },
+                name: { type: "string", description: "Generalized or updated problem title for the new active entry." },
+                tags: { type: "array", items: { type: "string" }, description: "Optional extra tags to attach." },
             },
-            required: ["cwd", "src", "dst"],
+            required: ["cwd", "sources", "name"],
         },
     },
     {
@@ -458,11 +464,10 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                     });
                     saveLedger(root, ledger);
                     const out = [];
-                    const via = res.resolvedFrom ? ` (via alias ${res.resolvedFrom})` : "";
                     const reopenedNote = res.reopened ? " (reopened)" : "";
                     const revertedNote = res.attempt.reverted ? " (reverted)" : "";
                     const verb = res.created ? "Created" : "Updated";
-                    out.push(`${verb} ${res.problem.id}${via}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`);
+                    out.push(`${verb} ${res.problem.id}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`);
                     for (const w of res.warnings) {
                         out.push(`warning: ${w}`);
                     }
@@ -520,18 +525,22 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 });
                 return { text: msg };
             }
-            case "merge": {
+            case "consolidate": {
                 const root = requireProjectRoot(cwd);
-                const srcArg = asRequiredString(rawArgs, "src");
-                const dstArg = asRequiredString(rawArgs, "dst");
-                const lines = await withProjectLock(root, () => {
+                const sources = asOptionalStringArray(rawArgs, "sources");
+                if (!sources || sources.length === 0) {
+                    throw new SimError("'sources' is required and must contain at least one problem ID");
+                }
+                const name = asRequiredString(rawArgs, "name");
+                const tags = asOptionalStringArray(rawArgs, "tags") ?? [];
+                const msg = await withProjectLock(root, () => {
                     const ledger = loadLedger(root);
-                    const srcId = resolveId(ledger, srcArg);
-                    const dst = merge(ledger, srcArg, dstArg);
+                    const created = consolidateProblems(ledger, { sources, name, tags });
                     saveLedger(root, ledger);
-                    return [`Merged ${srcId} into ${dst.id} (${dst.attempts.length} attempts); alias ${srcId} -> ${dst.id}`];
+                    const srcList = (created.supersedes ?? []).join(", ");
+                    return `Consolidated ${srcList} -> ${created.id} (${created.attempts.length} attempts); archived ${srcList}`;
                 });
-                return { text: lines.join("\n") };
+                return { text: msg };
             }
             case "check_tools": {
                 const root = requireProjectRoot(cwd);

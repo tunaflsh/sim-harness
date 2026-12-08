@@ -303,7 +303,7 @@ test("stdio MCP server handles initialize, tools/list (9 focused tools), and ful
   assert.equal(unarch.isError, false, unarch.text);
   assert.ok(unarch.text.includes("P1: unarchived"));
 
-  // 8. merge, multi-ID show (text + JSON + alias dedup), & historical timestamp
+  // 8. non-destructive consolidate, multi-ID show, & historical timestamp
   await client.callTool("log", {
     cwd: project,
     name: "Duplicate reflection issue",
@@ -329,21 +329,20 @@ test("stdio MCP server handles initialize, tools/list (9 focused tools), and ful
   const emptyShow = await client.callTool("show", { cwd: project, id: " , " });
   assert.equal(emptyShow.isError, true);
 
-  const merged = await client.callTool("merge", { cwd: project, src: "P2", dst: "P1" });
-  assert.equal(merged.isError, false, merged.text);
-  assert.ok(merged.text.includes("Merged P2 into P1"));
+  const consolidated = await client.callTool("consolidate", {
+    cwd: project,
+    sources: ["P1", "P2"],
+    name: "Vulkan reflection targets default to UNORM",
+    tags: ["gamma"],
+  });
+  assert.equal(consolidated.isError, false, consolidated.text);
+  assert.ok(consolidated.text.includes("Consolidated P1, P2 -> P3 (5 attempts); archived P1, P2"));
 
-  const dedupShowText = await client.callTool("show", { cwd: project, id: "P2,P1" });
-  assert.equal(dedupShowText.isError, false, dedupShowText.text);
-  assert.ok(dedupShowText.text.startsWith("(P2 is an alias of P1)\nP1 Reflections dark on case_04\n"));
-  assert.equal(dedupShowText.text.split("P1 Reflections dark on case_04").length - 1, 1);
-
-  const dedupShowJson = await client.callTool("show", { cwd: project, id: "P1,P2", json: true });
-  assert.equal(dedupShowJson.isError, false, dedupShowJson.text);
-  assert.deepEqual(
-    JSON.parse(dedupShowJson.text).map((x: { id: string }) => x.id),
-    ["P1"],
-  );
+  // Originals remain intact and archived with superseded_by; P3 shows supersedes
+  const lineageShow = await client.callTool("show", { cwd: project, id: "P3,P2" });
+  assert.equal(lineageShow.isError, false, lineageShow.text);
+  assert.ok(lineageShow.text.startsWith("P3 Vulkan reflection targets default to UNORM\nsupersedes: P1, P2\n"));
+  assert.ok(lineageShow.text.includes("\n\nP2 [archived -> P3] Duplicate reflection issue\nsuperseded by: P3\n"));
 
   const historical = await client.callTool("log", {
     cwd: project,
@@ -354,7 +353,7 @@ test("stdio MCP server handles initialize, tools/list (9 focused tools), and ful
     timestamp: "2025-05-01T12:00:00Z",
   });
   assert.equal(historical.isError, false, historical.text);
-  const showHist = await client.callTool("show", { cwd: project, id: "P3", json: true });
+  const showHist = await client.callTool("show", { cwd: project, id: "P4", json: true });
   assert.equal(JSON.parse(showHist.text).attempts[0].timestamp, "2025-05-01T12:00:00Z");
 
   // 9. check_tools (failing -> documented -> passing; summary omits tools) & re-init sync
@@ -694,7 +693,7 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
   assert.match(unknownToolName.text, /unknown tool/);
 });
 
-test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across log/archive/merge/check_tools/promote_skills/init", async (t) => {
+test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across log/archive/consolidate/check_tools/promote_skills/init", async (t) => {
   const project = makeTempDir("sim-mcp-invariance-");
   t.after(() => rmDir(project));
   copyToyProject(project, true);
@@ -742,7 +741,7 @@ test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across log/archive/
   assert.equal(Boolean((await executeSimTool("archive", { cwd: project, id: "P1", archived: false })).isError), false);
   assertAgentsUntouched("unarchive");
 
-  // merge
+  // consolidate
   await executeSimTool("log", {
     cwd: project,
     name: "Duplicate MCP cache bug",
@@ -750,8 +749,14 @@ test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across log/archive/
     observed: "Same root cause",
     verdict: "falsified",
   });
-  assert.equal(Boolean((await executeSimTool("merge", { cwd: project, src: "P2", dst: "P1" })).isError), false);
-  assertAgentsUntouched("merge");
+  assert.equal(
+    Boolean(
+      (await executeSimTool("consolidate", { cwd: project, sources: ["P1", "P2"], name: "Unified MCP cache bug" }))
+        .isError,
+    ),
+    false,
+  );
+  assertAgentsUntouched("consolidate");
 
   // check_tools + promote_skills
   makeTool(project, "mcp-helper.sh", "#!/bin/sh\necho ok\n");

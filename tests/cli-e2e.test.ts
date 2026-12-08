@@ -115,10 +115,13 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
   const unarch = assertOk(runCliSync(p, ["archive", "P1", "--unarchive"]));
   assertAgentsUntouched("sim archive --unarchive", unarch.stdout);
 
-  // 3. sim merge
+  // 3. sim consolidate (non-destructive)
   assertOk(runCliSync(p, logArgs({ name: "Duplicate cache bug", i: 3 })));
-  const merged = assertOk(runCliSync(p, ["merge", "P2", "P1"]));
-  assertAgentsUntouched("sim merge", merged.stdout);
+  const consolidated = assertOk(
+    runCliSync(p, ["consolidate", "P1", "P2", "--name", "Cache invalidation root cause"]),
+  );
+  assert.ok(consolidated.stdout.includes("Consolidated P1, P2 -> P3 (3 attempts); archived P1, P2"));
+  assertAgentsUntouched("sim consolidate", consolidated.stdout);
 
   // 4. Adding a tool (undocumented, then documented) + sim check-tools
   makeTool(p, "diff-frames.sh", "#!/bin/sh\necho diff\n");
@@ -137,7 +140,7 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
 
   // Meanwhile `sim summary` pulls the full up-to-date ledger briefing (tools stay in check-tools / skills)
   const summary = assertOk(runCliSync(p, ["summary"])).stdout;
-  assert.ok(summary.includes("Cache invalidation bug"));
+  assert.ok(summary.includes("Cache invalidation root cause (supersedes P1, P2)"));
   assert.equal(summary.includes("tools/diff-frames.sh"), false);
   assert.ok(okTools.stdout.includes("OK: 1 tool(s) documented in tools/."));
 });
@@ -378,7 +381,7 @@ test("full CLI E2E workflow: init -> log (--no-reverted) -> overflow -> tools ->
   assert.deepEqual(fs.readFileSync(path.join(p, "AGENTS.md")), before);
 });
 
-test("merge, alias resolution, env provenance, repeatable list flags, and subdirectory discovery", (t) => {
+test("consolidate, lineage pointers, env provenance, repeatable list flags, and subdirectory discovery", (t) => {
   const p = makeTempDir();
   t.after(() => rmDir(p));
   copyToyProject(p);
@@ -410,38 +413,42 @@ test("merge, alias resolution, env provenance, repeatable list flags, and subdir
     ),
   );
   assertOk(runCliSync(p, logArgs({ name: "Crash in loader on start", i: 2 })));
-  const merged = assertOk(runCliSync(p, ["merge", "P2", "P1"]));
-  assert.ok(merged.stdout.includes("Merged P2 into P1 (2 attempts); alias P2 -> P1"));
-
-  const viaAlias = assertOk(runCliSync(p, logArgs({ pid: "P2", verdict: "fixed", i: 3 })));
-  assert.ok(viaAlias.stdout.includes("Updated P1 (via alias P2): attempt 3 fixed"));
-  assert.ok(assertOk(runCliSync(p, ["show", "P2"])).stdout.startsWith("(P2 is an alias of P1)"));
-
-  // Multi-ID show deduplicates aliases while preserving order
-  assertOk(runCliSync(p, logArgs({ name: "Separate renderer crash", i: 4 })));
-  const dedupText = assertOk(runCliSync(p, ["show", "P2", "P1", "P3"])).stdout;
-  assert.ok(dedupText.startsWith("(P2 is an alias of P1)\nP1 Loader crash\n"));
-  assert.equal(dedupText.split("P1 Loader crash").length - 1, 1);
-  assert.ok(dedupText.includes("\n\nP3 Separate renderer crash\n"));
-
-  const dedupAliasOnlyJson = JSON.parse(assertOk(runCliSync(p, ["show", "P1,P2", "--json"])).stdout);
-  assert.deepEqual(
-    dedupAliasOnlyJson.map((x: { id: string }) => x.id),
-    ["P1"],
+  const consolidated = assertOk(
+    runCliSync(p, ["consolidate", "P1", "P2", "--name", "Startup loader race", "--tags", "startup"]),
   );
-  const dedupMultiJson = JSON.parse(assertOk(runCliSync(p, ["show", "P1,P2", "P3", "--json"])).stdout);
+  assert.ok(consolidated.stdout.includes("Consolidated P1, P2 -> P3 (2 attempts); archived P1, P2"));
+
+  // Logging against archived source P2 fails with pointer to P3; logging against P3 succeeds
+  const blockedP2 = runCliSync(p, logArgs({ pid: "P2", verdict: "fixed", i: 3 }));
+  assert.equal(blockedP2.status, 2);
+  assert.match(blockedP2.stderr, /P2 is archived \(superseded by P3\)/);
+
+  const onP3 = assertOk(runCliSync(p, logArgs({ pid: "P3", verdict: "fixed", i: 3 })));
+  assert.ok(onP3.stdout.includes("Updated P3: attempt 3 fixed"));
+  assert.ok(assertOk(runCliSync(p, ["show", "P2"])).stdout.startsWith("P2 [archived -> P3] Crash in loader on start\nsuperseded by: P3"));
+
+  // Multi-ID show deduplicates repeated IDs while preserving order
+  assertOk(runCliSync(p, logArgs({ name: "Separate renderer crash", i: 4 })));
+  const dedupText = assertOk(runCliSync(p, ["show", "P3", "P3", "P4"])).stdout;
+  assert.ok(dedupText.startsWith("P3 Startup loader race\nsupersedes: P1, P2\n"));
+  assert.equal(dedupText.split("P3 Startup loader race").length - 1, 1);
+  assert.ok(dedupText.includes("\n\nP4 Separate renderer crash\n"));
+
+  const dedupMultiJson = JSON.parse(assertOk(runCliSync(p, ["show", "P3,P3", "P4", "--json"])).stdout);
   assert.deepEqual(
     dedupMultiJson.map((x: { id: string }) => x.id),
-    ["P1", "P3"],
+    ["P3", "P4"],
   );
 
   const ledger = JSON.parse(fs.readFileSync(path.join(p, ".sim", "ledger.json"), "utf8"));
-  const a1 = ledger.problems[0].attempts[0];
+  const p1 = ledger.problems.find((x: { id: string }) => x.id === "P1");
+  const p3 = ledger.problems.find((x: { id: string }) => x.id === "P3");
+  const a1 = p1.attempts[0];
   assert.deepEqual(a1.files, ["a.py", "b.py", "c.py"]);
   assert.deepEqual(a1.evidence, ["e1.png", "e2.png"]);
   assert.equal(a1.harness, "dsh");
   assert.equal(a1.model, "m-9");
-  assert.deepEqual(ledger.problems[0].tags, ["t1", "t2", "t3"]);
+  assert.deepEqual(p3.tags, ["t1", "t2", "t3", "startup"]);
 });
 
 test("sim summary pulls all problems while AGENTS.md stays static, and oversized AGENTS.md warns on init", (t) => {

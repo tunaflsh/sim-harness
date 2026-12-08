@@ -35,12 +35,13 @@ export interface Problem {
     updated_at: string;
     attempts: Attempt[];
     aka?: string[];
+    supersedes?: string[];
+    superseded_by?: string;
 }
 export interface Ledger {
     version: number;
     project: string;
     next_id: number;
-    aliases: Record<string, string>;
     problems: Problem[];
     [key: string]: unknown;
 }
@@ -66,8 +67,13 @@ export interface LogResult {
     attempt: Attempt;
     created: boolean;
     reopened: boolean;
-    resolvedFrom: string | null;
     warnings: string[];
+}
+export interface ConsolidateInput {
+    sources: string[];
+    name: string;
+    tags?: string[];
+    now?: string;
 }
 export interface SummaryOptions {
     tags?: string[];
@@ -94,11 +100,9 @@ export declare function newLedger(project?: string): Ledger;
 export declare function normalizeLedger(data: unknown): Ledger;
 export declare function loadLedger(root: string): Ledger;
 export declare function saveLedger(root: string, ledger: Ledger): void;
-export declare function resolveAliasChain(ledger: Ledger, pid: string): string;
 export declare function resolveId(ledger: Ledger, pid: unknown): string;
 export declare function getProblem(ledger: Ledger, pid: unknown): Problem;
 export declare function findByName(ledger: Ledger, name: string): Problem | null;
-export declare function aliasesOf(ledger: Ledger, pid: string): string[];
 /**
  * Record one *evaluated* attempt. Problems are created only here (never unattempted).
  * Logging against an archived problem fails with a clear hint unless `reopen: true`.
@@ -116,7 +120,12 @@ export declare function unarchiveProblem(ledger: Ledger, pid: string, now?: stri
     problem: Problem;
     changed: boolean;
 };
-export declare function merge(ledger: Ledger, src: string, dst: string, now?: string): Problem;
+/**
+ * Non-destructively generalize or re-scope one or more existing problems into a new active problem.
+ * All source attempts and metadata are merged deterministically; source problems remain intact on
+ * disk, marked `archived: true` with `superseded_by` pointing to the new problem.
+ */
+export declare function consolidateProblems(ledger: Ledger, input: ConsolidateInput): Problem;
 export declare function find(ledger: Ledger, query?: string, options?: FindOptions): FindMatch[];
 export declare function verdictCounts(problem: Problem): string;
 export declare function headerBracket(problem: Problem): string;
@@ -140,5 +149,5 @@ export declare function resolveShowIds(ledger: Ledger, rawIds: string[]): {
     entries: ShowEntry[];
 };
 export declare function renderShowMany(ledger: Ledger, entries: ShowEntry[]): string;
-export declare function renderShow(ledger: Ledger, problem: Problem): string;
+export declare function renderShow(_ledger: Ledger, problem: Problem): string;
 export declare function renderFind(results: FindMatch[]): string;

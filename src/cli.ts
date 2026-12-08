@@ -24,15 +24,14 @@ import {
 } from "./config.js";
 import {
   archiveProblem,
+  consolidateProblems,
   find,
   loadLedger,
   logAttempt,
-  merge,
   newLedger,
   renderFind,
   renderShowMany,
   renderSummary,
-  resolveId,
   resolveShowIds,
   saveLedger,
   unarchiveProblem,
@@ -77,7 +76,7 @@ Commands:
   init             Create or reconfigure .sim/, sync instruction files, optionally install hook
   log              Record an evaluated attempt (creates P# only here)
   archive          Archive a problem out of default briefings (--unarchive to restore)
-  merge            Merge duplicate problem SRC into DST
+  consolidate      Non-destructively generalize or re-scope problem(s) into a new entry
   summary          Print the SIM briefing of evaluated problems
   show             Show full history of one or more problems
   find             Search problems and attempts
@@ -110,7 +109,7 @@ const COMMAND_HELP: Record<string, string> = {
 `,
   archive: `Usage: sim archive <P#> [--unarchive]
 `,
-  merge: `Usage: sim merge <src_id> <dst_id>
+  consolidate: `Usage: sim consolidate <P#> [P# ...] --name "..." [--tags ...]
 `,
   summary: `Usage: sim summary [--tag TAG] [--budget N]
 `,
@@ -574,13 +573,12 @@ async function cmdLog(args: string[], globalProject: string | undefined, io: Cli
     for (const w of res.warnings) {
       printErr(io, `warning: ${w}`);
     }
-    const via = res.resolvedFrom ? ` (via alias ${res.resolvedFrom})` : "";
     const reopenedNote = res.reopened ? " (reopened)" : "";
     const revertedNote = res.attempt.reverted ? " (reverted)" : "";
     const verb = res.created ? "Created" : "Updated";
     printLine(
       io,
-      `${verb} ${res.problem.id}${via}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`,
+      `${verb} ${res.problem.id}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`,
     );
   });
 
@@ -615,24 +613,32 @@ async function cmdArchive(args: string[], globalProject: string | undefined, io:
   return 0;
 }
 
-async function cmdMerge(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
-  const parsed = parseSubArgs(args, {});
+async function cmdConsolidate(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
+  const parsed = parseSubArgs(args, {
+    strings: new Set(["name"]),
+    multi: new Set(["tags"]),
+  });
   if (parsed.help) {
-    io.stdout(COMMAND_HELP.merge);
+    io.stdout(COMMAND_HELP.consolidate);
     return 0;
   }
-  if (parsed.positionals.length !== 2) {
-    throw new UsageError("usage: sim merge <src_id> <dst_id>");
+  const sources = splitCsv(parsed.positionals);
+  if (sources.length === 0) {
+    throw new UsageError('usage: sim consolidate <P#> [P# ...] --name "..." [--tags ...]');
   }
-  const [srcArg, dstArg] = parsed.positionals;
+  const name = parsed.flags.name as string | undefined;
+  if (name === undefined) {
+    throw new UsageError("--name is required");
+  }
+  const tags = splitCsv((parsed.flags.tags as string[] | undefined) ?? []);
   const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
 
   await withProjectLock(root, () => {
     const ledger = loadLedger(root);
-    const src = resolveId(ledger, srcArg);
-    const dst = merge(ledger, srcArg, dstArg);
+    const created = consolidateProblems(ledger, { sources, name, tags });
     saveLedger(root, ledger);
-    printLine(io, `Merged ${src} into ${dst.id} (${dst.attempts.length} attempts); alias ${src} -> ${dst.id}`);
+    const srcList = (created.supersedes ?? []).join(", ");
+    printLine(io, `Consolidated ${srcList} -> ${created.id} (${created.attempts.length} attempts); archived ${srcList}`);
   });
   return 0;
 }
@@ -843,8 +849,8 @@ export async function runCli(argv: string[], ioOverride?: Partial<CliIO>): Promi
         return await cmdLog(rest, globalProject, io);
       case "archive":
         return await cmdArchive(rest, globalProject, io);
-      case "merge":
-        return await cmdMerge(rest, globalProject, io);
+      case "consolidate":
+        return await cmdConsolidate(rest, globalProject, io);
       case "summary":
         return await cmdSummary(rest, globalProject, io);
       case "show":

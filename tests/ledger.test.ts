@@ -69,7 +69,7 @@ function bigLedger(nFalsified = 35, nFixed = 5, attempts = 3): led.Ledger {
 
 test("newLedger is empty and default config uses 16000 budget and AGENTS.md", () => {
   const ledger = led.newLedger("demo");
-  assert.deepEqual(ledger, { version: 1, project: "demo", next_id: 1, aliases: {}, problems: [] });
+  assert.deepEqual(ledger, { version: 1, project: "demo", next_id: 1, problems: [] });
   assert.equal(DEFAULT_CONFIG.summary_budget_chars, 16000);
   assert.deepEqual(DEFAULT_CONFIG.sync_targets, ["AGENTS.md"]);
 });
@@ -146,41 +146,50 @@ test("verdicts accumulate without mutating archived flag; harness/model omitted 
   assert.equal(shown.split("predicted:").length - 1, 1);
 });
 
-test("logging against an archived problem fails with clear hint unless --reopen is passed (by id, alias, and name)", () => {
+test("logging against an archived or superseded problem fails with clear hint unless --reopen is passed", () => {
   const ledger = led.newLedger();
   log(ledger, "fixed", 0, { name: "Old shader bug" });
   log(ledger, "falsified", 1, { name: "Shader dup" });
-  led.merge(ledger, "P2", "P1", ts(2));
-  const { changed } = led.archiveProblem(ledger, "P1", ts(3));
-  assert.equal(changed, true);
+  const consolidated = led.consolidateProblems(ledger, {
+    sources: ["P1", "P2"],
+    name: "Unified shader bug",
+    now: ts(2),
+  });
+  assert.equal(consolidated.id, "P3");
   assert.equal(ledger.problems[0].archived, true);
+  assert.equal(ledger.problems[0].superseded_by, "P3");
 
-  // Idempotent archive
-  assert.equal(led.archiveProblem(ledger, "P1", ts(4)).changed, false);
-
-  // Logging by --id fails
+  // Logging by --id against superseded archived P1 fails with pointer to P3
   assert.throws(
     () => log(ledger, "regressed", 5, { pid: "P1" }),
-    (err: unknown) => err instanceof SimError && err.message.includes("P1 is archived") && err.message.includes("--reopen"),
+    (err: unknown) =>
+      err instanceof SimError &&
+      err.message.includes("P1 is archived (superseded by P3)") &&
+      err.message.includes("--reopen"),
   );
-  // Logging by alias fails
-  assert.throws(
-    () => log(ledger, "regressed", 6, { pid: "P2" }),
-    (err: unknown) => err instanceof SimError && err.message.includes("P1 is archived") && err.message.includes("--reopen"),
-  );
-  // Logging by normalized --name fails
-  assert.throws(
-    () => log(ledger, "regressed", 7, { name: "  OLD shader BUG!! " }),
-    (err: unknown) => err instanceof SimError && err.message.includes("P1 is archived") && err.message.includes("--reopen"),
-  );
-  assert.equal(ledger.problems[0].attempts.length, 2);
+  // Logging by old name matches active P3 via aka (instead of hitting archived P1)
+  const viaOldName = log(ledger, "partial", 6, { name: "  OLD shader BUG!! " });
+  assert.equal(viaOldName.problem.id, "P3");
+  assert.equal(viaOldName.created, false);
 
-  // Passing reopen: true unarchives and logs cleanly
-  const res = log(ledger, "regressed", 8, { pid: "P2", reopen: true });
-  assert.equal(res.reopened, true);
-  assert.equal(res.resolvedFrom, "P2");
-  assert.equal(res.problem.archived, false);
-  assert.equal(res.problem.attempts.length, 3);
+  // Archiving P3 directly and trying to log by id or name fails without --reopen
+  const { changed } = led.archiveProblem(ledger, "P3", ts(7));
+  assert.equal(changed, true);
+  assert.equal(led.archiveProblem(ledger, "P3", ts(8)).changed, false);
+  assert.throws(
+    () => log(ledger, "regressed", 9, { pid: "P3" }),
+    (err: unknown) => err instanceof SimError && err.message.includes("P3 is archived") && err.message.includes("--reopen"),
+  );
+  assert.throws(
+    () => log(ledger, "regressed", 10, { name: "unified SHADER bug" }),
+    (err: unknown) => err instanceof SimError && err.message.includes("P3 is archived") && err.message.includes("--reopen"),
+  );
+
+  // Passing reopen: true unarchives cleanly (and clears superseded_by if reopening a source)
+  const reopenedP1 = log(ledger, "regressed", 11, { pid: "P1", reopen: true });
+  assert.equal(reopenedP1.reopened, true);
+  assert.equal(reopenedP1.problem.archived, false);
+  assert.equal(reopenedP1.problem.superseded_by, undefined);
 });
 
 test("logAttempt rejects unevaluated attempts, bad verdict, bad targets, and warns on long fields", () => {
@@ -219,9 +228,9 @@ test("logAttempt rejects unevaluated attempts, bad verdict, bad targets, and war
   assert.equal(backdated.problem.updated_at, ts(1));
 });
 
-// --------------------------------------------------------------------------- dedup, ids, aliases, merge
+// --------------------------------------------------------------------------- dedup, ids, non-destructive consolidate
 
-test("normalized name dedup, canonicalId, and chronological merge with aliases", () => {
+test("normalized name dedup, canonicalId, and non-destructive consolidate preserves archived sources", () => {
   for (const raw of ["P3", "p3", "3", " P3 "]) {
     assert.equal(led.canonicalId(raw), "P3");
   }
@@ -230,7 +239,7 @@ test("normalized name dedup, canonicalId, and chronological merge with aliases",
   }
 
   const ledger = led.newLedger();
-  const a = log(ledger, "falsified", 0, { name: "Reflection pass output inverted" });
+  const a = log(ledger, "falsified", 0, { name: "Reflection pass output inverted", tags: ["vulkan"] });
   const b = log(ledger, "partial", 1, { name: "  reflection PASS -- output, inverted!! " });
   const c = log(ledger, "falsified", 2, { name: "Shadow seams", tags: ["gpu"] });
   assert.equal(b.created, false);
@@ -238,37 +247,67 @@ test("normalized name dedup, canonicalId, and chronological merge with aliases",
   assert.equal(c.created, true);
   assert.equal(c.problem.id, "P2");
 
-  const merged = led.merge(ledger, "P2", "P1", ts(4));
-  assert.equal(merged.id, "P1");
+  const consolidated = led.consolidateProblems(ledger, {
+    sources: ["P1", "P2"],
+    name: "Render target coordinate & shadow alignment",
+    tags: ["render"],
+    now: ts(4),
+  });
+  assert.equal(consolidated.id, "P3");
+  assert.equal(consolidated.archived, false);
+  assert.deepEqual(consolidated.supersedes, ["P1", "P2"]);
+  assert.deepEqual(consolidated.tags, ["vulkan", "gpu", "render"]);
+  assert.deepEqual(consolidated.aka, ["Reflection pass output inverted", "Shadow seams"]);
+  assert.equal(consolidated.opened_at, ts(0));
   assert.deepEqual(
-    merged.attempts.map((x) => x.timestamp),
+    consolidated.attempts.map((x) => x.timestamp),
     [ts(0), ts(1), ts(2)],
   );
   assert.deepEqual(
-    merged.attempts.map((x) => x.origin),
-    [undefined, undefined, "P2#1"],
+    consolidated.attempts.map((x) => x.origin),
+    ["P1#1", "P1#2", "P2#1"],
   );
-  assert.deepEqual(merged.tags, ["gpu"]);
-  assert.deepEqual(ledger.aliases, { P2: "P1" });
 
+  // Originals remain intact on disk, archived with superseded_by pointing to P3
+  const origP1 = led.getProblem(ledger, "P1");
+  const origP2 = led.getProblem(ledger, "P2");
+  assert.equal(origP1.archived, true);
+  assert.equal(origP1.superseded_by, "P3");
+  assert.equal(origP1.attempts.length, 2);
+  assert.equal(origP2.archived, true);
+  assert.equal(origP2.superseded_by, "P3");
+  assert.equal(origP2.attempts.length, 1);
+
+  // Logging by old source title routes to active P3; new title allocates P4
   const again = log(ledger, "partial", 5, { name: "shadow SEAMS" });
-  assert.equal(again.problem.id, "P1");
+  assert.equal(again.problem.id, "P3");
   assert.equal(again.created, false);
-  assert.equal(log(ledger, "partial", 6, { name: "Brand new" }).problem.id, "P3");
-});
+  assert.equal(log(ledger, "partial", 6, { name: "Brand new" }).problem.id, "P4");
 
-test("merge stays unarchived if either problem is unarchived and chains aliases", () => {
-  const ledger = led.newLedger();
-  log(ledger, "fixed", 0, { name: "A" });
-  log(ledger, "falsified", 1, { name: "B" });
-  log(ledger, "falsified", 2, { name: "C" });
-  led.archiveProblem(ledger, "P1", ts(3));
-  led.merge(ledger, "P3", "P2", ts(4));
-  const d = led.merge(ledger, "P2", "P1", ts(5));
-  assert.equal(d.archived, false);
-  assert.deepEqual(ledger.aliases, { P3: "P1", P2: "P1" });
-  assert.deepEqual(led.aliasesOf(ledger, "P1"), ["P2", "P3"]);
-  assert.throws(() => led.merge(ledger, "P3", "P1"), /already the same/);
+  // Re-consolidating an already-superseded problem fails with clear hint; single-source re-scoping works
+  assert.throws(
+    () => led.consolidateProblems(ledger, { sources: ["P1"], name: "Duplicate try" }),
+    /already superseded by P3/,
+  );
+  assert.throws(
+    () => led.consolidateProblems(ledger, { sources: ["P4", "P4"], name: "Dup source" }),
+    /duplicate source problem P4/,
+  );
+  assert.throws(
+    () => led.consolidateProblems(ledger, { sources: ["P4"], name: "Render target coordinate & shadow alignment" }),
+    /matches existing active problem P3/,
+  );
+
+  const rescoped = led.consolidateProblems(ledger, {
+    sources: ["P3"],
+    name: "Generalized render target constraint",
+    now: ts(7),
+  });
+  assert.equal(rescoped.id, "P5");
+  assert.deepEqual(rescoped.supersedes, ["P3"]);
+  // Original P1#1 origin is preserved across chained consolidations
+  assert.equal(rescoped.attempts[0].origin, "P1#1");
+  assert.equal(led.getProblem(ledger, "P3").superseded_by, "P5");
 });
 
 // --------------------------------------------------------------------------- deterministic summary, tag filtering & binary overflow
@@ -397,26 +436,25 @@ test("renderSummary and renderStaticPointer escape HTML comment markers in both 
   assert.equal(ptrEscaped.includes("-->"), false);
 });
 
-test("resolveShowIds and renderShowMany preserve order, deduplicate aliases, and format blank-line-separated blocks", () => {
+test("resolveShowIds and renderShowMany preserve order, deduplicate IDs, and display lineage", () => {
   const ledger = led.newLedger();
   log(ledger, "falsified", 0, { name: "First bug" });
-  log(ledger, "partial", 1, { name: "Alias of first" });
-  log(ledger, "fixed", 2, { name: "Third bug" });
-  led.merge(ledger, "P2", "P1", ts(3));
+  log(ledger, "partial", 1, { name: "Related bug" });
+  led.consolidateProblems(ledger, { sources: ["P1", "P2"], name: "Unified bug", now: ts(3) });
 
-  const multi = led.resolveShowIds(ledger, ["P3", "p2,P1"]);
-  assert.deepEqual(multi.tokens, ["P3", "p2", "P1"]);
+  const multi = led.resolveShowIds(ledger, ["P3", "p1,P3"]);
+  assert.deepEqual(multi.tokens, ["P3", "p1", "P3"]);
   assert.deepEqual(
     multi.entries.map((e) => ({ asked: e.asked, id: e.problem.id })),
     [
       { asked: "P3", id: "P3" },
-      { asked: "P2", id: "P1" },
+      { asked: "P1", id: "P1" },
     ],
   );
   const rendered = led.renderShowMany(ledger, multi.entries);
-  assert.ok(rendered.startsWith("P3 Third bug\n"));
-  assert.ok(rendered.includes("\n\n(P2 is an alias of P1)\nP1 First bug\n"));
-  assert.equal(rendered.split("P1 First bug").length - 1, 1);
+  assert.ok(rendered.startsWith("P3 Unified bug\nsupersedes: P1, P2\n"));
+  assert.ok(rendered.includes("\n\nP1 [archived -> P3] First bug\nsuperseded by: P3\n"));
+  assert.equal(rendered.split("P3 Unified bug").length - 1, 1);
 
   assert.throws(() => led.resolveShowIds(ledger, ["P1,P99"]), /unknown problem P99/);
 });
@@ -454,7 +492,7 @@ test("renderStaticPointer produces a 4-line static pull-pointer block and render
   assert.equal(pulledSmall.includes("do not hand-edit"), false);
   assert.equal(pulledSmall.includes(led.PULL_RULE), false);
   assert.ok(pulledSmall.includes("1. Treat entries as prior experience, not rigid rules."));
-  assert.ok(pulledSmall.includes("7. Merge duplicate problems via `merge` and archive settled ones via `archive`"));
+  assert.ok(pulledSmall.includes("7. Consolidate entries via `consolidate` only when they share a verified root cause"));
   assert.equal(pulledSmall.includes("promote_skills"), false);
 });
 
@@ -469,7 +507,7 @@ test("save/load roundtrip and normalizeLedger validation", (t) => {
   led.saveLedger(dir, ledger);
   assert.deepEqual(led.loadLedger(dir), ledger);
 
-  // Unknown extra keys on problems/attempts are stripped cleanly and next_id advances past aliases
+  // Unknown extra keys on problems/attempts/top-level are stripped cleanly and next_id advances past max problem ID
   const norm = led.normalizeLedger({
     version: 1,
     project: "x",
@@ -480,6 +518,7 @@ test("save/load roundtrip and normalizeLedger validation", (t) => {
         id: "P2",
         name: "Persisted entry",
         archived: false,
+        supersedes: ["p1"],
         extra_field: true,
         attempts: [
           {
@@ -500,7 +539,9 @@ test("save/load roundtrip and normalizeLedger validation", (t) => {
       },
     ],
   });
-  assert.equal(norm.next_id, 8);
+  assert.equal(norm.next_id, 3);
+  assert.equal("aliases" in norm, false);
+  assert.deepEqual(norm.problems[0].supersedes, ["P1"]);
   assert.equal("extra_field" in norm.problems[0], false);
   assert.equal("extra_attempt_field" in norm.problems[0].attempts[0], false);
   assert.equal(norm.problems[0].attempts[0].what, "Tried lock rewrite");
