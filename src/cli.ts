@@ -7,11 +7,12 @@ import { fileURLToPath } from "node:url";
 import {
   CONFIG_FILE,
   defaultConfig,
-  findProjectRoot,
+  detectGitWorktree,
   isInitialized,
   LEDGER_FILE,
   ledgerPath,
   loadConfig,
+  resolveSimRoots,
   SIM_DIR,
   SimError,
   TOOL_GATE_MODES,
@@ -21,6 +22,7 @@ import {
   withProjectLock,
   writeConfig,
   type SimConfig,
+  type SimRoots,
 } from "./config.js";
 import {
   archiveProblem,
@@ -150,19 +152,24 @@ function parseIntStrict(raw: string, flag: string): number {
   return Number.parseInt(raw.trim(), 10);
 }
 
-function projectRoot(projectArg: string | undefined, cwd: string): string {
+function projectRoots(projectArg: string | undefined, cwd: string): SimRoots {
   if (projectArg !== undefined) {
-    const root = path.resolve(cwd, projectArg);
-    if (!isInitialized(root)) {
-      throw new SimError(`${root} is not a sim-harness project (run \`sim init\` there first)`);
+    const target = path.resolve(cwd, projectArg);
+    const roots = resolveSimRoots(target);
+    if (!roots || (roots.worktreeRoot !== target && roots.simRoot !== target)) {
+      throw new SimError(`${target} is not a sim-harness project (run \`sim init\` there first)`);
     }
-    return root;
+    return roots;
   }
-  const root = findProjectRoot(cwd);
-  if (root === null) {
+  const roots = resolveSimRoots(cwd);
+  if (roots === null) {
     throw new SimError("no .sim/config.json found in this directory or any parent; run `sim init` first");
   }
-  return root;
+  return roots;
+}
+
+function projectRoot(projectArg: string | undefined, cwd: string): string {
+  return projectRoots(projectArg, cwd).simRoot;
 }
 
 function syncReporting(
@@ -399,6 +406,12 @@ async function cmdInit(args: string[], globalProject: string | undefined, io: Cl
   const root = path.resolve(io.cwd, projectArg ?? ".");
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
     throw new SimError(`${root} is not a directory`);
+  }
+  const wt = detectGitWorktree(root);
+  if (wt?.isLinked) {
+    throw new SimError(
+      `cannot run \`sim init\` inside a linked git worktree (${wt.worktreeTop}); run \`sim init\` in the primary worktree (${wt.primaryTop})`,
+    );
   }
 
   const force = Boolean(parsed.flags.force);
@@ -751,9 +764,9 @@ async function cmdCheckTools(args: string[], globalProject: string | undefined, 
   const strict = Boolean(parsed.flags.strict);
   const asJson = Boolean(parsed.flags.json);
 
-  const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
-  const cfg = loadConfig(root);
-  const report = checkTools(root, cfg, { staged });
+  const { simRoot, worktreeRoot } = projectRoots((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
+  const cfg = loadConfig(simRoot);
+  const report = checkTools(worktreeRoot, cfg, { staged });
   if (asJson) {
     printLine(io, JSON.stringify(report.toDict(), null, 2));
   } else {
@@ -781,10 +794,10 @@ async function cmdPromoteSkills(args: string[], globalProject: string | undefine
 
   const strict = Boolean(parsed.flags.strict);
   const asJson = Boolean(parsed.flags.json);
-  const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
-  const { cfg, report } = await withProjectLock(root, () => {
-    const loaded = loadConfig(root);
-    return { cfg: loaded, report: checkTools(root, loaded, { promote: true }) };
+  const { simRoot, worktreeRoot } = projectRoots((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
+  const { cfg, report } = await withProjectLock(simRoot, () => {
+    const loaded = loadConfig(simRoot);
+    return { cfg: loaded, report: checkTools(worktreeRoot, loaded, { promote: true }) };
   });
   if (asJson) {
     printLine(io, JSON.stringify(report.toDict(), null, 2));

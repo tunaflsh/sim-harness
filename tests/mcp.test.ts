@@ -841,3 +841,108 @@ test("MCP init emits a non-fatal warning when tools_dir has undocumented scripts
   assert.equal(Boolean(docInit.isError), false, docInit.text);
   assert.equal(docInit.text.includes("warning:"), false);
 });
+
+test("linked Git worktrees resolve ledger ops to primary worktree (tracked & local), reject init, and scope check_tools/promote_skills locally", async (t) => {
+  if (!gitAvailable()) {
+    t.skip("git not installed");
+    return;
+  }
+
+  const base = makeTempDir("sim-wt-");
+  t.after(() => rmDir(base));
+  const primary = path.join(base, "primary");
+  const wt = path.join(base, "wt-feature");
+  fs.mkdirSync(primary, { recursive: true });
+  copyToyProject(primary, true);
+
+  // 1. Tracked mode: initialize primary, commit .sim/, create linked worktree wt
+  const initRes = await executeSimTool("init", { cwd: primary });
+  assert.equal(Boolean(initRes.isError), false, initRes.text);
+  await executeSimTool("log", {
+    cwd: primary,
+    name: "Baseline bug",
+    what: "Initial check",
+    observed: "Reproduced",
+    verdict: "falsified",
+  });
+  spawnSync("git", ["add", "."], { cwd: primary, encoding: "utf8" });
+  spawnSync("git", ["commit", "-q", "-m", "init with tracked sim"], { cwd: primary, encoding: "utf8" });
+
+  const wtAdd = spawnSync("git", ["worktree", "add", "-q", "-b", "feat/wt", wt], { cwd: primary, encoding: "utf8" });
+  assert.equal(wtAdd.status, 0, wtAdd.stderr);
+  t.after(() => {
+    spawnSync("git", ["worktree", "remove", "--force", wt], { cwd: primary, encoding: "utf8" });
+  });
+
+  // Record snapshot of wt's checked-out .sim/ledger.json — it must remain untouched!
+  const wtLedgerPath = path.join(wt, ".sim", "ledger.json");
+  const wtLedgerBefore = fs.readFileSync(wtLedgerPath, "utf8");
+
+  // Log P2 on primary AFTER wt branched — summary from wt must immediately see P2!
+  await executeSimTool("log", {
+    cwd: primary,
+    name: "Post-branch primary bug",
+    what: "Logged on main",
+    observed: "Seen on main",
+    verdict: "fixed",
+  });
+  const wtSummary = await executeSimTool("summary", { cwd: wt });
+  assert.equal(Boolean(wtSummary.isError), false, wtSummary.text);
+  assert.ok(wtSummary.text.includes("Post-branch primary bug"), wtSummary.text);
+
+  // Logging from wt writes to primary's .sim/ledger.json and leaves wt's copy untouched
+  const wtLog = await executeSimTool("log", {
+    cwd: path.join(wt, "src"),
+    name: "Worktree discovery",
+    what: "Tested in worktree",
+    observed: "Recorded on primary",
+    verdict: "partial",
+  });
+  assert.equal(Boolean(wtLog.isError), false, wtLog.text);
+  assert.ok(wtLog.text.includes("Created P3"));
+  assert.equal(fs.readFileSync(wtLedgerPath, "utf8"), wtLedgerBefore, "linked worktree .sim/ledger.json must not be modified");
+  const primarySummary = await executeSimTool("summary", { cwd: primary });
+  assert.ok(primarySummary.text.includes("Worktree discovery"));
+
+  // init inside linked worktree is rejected cleanly pointing to primary
+  const wtInit = await executeSimTool("init", { cwd: wt });
+  assert.equal(wtInit.isError, true);
+  assert.match(wtInit.text, /cannot run 'init' inside a linked git worktree/);
+  assert.ok(wtInit.text.includes(primary));
+
+  // check_tools & promote_skills in wt inspect/promote wt's own tools/ & .sim/skill-drafts/
+  makeTool(wt, "wt-probe.sh", "#!/bin/sh\necho wt\n");
+  const wtCheckFail = await executeSimTool("check_tools", { cwd: wt });
+  assert.equal(wtCheckFail.isError, true);
+  assert.ok(wtCheckFail.text.includes("tools/wt-probe.sh"));
+  // Primary has no tools/wt-probe.sh so primary check_tools stays clean
+  const primaryCheck = await executeSimTool("check_tools", { cwd: primary });
+  assert.equal(Boolean(primaryCheck.isError), false, primaryCheck.text);
+
+  const wtDrafts = path.join(wt, ".sim", "skill-drafts");
+  fs.mkdirSync(wtDrafts, { recursive: true });
+  fs.writeFileSync(
+    path.join(wtDrafts, "wt-probe.md"),
+    "---\nname: wt-probe\ndescription: Probe inside worktree\n---\n\n# wt-probe\n",
+    "utf8",
+  );
+  const wtPromo = await executeSimTool("promote_skills", { cwd: wt });
+  assert.equal(Boolean(wtPromo.isError), false, wtPromo.text);
+  assert.equal(fs.existsSync(path.join(wt, ".agents", "skills", "wt-probe", "SKILL.md")), true);
+  assert.equal(fs.existsSync(path.join(primary, ".agents", "skills", "wt-probe", "SKILL.md")), false);
+
+  // 2. Local mode: even when linked worktree has NO .sim/ directory at all, summary & log still work!
+  fs.rmSync(path.join(wt, ".sim"), { recursive: true, force: true });
+  const localSummary = await executeSimTool("summary", { cwd: wt });
+  assert.equal(Boolean(localSummary.isError), false, localSummary.text);
+  assert.ok(localSummary.text.includes("Worktree discovery"));
+  const localLog = await executeSimTool("log", {
+    cwd: wt,
+    name: "Local mode worktree log",
+    what: "Logged with no local .sim dir",
+    observed: "Resolved to primary",
+    verdict: "fixed",
+  });
+  assert.equal(Boolean(localLog.isError), false, localLog.text);
+  assert.equal(fs.existsSync(path.join(wt, ".sim")), false, "linked worktree must not create a local .sim/");
+});

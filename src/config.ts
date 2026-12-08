@@ -67,6 +67,19 @@ export function lockPath(root: string): string {
   return path.join(root, SIM_DIR, LOCK_FILE);
 }
 
+export interface GitWorktreeInfo {
+  worktreeTop: string;
+  primaryTop: string;
+  isLinked: boolean;
+}
+
+export interface SimRoots {
+  /** Canonical project root owning `.sim/` (resolved to primary worktree when inside a linked worktree). */
+  simRoot: string;
+  /** Working-tree project root corresponding to the caller's worktree (for tools/skills/git checks). */
+  worktreeRoot: string;
+}
+
 export function isInitialized(root: string): boolean {
   try {
     return fs.statSync(configPath(root)).isFile();
@@ -75,11 +88,47 @@ export function isInitialized(root: string): boolean {
   }
 }
 
-export function findProjectRoot(start?: string): string | null {
+/**
+ * Pure-fs detection of whether `start` lies inside a Git worktree, and if linked,
+ * which primary worktree owns `.git/`. Returns `null` outside Git repos or for bare-only common dirs.
+ */
+export function detectGitWorktree(start?: string): GitWorktreeInfo | null {
   let cur = path.resolve(start || process.cwd());
   while (true) {
-    if (isInitialized(cur)) {
-      return cur;
+    const dotGit = path.join(cur, ".git");
+    try {
+      const st = fs.statSync(dotGit);
+      if (st.isDirectory()) {
+        return { worktreeTop: cur, primaryTop: cur, isLinked: false };
+      }
+      if (st.isFile()) {
+        const raw = fs.readFileSync(dotGit, "utf8");
+        const m = /^gitdir:\s*(.+)\s*$/m.exec(raw);
+        if (!m) return null;
+        const gitDir = path.resolve(cur, m[1].trim());
+        const commonFile = path.join(gitDir, "commondir");
+        if (!fs.existsSync(commonFile)) {
+          // Submodule or non-worktree gitfile: treat as standalone repo root.
+          return { worktreeTop: cur, primaryTop: cur, isLinked: false };
+        }
+        const commonRel = fs.readFileSync(commonFile, "utf8").trim();
+        if (!commonRel) return null;
+        const commonDir = path.resolve(gitDir, commonRel);
+        if (realpathSafe(commonDir) === realpathSafe(gitDir)) {
+          return { worktreeTop: cur, primaryTop: cur, isLinked: false };
+        }
+        // Only redirect to primary worktree when commonDir is a standard `.git` directory (not a bare repo).
+        if (path.basename(commonDir) !== ".git") {
+          return { worktreeTop: cur, primaryTop: cur, isLinked: false };
+        }
+        return {
+          worktreeTop: cur,
+          primaryTop: path.dirname(commonDir),
+          isLinked: true,
+        };
+      }
+    } catch {
+      // No .git at this level; keep walking up.
     }
     const parent = path.dirname(cur);
     if (parent === cur) {
@@ -87,6 +136,50 @@ export function findProjectRoot(start?: string): string | null {
     }
     cur = parent;
   }
+}
+
+function findLocalProjectRoot(start: string, stopAt?: string): string | null {
+  let cur = path.resolve(start);
+  const stop = stopAt ? path.resolve(stopAt) : null;
+  while (true) {
+    if (isInitialized(cur)) {
+      return cur;
+    }
+    if (stop && cur === stop) {
+      return null;
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) {
+      return null;
+    }
+    cur = parent;
+  }
+}
+
+/**
+ * Resolve both the canonical `.sim/` root (`simRoot`, always in the primary Git worktree when
+ * called from a linked worktree) and the caller's corresponding working-tree root (`worktreeRoot`).
+ */
+export function resolveSimRoots(start?: string): SimRoots | null {
+  const startDir = path.resolve(start || process.cwd());
+  const wt = detectGitWorktree(startDir);
+  if (wt?.isLinked) {
+    const rel = path.relative(wt.worktreeTop, startDir);
+    const mappedStart = rel ? path.join(wt.primaryTop, rel) : wt.primaryTop;
+    const primarySimRoot = findLocalProjectRoot(mappedStart, wt.primaryTop);
+    if (primarySimRoot) {
+      const subRel = path.relative(wt.primaryTop, primarySimRoot);
+      const worktreeRoot = subRel ? path.join(wt.worktreeTop, subRel) : wt.worktreeTop;
+      return { simRoot: primarySimRoot, worktreeRoot };
+    }
+    return null;
+  }
+  const local = findLocalProjectRoot(startDir);
+  return local ? { simRoot: local, worktreeRoot: local } : null;
+}
+
+export function findProjectRoot(start?: string): string | null {
+  return resolveSimRoots(start)?.simRoot ?? null;
 }
 
 /**

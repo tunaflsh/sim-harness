@@ -28,7 +28,28 @@ export declare function simDir(root: string): string;
 export declare function configPath(root: string): string;
 export declare function ledgerPath(root: string): string;
 export declare function lockPath(root: string): string;
+export interface GitWorktreeInfo {
+    worktreeTop: string;
+    primaryTop: string;
+    isLinked: boolean;
+}
+export interface SimRoots {
+    /** Canonical project root owning `.sim/` (resolved to primary worktree when inside a linked worktree). */
+    simRoot: string;
+    /** Working-tree project root corresponding to the caller's worktree (for tools/skills/git checks). */
+    worktreeRoot: string;
+}
 export declare function isInitialized(root: string): boolean;
+/**
+ * Pure-fs detection of whether `start` lies inside a Git worktree, and if linked,
+ * which primary worktree owns `.git/`. Returns `null` outside Git repos or for bare-only common dirs.
+ */
+export declare function detectGitWorktree(start?: string): GitWorktreeInfo | null;
+/**
+ * Resolve both the canonical `.sim/` root (`simRoot`, always in the primary Git worktree when
+ * called from a linked worktree) and the caller's corresponding working-tree root (`worktreeRoot`).
+ */
+export declare function resolveSimRoots(start?: string): SimRoots | null;
 export declare function findProjectRoot(start?: string): string | null;
 /**
  * Resolve symlinks for the deepest existing ancestor of `targetPath` and join

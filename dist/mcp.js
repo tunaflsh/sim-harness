@@ -2,7 +2,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CONFIG_FILE, defaultConfig, findProjectRoot, isInitialized, LEDGER_FILE, ledgerPath, loadConfig, SIM_DIR, SimError, TOOL_GATE_MODES, validateConfig, VCS_MODES, VERSION, withProjectLock, writeConfig, } from "./config.js";
+import { CONFIG_FILE, defaultConfig, detectGitWorktree, isInitialized, LEDGER_FILE, ledgerPath, loadConfig, resolveSimRoots, SIM_DIR, SimError, TOOL_GATE_MODES, validateConfig, VCS_MODES, VERSION, withProjectLock, writeConfig, } from "./config.js";
 import { consolidateProblems, find, loadLedger, logAttempt, newLedger, renderFind, renderShowMany, renderSummary, resolveShowIds, saveLedger, setArchived, VERDICTS, } from "./ledger.js";
 import { configureVcs, contextWarnings, installGitHook, syncAll, SyncError } from "./sync.js";
 import { checkTools, formatToolReport } from "./tool-gate.js";
@@ -296,12 +296,15 @@ function resolveStartCwd(args, defaultCwd) {
     }
     throw new SimError("'cwd' is required (pass the workspace/project directory)");
 }
-function requireProjectRoot(cwd) {
-    const root = findProjectRoot(cwd);
-    if (root === null) {
+function requireProjectRoots(cwd) {
+    const roots = resolveSimRoots(cwd);
+    if (roots === null) {
         throw new SimError(`no ${SIM_DIR}/${CONFIG_FILE} found in ${cwd} or any parent; run 'init' first`);
     }
-    return root;
+    return roots;
+}
+function requireProjectRoot(cwd) {
+    return requireProjectRoots(cwd).simRoot;
 }
 function validateToolKeys(toolDef, rawArgs) {
     const allowed = toolDef.inputSchema.properties;
@@ -356,6 +359,10 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 }
                 const root = cwd;
                 fs.mkdirSync(root, { recursive: true });
+                const wt = detectGitWorktree(root);
+                if (wt?.isLinked) {
+                    throw new SimError(`cannot run 'init' inside a linked git worktree (${wt.worktreeTop}); run 'init' in the primary worktree (${wt.primaryTop})`);
+                }
                 const applyInitArgs = (base) => {
                     const cfg = {
                         ...base,
@@ -573,12 +580,12 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 return { text: msg };
             }
             case "check_tools": {
-                const root = requireProjectRoot(cwd);
+                const { simRoot, worktreeRoot } = requireProjectRoots(cwd);
                 const staged = asOptionalBoolean(rawArgs, "staged") ?? false;
                 const strict = asOptionalBoolean(rawArgs, "strict") ?? false;
                 const asJson = asOptionalBoolean(rawArgs, "json") ?? false;
-                const cfg = loadConfig(root);
-                const report = checkTools(root, cfg, { staged });
+                const cfg = loadConfig(simRoot);
+                const report = checkTools(worktreeRoot, cfg, { staged });
                 const isError = !report.ok && (strict || cfg.tool_gate_mode === "enforce");
                 if (asJson) {
                     return { text: JSON.stringify(report.toDict(), null, 2), isError };
@@ -586,12 +593,12 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 return { text: formatToolReport(report), isError };
             }
             case "promote_skills": {
-                const root = requireProjectRoot(cwd);
+                const { simRoot, worktreeRoot } = requireProjectRoots(cwd);
                 const strict = asOptionalBoolean(rawArgs, "strict") ?? false;
                 const asJson = asOptionalBoolean(rawArgs, "json") ?? false;
-                const { cfg, report } = await withProjectLock(root, () => {
-                    const loaded = loadConfig(root);
-                    return { cfg: loaded, report: checkTools(root, loaded, { promote: true }) };
+                const { cfg, report } = await withProjectLock(simRoot, () => {
+                    const loaded = loadConfig(simRoot);
+                    return { cfg: loaded, report: checkTools(worktreeRoot, loaded, { promote: true }) };
                 });
                 const isError = !report.ok && (strict || cfg.tool_gate_mode === "enforce");
                 if (asJson) {
