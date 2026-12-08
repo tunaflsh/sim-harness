@@ -97,10 +97,10 @@ export interface PromoteGitActionResult {
 }
 /**
  * Execute Git state management for `promote` (accepting or dismissing a queued `Q#` entry):
- * - `"land"`: merges unmerged `tip_commit` into the primary worktree (`git merge --no-edit`),
- *   reporting merge conflicts cleanly (leaving `Q#` queued and the conflict state intact for the agent),
- *   then cleans up unshared linked worktrees and merged branches.
- * - `"drop"`: removes unshared linked worktrees/branches without merging, or removes commits for real
+ * - `"land"`: cherry-picks unlanded `base_commit..tip_commit` onto the primary worktree
+ *   (`git cherry-pick`), reporting cherry-pick conflicts cleanly (leaving `Q#` queued and the
+ *   conflict state intact for the agent), then cleans up unshared linked worktrees and branches.
+ * - `"drop"`: removes unshared linked worktrees/branches without landing, or removes commits for real
  *   via `git reset --hard <base>` (if at `HEAD`) / `git rebase --onto <base> <tip>` (remapping later
  *   pending `Q#` entries, and reporting rebase conflicts if any).
  */

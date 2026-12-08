@@ -393,6 +393,9 @@ function checkNoUnfinishedGitOp(worktreeDir, qid, label) {
     if (fs.existsSync(path.join(gitDirAbs, "MERGE_HEAD"))) {
         throw new SimError(`${label} (${worktreeDir}) has an unfinished merge.${formatConflicts()}\nResolve and commit the merge (or run \`git merge --abort\`) before running \`promote\` for ${qid}.`);
     }
+    if (fs.existsSync(path.join(gitDirAbs, "CHERRY_PICK_HEAD"))) {
+        throw new SimError(`${label} (${worktreeDir}) has an unfinished cherry-pick.${formatConflicts()}\nResolve and run \`git cherry-pick --continue\` (or \`git cherry-pick --abort\`) before running \`promote\` for ${qid}.`);
+    }
     if (fs.existsSync(path.join(gitDirAbs, "rebase-merge")) || fs.existsSync(path.join(gitDirAbs, "rebase-apply"))) {
         throw new SimError(`${label} (${worktreeDir}) has an unfinished rebase.${formatConflicts()}\nResolve and run \`git rebase --continue\` (or \`git rebase --abort\`) before running \`promote\` for ${qid}.`);
     }
@@ -531,10 +534,10 @@ function dropCommitsFromWorktree(params) {
 }
 /**
  * Execute Git state management for `promote` (accepting or dismissing a queued `Q#` entry):
- * - `"land"`: merges unmerged `tip_commit` into the primary worktree (`git merge --no-edit`),
- *   reporting merge conflicts cleanly (leaving `Q#` queued and the conflict state intact for the agent),
- *   then cleans up unshared linked worktrees and merged branches.
- * - `"drop"`: removes unshared linked worktrees/branches without merging, or removes commits for real
+ * - `"land"`: cherry-picks unlanded `base_commit..tip_commit` onto the primary worktree
+ *   (`git cherry-pick`), reporting cherry-pick conflicts cleanly (leaving `Q#` queued and the
+ *   conflict state intact for the agent), then cleans up unshared linked worktrees and branches.
+ * - `"drop"`: removes unshared linked worktrees/branches without landing, or removes commits for real
  *   via `git reset --hard <base>` (if at `HEAD`) / `git rebase --onto <base> <tip>` (remapping later
  *   pending `Q#` entries, and reporting rebase conflicts if any).
  */
@@ -575,26 +578,41 @@ export function applyPromoteGitAction(options) {
                 throw new SimError(`linked worktree (${itemWorktree}) has uncommitted changes (${preview}); commit or discard them before promoting ${qid} (or pass git: false / --no-git)`);
             }
         }
+        let verifiedTip;
         if (provenance.tip_commit) {
             const tipCommit = verifyGitCommit(primaryTop, provenance.tip_commit, "tip_commit");
+            verifiedTip = tipCommit;
             const alreadyLanded = runGit(primaryTop, ["merge-base", "--is-ancestor", tipCommit, "HEAD"]).ok;
             if (!alreadyLanded) {
-                const dirtyPrimary = dirtyNonSimFiles(primaryTop, simRelPrefix, false);
-                if (dirtyPrimary.length > 0) {
-                    const preview = dirtyPrimary.slice(0, 5).join(", ") + (dirtyPrimary.length > 5 ? ", …" : "");
-                    throw new SimError(`primary worktree (${primaryTop}) has uncommitted changes (${preview}); commit or stash them before landing ${qid} (or pass git: false / --no-git)`);
-                }
-                const mergeRes = runGit(primaryTop, ["-c", "commit.gpgsign=false", "merge", "--no-edit", tipCommit]);
-                if (!mergeRes.ok) {
-                    const conflicts = listConflictedFiles(primaryTop);
-                    if (conflicts.length > 0) {
-                        throw new SimError(`merge conflict while landing ${qid} (${rangeLabel}) into ${primaryTop}:\n` +
-                            `  conflicted files:\n${conflicts.map((f) => `    - ${f}`).join("\n")}\n` +
-                            `Resolve the conflicts, commit the merge (\`git add <files> && git commit --no-edit\`), then re-run \`promote\` for ${qid} (or abort with \`git merge --abort\`).`);
+                let pickTarget = tipCommit;
+                if (provenance.base_commit) {
+                    const baseCommit = verifyGitCommit(primaryTop, provenance.base_commit, "base_commit");
+                    if (baseCommit === tipCommit) {
+                        pickTarget = null;
                     }
-                    throw new SimError(`git merge failed while landing ${qid}: ${mergeRes.stderr || mergeRes.stdout || "unknown error"}`);
+                    else {
+                        const countRes = runGit(primaryTop, ["rev-list", "--count", `${baseCommit}..${tipCommit}`]);
+                        pickTarget = countRes.ok && Number(countRes.stdout) > 0 ? `${baseCommit}..${tipCommit}` : null;
+                    }
                 }
-                notes.push(`merged ${rangeLabel || tipCommit.slice(0, 7)} into ${primaryBranch ?? "HEAD"}`);
+                if (pickTarget !== null) {
+                    const dirtyPrimary = dirtyNonSimFiles(primaryTop, simRelPrefix, false);
+                    if (dirtyPrimary.length > 0) {
+                        const preview = dirtyPrimary.slice(0, 5).join(", ") + (dirtyPrimary.length > 5 ? ", …" : "");
+                        throw new SimError(`primary worktree (${primaryTop}) has uncommitted changes (${preview}); commit or stash them before landing ${qid} (or pass git: false / --no-git)`);
+                    }
+                    const cpRes = runGit(primaryTop, ["-c", "commit.gpgsign=false", "cherry-pick", pickTarget]);
+                    if (!cpRes.ok) {
+                        const conflicts = listConflictedFiles(primaryTop);
+                        if (conflicts.length > 0) {
+                            throw new SimError(`cherry-pick conflict while landing ${qid} (${rangeLabel || tipCommit.slice(0, 7)}) into ${primaryTop}:\n` +
+                                `  conflicted files:\n${conflicts.map((f) => `    - ${f}`).join("\n")}\n` +
+                                `Resolve the conflicts, run \`git add <files> && git cherry-pick --continue\`, then finish with \`promote\` for ${qid} passing \`git: false\` (\`--no-git\`) — or abort with \`git cherry-pick --abort\`.`);
+                        }
+                        throw new SimError(`git cherry-pick failed while landing ${qid}: ${cpRes.stderr || cpRes.stdout || "unknown error"}`);
+                    }
+                    notes.push(`cherry-picked ${rangeLabel || tipCommit.slice(0, 7)} onto ${primaryBranch ?? "HEAD"}`);
+                }
             }
         }
         if (isLinkedSource && itemWorktree) {
@@ -614,12 +632,20 @@ export function applyPromoteGitAction(options) {
                 notes.push(`kept branch ${provenance.branch} (still referenced by ${sharedBranchIds.join(", ")})`);
             }
             else if (runGit(primaryTop, ["show-ref", "--verify", "--quiet", `refs/heads/${provenance.branch}`]).ok) {
-                const delRes = runGit(primaryTop, ["branch", "-d", provenance.branch]);
-                if (delRes.ok) {
-                    notes.push(`deleted branch ${provenance.branch}`);
+                const extraRes = verifiedTip
+                    ? runGit(primaryTop, ["rev-list", "--count", `${verifiedTip}..refs/heads/${provenance.branch}`])
+                    : null;
+                if (!extraRes || (extraRes.ok && Number(extraRes.stdout) === 0)) {
+                    const delRes = runGit(primaryTop, ["branch", "-D", provenance.branch]);
+                    if (delRes.ok) {
+                        notes.push(`deleted branch ${provenance.branch}`);
+                    }
+                    else {
+                        throw new SimError(`failed to delete branch ${provenance.branch}: ${delRes.stderr || delRes.stdout}`);
+                    }
                 }
                 else {
-                    notes.push(`kept branch ${provenance.branch} (has unmerged commits beyond ${rangeLabel || "tip"})`);
+                    notes.push(`kept branch ${provenance.branch} (has unlanded commits beyond ${rangeLabel || "tip"})`);
                 }
             }
         }
