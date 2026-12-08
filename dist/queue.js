@@ -3,6 +3,7 @@ import { queuePath, readJson, SimError, writeJson } from "./config.js";
 import { BRIEFING_FIELD_LIMIT, canonicalId, idNum, normalizeName, nowIso, SOFT_LIMIT_CHARS, VERDICT_MARK, VERDICTS, } from "./ledger.js";
 export const QUEUE_VERSION = 1;
 const QUEUE_ID_RE = /^\s*[Qq]\s*(\d+)\s*$/;
+const COMMIT_SHA_RE = /^[0-9a-f]{7,64}$/i;
 function isPlainObject(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -126,6 +127,26 @@ export function normalizeQueue(data) {
         if (typeof raw.reopen === "boolean" && raw.reopen) {
             item.reopen = true;
         }
+        if (typeof raw.worktree === "string" && raw.worktree.trim()) {
+            item.worktree = raw.worktree.trim();
+        }
+        if (typeof raw.branch === "string" && raw.branch.trim()) {
+            item.branch = raw.branch.trim();
+        }
+        if (typeof raw.base_commit === "string" && raw.base_commit.trim()) {
+            const sha = raw.base_commit.trim();
+            if (!COMMIT_SHA_RE.test(sha)) {
+                throw new SimError(`${id}: 'base_commit' must be a valid hex commit hash, got ${JSON.stringify(raw.base_commit)}`);
+            }
+            item.base_commit = sha.toLowerCase();
+        }
+        if (typeof raw.tip_commit === "string" && raw.tip_commit.trim()) {
+            const sha = raw.tip_commit.trim();
+            if (!COMMIT_SHA_RE.test(sha)) {
+                throw new SimError(`${id}: 'tip_commit' must be a valid hex commit hash, got ${JSON.stringify(raw.tip_commit)}`);
+            }
+            item.tip_commit = sha.toLowerCase();
+        }
         items.push(item);
     }
     const ids = items.map((x) => x.id);
@@ -230,6 +251,16 @@ export function enqueueAttempt(queue, input) {
             warnings.push(`'${field}' is ${val.length} chars (> ${SOFT_LIMIT_CHARS}); keep it to 1-2 sentences and put raw logs/diffs in evidence files`);
         }
     }
+    const worktree = (input.worktree ?? "").trim();
+    const branch = (input.branch ?? "").trim();
+    const baseCommit = (input.base_commit ?? "").trim();
+    const tipCommit = (input.tip_commit ?? "").trim();
+    if (baseCommit && !COMMIT_SHA_RE.test(baseCommit)) {
+        throw new SimError(`'base_commit' must be a valid hex commit hash, got ${JSON.stringify(input.base_commit)}`);
+    }
+    if (tipCommit && !COMMIT_SHA_RE.test(tipCommit)) {
+        throw new SimError(`'tip_commit' must be a valid hex commit hash, got ${JSON.stringify(input.tip_commit)}`);
+    }
     const id = `Q${queue.next_id}`;
     queue.next_id += 1;
     const item = {
@@ -248,9 +279,25 @@ export function enqueueAttempt(queue, input) {
         harness: (input.harness ?? "").trim(),
         model: (input.model ?? "").trim(),
         timestamp: ts,
+        ...(worktree ? { worktree } : {}),
+        ...(branch ? { branch } : {}),
+        ...(baseCommit ? { base_commit: baseCommit.toLowerCase() } : {}),
+        ...(tipCommit ? { tip_commit: tipCommit.toLowerCase() } : {}),
     };
     queue.items.push(item);
     return { item, warnings };
+}
+function formatCommitRange(item) {
+    if (item.base_commit && item.tip_commit) {
+        return `${item.base_commit.slice(0, 7)}..${item.tip_commit.slice(0, 7)}`;
+    }
+    if (item.tip_commit) {
+        return item.tip_commit.slice(0, 7);
+    }
+    if (item.base_commit) {
+        return `${item.base_commit.slice(0, 7)}..`;
+    }
+    return "";
 }
 export const PENDING_QUEUE_HEADING = "### Pending Queue (awaiting coordinator review / feedback)";
 export function renderQueueSummary(queue) {
@@ -267,7 +314,10 @@ export function renderQueueSummary(queue) {
             : item.predicted
                 ? ` | predicted: ${brief(item.predicted)}`
                 : "";
-        lines.push(`- **${item.id}** [${target} | ${state}${flags}]: ${brief(item.what)}${detail}`);
+        const range = formatCommitRange(item);
+        const gitBits = [item.branch ? brief(item.branch, 60) : "", range].filter(Boolean).join(" ");
+        const gitSuffix = gitBits ? ` | git: ${gitBits}` : "";
+        lines.push(`- **${item.id}** [${target} | ${state}${flags}]: ${brief(item.what)}${detail}${gitSuffix}`);
     }
     return lines;
 }
@@ -286,6 +336,19 @@ export function renderQueueShow(item) {
         provParts.push(`model=${item.model}`);
     const prov = provParts.length > 0 ? "  " + provParts.join(" ") : "";
     lines.push(`queued: ${item.timestamp || ""}${prov}`.trimEnd());
+    const gitParts = [];
+    if (item.branch)
+        gitParts.push(`branch=${item.branch}`);
+    if (item.base_commit)
+        gitParts.push(`base=${item.base_commit}`);
+    if (item.tip_commit)
+        gitParts.push(`tip=${item.tip_commit}`);
+    if (gitParts.length > 0) {
+        lines.push(`git: ${gitParts.join(" ")}`);
+    }
+    if (item.worktree) {
+        lines.push(`worktree: ${item.worktree}`);
+    }
     if (item.reopen) {
         lines.push("reopen: true");
     }

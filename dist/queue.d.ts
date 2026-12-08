@@ -16,6 +16,10 @@ export interface QueueItem {
     harness: string;
     model: string;
     timestamp: string;
+    worktree?: string;
+    branch?: string;
+    base_commit?: string;
+    tip_commit?: string;
 }
 export interface Queue {
     version: number;
@@ -38,6 +42,10 @@ export interface EnqueueInput {
     model?: string;
     timestamp?: string;
     now?: string;
+    worktree?: string;
+    branch?: string;
+    base_commit?: string;
+    tip_commit?: string;
 }
 export interface EnqueueResult {
     item: QueueItem;

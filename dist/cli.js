@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { CONFIG_FILE, defaultConfig, detectGitWorktree, isInitialized, LEDGER_FILE, ledgerPath, loadConfig, resolveSimRoots, SIM_DIR, SimError, TOOL_GATE_MODES, validateConfig, VCS_MODES, VERSION, withProjectLock, writeConfig, } from "./config.js";
+import { CONFIG_FILE, defaultConfig, detectGitWorktree, isInitialized, LEDGER_FILE, ledgerPath, loadConfig, resolveQueueGitProvenance, resolveSimRoots, SIM_DIR, SimError, TOOL_GATE_MODES, validateConfig, VCS_MODES, VERSION, withProjectLock, writeConfig, } from "./config.js";
 import { archiveProblem, consolidateProblems, find, getProblem, loadLedger, logAttempt, newLedger, renderFind, renderShow, renderSummary, resolveId, saveLedger, unarchiveProblem, VERDICTS, } from "./ledger.js";
 import { canonicalQueueId, enqueueAttempt, getQueueItem, isQueueId, loadQueue, removeQueueItem, renderQueueShow, renderQueueSummary, saveQueue, } from "./queue.js";
 import { configureVcs, contextWarnings, installGitHook, syncAll, SyncError } from "./sync.js";
@@ -59,7 +59,8 @@ const COMMAND_HELP = {
     queue: `Usage: sim queue (--id P# | --name "...") --what "..." [--predicted "..."]
                  [--observed "..."] [--verdict falsified|partial|fixed|regressed]
                  [--reopen] [--reverted | --no-reverted] [--files ...] [--evidence ...]
-                 [--tags ...] [--harness NAME] [--model NAME] [--timestamp ISO]
+                 [--tags ...] [--base-commit REV] [--tip-commit REV]
+                 [--harness NAME] [--model NAME] [--timestamp ISO]
 `,
     promote: `Usage: sim promote <Q#> [--dismiss] [--observed "..."] [--verdict V]
                    [--problem-id P# | --name "..."] [--what "..."] [--predicted "..."]
@@ -609,6 +610,8 @@ async function cmdQueue(args, globalProject, io) {
             "predicted",
             "observed",
             "verdict",
+            "base-commit",
+            "tip-commit",
             "harness",
             "model",
             "timestamp",
@@ -641,7 +644,11 @@ async function cmdQueue(args, globalProject, io) {
         throw new UsageError(`--verdict must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(verdict)}`);
     }
     const reverted = parsed.flags.reverted ? true : parsed.flags["no-reverted"] ? false : undefined;
-    const root = projectRoot(parsed.flags.project ?? globalProject, io.cwd);
+    const { simRoot: root, worktreeRoot } = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
+    const gitProv = resolveQueueGitProvenance(worktreeRoot, {
+        baseCommit: parsed.flags["base-commit"],
+        tipCommit: parsed.flags["tip-commit"],
+    });
     await withProjectLock(root, () => {
         if (pid !== undefined) {
             const ledger = loadLedger(root);
@@ -663,6 +670,7 @@ async function cmdQueue(args, globalProject, io) {
             harness: parsed.flags.harness !== undefined ? parsed.flags.harness : (io.env.SIM_HARNESS ?? ""),
             model: parsed.flags.model !== undefined ? parsed.flags.model : (io.env.SIM_MODEL ?? ""),
             timestamp: parsed.flags.timestamp,
+            ...gitProv,
         });
         saveQueue(root, queue);
         for (const w of res.warnings) {

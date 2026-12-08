@@ -12,6 +12,7 @@ import {
   LEDGER_FILE,
   ledgerPath,
   loadConfig,
+  resolveQueueGitProvenance,
   resolveSimRoots,
   SIM_DIR,
   SimError,
@@ -118,7 +119,8 @@ const COMMAND_HELP: Record<string, string> = {
   queue: `Usage: sim queue (--id P# | --name "...") --what "..." [--predicted "..."]
                  [--observed "..."] [--verdict falsified|partial|fixed|regressed]
                  [--reopen] [--reverted | --no-reverted] [--files ...] [--evidence ...]
-                 [--tags ...] [--harness NAME] [--model NAME] [--timestamp ISO]
+                 [--tags ...] [--base-commit REV] [--tip-commit REV]
+                 [--harness NAME] [--model NAME] [--timestamp ISO]
 `,
   promote: `Usage: sim promote <Q#> [--dismiss] [--observed "..."] [--verdict V]
                    [--problem-id P# | --name "..."] [--what "..."] [--predicted "..."]
@@ -738,6 +740,8 @@ async function cmdQueue(args: string[], globalProject: string | undefined, io: C
       "predicted",
       "observed",
       "verdict",
+      "base-commit",
+      "tip-commit",
       "harness",
       "model",
       "timestamp",
@@ -772,7 +776,14 @@ async function cmdQueue(args: string[], globalProject: string | undefined, io: C
   }
 
   const reverted = parsed.flags.reverted ? true : parsed.flags["no-reverted"] ? false : undefined;
-  const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
+  const { simRoot: root, worktreeRoot } = projectRoots(
+    (parsed.flags.project as string | undefined) ?? globalProject,
+    io.cwd,
+  );
+  const gitProv = resolveQueueGitProvenance(worktreeRoot, {
+    baseCommit: parsed.flags["base-commit"] as string | undefined,
+    tipCommit: parsed.flags["tip-commit"] as string | undefined,
+  });
 
   await withProjectLock(root, () => {
     if (pid !== undefined) {
@@ -796,6 +807,7 @@ async function cmdQueue(args: string[], globalProject: string | undefined, io: C
         parsed.flags.harness !== undefined ? (parsed.flags.harness as string) : (io.env.SIM_HARNESS ?? ""),
       model: parsed.flags.model !== undefined ? (parsed.flags.model as string) : (io.env.SIM_MODEL ?? ""),
       timestamp: parsed.flags.timestamp as string | undefined,
+      ...gitProv,
     });
     saveQueue(root, queue);
     for (const w of res.warnings) {

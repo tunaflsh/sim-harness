@@ -11,6 +11,7 @@ import {
   LEDGER_FILE,
   ledgerPath,
   loadConfig,
+  resolveQueueGitProvenance,
   resolveSimRoots,
   SIM_DIR,
   SimError,
@@ -193,6 +194,16 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         harness: { type: "string", description: "Optional harness audit tag (falls back to SIM_HARNESS env var)." },
         model: { type: "string", description: "Optional model audit tag (falls back to SIM_MODEL env var)." },
         timestamp: { type: "string", description: "Optional ISO-8601 timestamp." },
+        base_commit: {
+          type: "string",
+          description:
+            "Optional base commit hash or ref for the change range (auto-detected in Git repos and verified as an ancestor of tip_commit).",
+        },
+        tip_commit: {
+          type: "string",
+          description:
+            "Optional tip commit hash or ref for the change range (defaults to current HEAD in Git repos and verified as a valid commit).",
+        },
       },
       required: ["cwd", "what"],
     },
@@ -569,7 +580,7 @@ export async function executeSimTool(
       }
 
       case "queue": {
-        const root = requireProjectRoot(cwd);
+        const { simRoot: root, worktreeRoot } = requireProjectRoots(cwd);
         const rawPid = asOptionalString(rawArgs, "id");
         const rawName = asOptionalString(rawArgs, "name");
         const pid = rawPid && rawPid.trim() ? rawPid : undefined;
@@ -586,6 +597,9 @@ export async function executeSimTool(
         const harness = asOptionalString(rawArgs, "harness") ?? env.SIM_HARNESS ?? "";
         const model = asOptionalString(rawArgs, "model") ?? env.SIM_MODEL ?? "";
         const timestamp = asOptionalString(rawArgs, "timestamp");
+        const baseCommit = asOptionalString(rawArgs, "base_commit");
+        const tipCommit = asOptionalString(rawArgs, "tip_commit");
+        const gitProv = resolveQueueGitProvenance(worktreeRoot, { baseCommit, tipCommit });
 
         const lines = await withProjectLock(root, () => {
           if (pid !== undefined) {
@@ -608,6 +622,7 @@ export async function executeSimTool(
             harness,
             model,
             timestamp,
+            ...gitProv,
           });
           saveQueue(root, queue);
           const target = res.item.problem_id ? `-> ${res.item.problem_id}` : `new: ${res.item.name}`;

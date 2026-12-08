@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -145,6 +146,113 @@ export function resolveSimRoots(start) {
 }
 export function findProjectRoot(start) {
     return resolveSimRoots(start)?.simRoot ?? null;
+}
+const COMMIT_HASH_RE = /^[0-9a-f]{40,64}$/i;
+function runGitReadOnly(cwd, args) {
+    const res = spawnSync("git", args, { cwd, encoding: "utf8" });
+    if (res.error) {
+        return { ok: false, missingGit: true, stdout: "" };
+    }
+    return { ok: res.status === 0, missingGit: false, stdout: (res.stdout ?? "").trim() };
+}
+function verifyGitCommit(gitDir, ref, fieldName) {
+    const trimmed = ref.trim();
+    if (!trimmed || trimmed.startsWith("-")) {
+        throw new SimError(`invalid ${fieldName} ${JSON.stringify(ref)}: not a valid commit in this repository`);
+    }
+    const res = runGitReadOnly(gitDir, ["rev-parse", "--verify", "--quiet", `${trimmed}^{commit}`]);
+    if (res.missingGit) {
+        throw new SimError(`cannot verify '${fieldName}': git is not available`);
+    }
+    if (!res.ok || !COMMIT_HASH_RE.test(res.stdout)) {
+        throw new SimError(`invalid ${fieldName} ${JSON.stringify(ref)}: not a valid commit in this repository`);
+    }
+    return res.stdout.toLowerCase();
+}
+/**
+ * Capture read-only git provenance (`worktree`, `branch`, `base_commit`, `tip_commit`)
+ * for a queued attempt from the caller's working directory. Explicit `baseCommit` /
+ * `tipCommit` values are verified against git, and when both are present `base_commit`
+ * is verified to be an ancestor of `tip_commit`.
+ */
+export function resolveQueueGitProvenance(callingDir, explicit = {}) {
+    const rawBase = explicit.baseCommit !== undefined && explicit.baseCommit.trim() !== "" ? explicit.baseCommit.trim() : undefined;
+    const rawTip = explicit.tipCommit !== undefined && explicit.tipCommit.trim() !== "" ? explicit.tipCommit.trim() : undefined;
+    const wt = detectGitWorktree(callingDir);
+    if (!wt) {
+        if (rawBase !== undefined) {
+            throw new SimError("cannot verify 'base_commit' outside a git repository");
+        }
+        if (rawTip !== undefined) {
+            throw new SimError("cannot verify 'tip_commit' outside a git repository");
+        }
+        return {};
+    }
+    const headCheck = runGitReadOnly(wt.worktreeTop, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+    if (headCheck.missingGit) {
+        if (rawBase !== undefined) {
+            throw new SimError("cannot verify 'base_commit': git is not available");
+        }
+        if (rawTip !== undefined) {
+            throw new SimError("cannot verify 'tip_commit': git is not available");
+        }
+        return {};
+    }
+    const branchRes = runGitReadOnly(wt.worktreeTop, ["symbolic-ref", "--short", "HEAD"]);
+    const branch = branchRes.ok && branchRes.stdout ? branchRes.stdout : undefined;
+    const tipCommit = rawTip !== undefined
+        ? verifyGitCommit(wt.worktreeTop, rawTip, "tip_commit")
+        : headCheck.ok && COMMIT_HASH_RE.test(headCheck.stdout)
+            ? headCheck.stdout.toLowerCase()
+            : undefined;
+    let baseCommit;
+    if (rawBase !== undefined) {
+        baseCommit = verifyGitCommit(wt.worktreeTop, rawBase, "base_commit");
+    }
+    else if (tipCommit !== undefined) {
+        if (wt.isLinked) {
+            const primaryHead = runGitReadOnly(wt.primaryTop, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+            if (primaryHead.ok && COMMIT_HASH_RE.test(primaryHead.stdout)) {
+                const mb = runGitReadOnly(wt.worktreeTop, ["merge-base", primaryHead.stdout, tipCommit]);
+                if (mb.ok && COMMIT_HASH_RE.test(mb.stdout)) {
+                    baseCommit = mb.stdout.toLowerCase();
+                }
+            }
+        }
+        else {
+            const mbUpstream = runGitReadOnly(wt.worktreeTop, ["merge-base", "@{upstream}", tipCommit]);
+            if (mbUpstream.ok && COMMIT_HASH_RE.test(mbUpstream.stdout) && mbUpstream.stdout.toLowerCase() !== tipCommit) {
+                baseCommit = mbUpstream.stdout.toLowerCase();
+            }
+            else if (branch && branch !== "main" && branch !== "master") {
+                for (const defaultRef of ["main", "master"]) {
+                    const mbDefault = runGitReadOnly(wt.worktreeTop, ["merge-base", defaultRef, tipCommit]);
+                    if (mbDefault.ok && COMMIT_HASH_RE.test(mbDefault.stdout)) {
+                        baseCommit = mbDefault.stdout.toLowerCase();
+                        break;
+                    }
+                }
+            }
+            if (baseCommit === undefined) {
+                const parent = runGitReadOnly(wt.worktreeTop, ["rev-parse", "--verify", "--quiet", `${tipCommit}~1^{commit}`]);
+                if (parent.ok && COMMIT_HASH_RE.test(parent.stdout)) {
+                    baseCommit = parent.stdout.toLowerCase();
+                }
+            }
+        }
+    }
+    if (baseCommit !== undefined && tipCommit !== undefined) {
+        const anc = runGitReadOnly(wt.worktreeTop, ["merge-base", "--is-ancestor", baseCommit, tipCommit]);
+        if (!anc.ok) {
+            throw new SimError(`base_commit (${baseCommit.slice(0, 7)}) is not an ancestor of tip_commit (${tipCommit.slice(0, 7)})`);
+        }
+    }
+    return {
+        worktree: wt.worktreeTop,
+        ...(branch ? { branch } : {}),
+        ...(baseCommit ? { base_commit: baseCommit } : {}),
+        ...(tipCommit ? { tip_commit: tipCommit } : {}),
+    };
 }
 /**
  * Resolve symlinks for the deepest existing ancestor of `targetPath` and join

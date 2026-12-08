@@ -53,6 +53,22 @@ export declare function detectGitWorktree(start?: string): GitWorktreeInfo | nul
  */
 export declare function resolveSimRoots(start?: string): SimRoots | null;
 export declare function findProjectRoot(start?: string): string | null;
+export interface QueueGitProvenance {
+    worktree?: string;
+    branch?: string;
+    base_commit?: string;
+    tip_commit?: string;
+}
+/**
+ * Capture read-only git provenance (`worktree`, `branch`, `base_commit`, `tip_commit`)
+ * for a queued attempt from the caller's working directory. Explicit `baseCommit` /
+ * `tipCommit` values are verified against git, and when both are present `base_commit`
+ * is verified to be an ancestor of `tip_commit`.
+ */
+export declare function resolveQueueGitProvenance(callingDir: string, explicit?: {
+    baseCommit?: string;
+    tipCommit?: string;
+}): QueueGitProvenance;
 /**
  * Resolve symlinks for the deepest existing ancestor of `targetPath` and join
  * the remaining segments, even when the target file does not exist yet.

@@ -1,4 +1,5 @@
 import * as assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
@@ -9,6 +10,7 @@ import * as sync from "../src/sync.js";
 import {
   assertOk,
   copyToyProject,
+  gitAvailable,
   makeSkill,
   makeTempDir,
   makeTool,
@@ -735,4 +737,110 @@ test("CLI queue -> find --id Q# -> promote / dismiss lifecycle (default summary 
   assert.equal(sum2.includes("### Pending Queue"), false);
   assert.ok(sum2.includes("**P1** [ux | 1 fixed]: Onboarding tone"));
   assert.equal(sum2.includes("Throwaway noise"), false);
+
+  // Passing --base-commit outside a git repository fails cleanly
+  const nonGit = makeTempDir("sim-cli-nongit-");
+  t.after(() => rmDir(nonGit));
+  copyToyProject(nonGit, false);
+  assertOk(runCliSync(nonGit, ["init"]));
+  const nonGitCommit = runCliSync(nonGit, [
+    "queue",
+    "--name",
+    "Non-git commit check",
+    "--what",
+    "Should fail commit verification",
+    "--base-commit",
+    "deadbeef",
+  ]);
+  assert.equal(nonGitCommit.status, 2);
+  assert.match(nonGitCommit.stderr, /cannot verify 'base_commit' outside a git repository/);
+});
+
+test("CLI queue captures and verifies base_commit and tip_commit across multi-commit changes", (t) => {
+  if (!gitAvailable()) {
+    t.skip("git not installed");
+    return;
+  }
+  const p = makeTempDir("sim-cli-git-");
+  t.after(() => rmDir(p));
+  copyToyProject(p, true);
+  assertOk(runCliSync(p, ["init"]));
+
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", args, { cwd: p, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+
+  git("add", ".");
+  git("commit", "-q", "-m", "initial commit");
+  const c1 = git("rev-parse", "HEAD");
+  fs.writeFileSync(path.join(p, "step1.txt"), "one\n", "utf8");
+  git("add", "step1.txt");
+  git("commit", "-q", "-m", "step 1");
+  const c2 = git("rev-parse", "HEAD");
+
+  fs.writeFileSync(path.join(p, "step2.txt"), "two\n", "utf8");
+  git("add", "step2.txt");
+  git("commit", "-q", "-m", "step 2");
+  const c3 = git("rev-parse", "HEAD");
+
+  // Explicit multi-commit range using short hashes resolves & verifies to full 40-char SHAs
+  assertOk(
+    runCliSync(p, [
+      "queue",
+      "--name",
+      "Multi-commit refactor",
+      "--what",
+      "Split pipeline across two commits",
+      "--predicted",
+      "Reduces latency",
+      "--base-commit",
+      c1.slice(0, 7),
+      "--tip-commit",
+      c3.slice(0, 7),
+    ]),
+  );
+
+  const q1Json = JSON.parse(assertOk(runCliSync(p, ["find", "--id", "Q1", "--json"])).stdout);
+  assert.equal(q1Json.base_commit, c1);
+  assert.equal(q1Json.tip_commit, c3);
+  assert.equal(q1Json.worktree, p);
+  assert.ok(typeof q1Json.branch === "string" && q1Json.branch.length > 0);
+
+  const q1Text = assertOk(runCliSync(p, ["find", "--id", "Q1"])).stdout;
+  assert.ok(q1Text.includes(`base=${c1}`));
+  assert.ok(q1Text.includes(`tip=${c3}`));
+  assert.ok(q1Text.includes(`worktree: ${p}`));
+
+  const sumQ = assertOk(runCliSync(p, ["summary", "--include-queue"])).stdout;
+  assert.ok(sumQ.includes(`${c1.slice(0, 7)}..${c3.slice(0, 7)}`));
+
+  // Invalid commit hash rejected cleanly
+  const badHash = runCliSync(p, [
+    "queue",
+    "--name",
+    "Bad hash",
+    "--what",
+    "Invalid sha",
+    "--base-commit",
+    "0000000000000000000000000000000000000000",
+  ]);
+  assert.equal(badHash.status, 2);
+  assert.match(badHash.stderr, /invalid base_commit/);
+
+  // Reversed base/tip (base not an ancestor of tip) rejected cleanly
+  const reversed = runCliSync(p, [
+    "queue",
+    "--name",
+    "Reversed range",
+    "--what",
+    "Swapped commits",
+    "--base-commit",
+    c3,
+    "--tip-commit",
+    c2,
+  ]);
+  assert.equal(reversed.status, 2);
+  assert.match(reversed.stderr, /not an ancestor of tip_commit/);
 });

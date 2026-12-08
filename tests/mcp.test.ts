@@ -1051,22 +1051,78 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   assert.equal(fs.existsSync(path.join(wt, ".agents", "skills", "wt-probe", "SKILL.md")), true);
   assert.equal(fs.existsSync(path.join(primary, ".agents", "skills", "wt-probe", "SKILL.md")), false);
 
-  // Queueing from linked worktree writes to primary's .sim/queue.json (no worktree metadata, dismissible from primary)
+  // Queueing from linked worktree after multi-commit work records exact fork base_commit, tip_commit, branch, and worktree
+  const forkBase = spawnSync("git", ["rev-parse", "HEAD"], { cwd: wt, encoding: "utf8" }).stdout.trim();
+  // Advance primary independently to prove merge-base still resolves the exact fork point
+  fs.writeFileSync(path.join(primary, "main-only.txt"), "main\n", "utf8");
+  spawnSync("git", ["add", "main-only.txt"], { cwd: primary, encoding: "utf8" });
+  spawnSync("git", ["commit", "-q", "-m", "advance primary"], { cwd: primary, encoding: "utf8" });
+
+  // Make two commits inside the linked worktree
+  fs.writeFileSync(path.join(wt, "feat-1.txt"), "commit 1\n", "utf8");
+  spawnSync("git", ["add", "feat-1.txt"], { cwd: wt, encoding: "utf8" });
+  spawnSync("git", ["commit", "-q", "-m", "wt commit 1"], { cwd: wt, encoding: "utf8" });
+  const wtCommit1 = spawnSync("git", ["rev-parse", "HEAD"], { cwd: wt, encoding: "utf8" }).stdout.trim();
+
+  fs.writeFileSync(path.join(wt, "feat-2.txt"), "commit 2\n", "utf8");
+  spawnSync("git", ["add", "feat-2.txt"], { cwd: wt, encoding: "utf8" });
+  spawnSync("git", ["commit", "-q", "-m", "wt commit 2"], { cwd: wt, encoding: "utf8" });
+  const wtCommit2 = spawnSync("git", ["rev-parse", "HEAD"], { cwd: wt, encoding: "utf8" }).stdout.trim();
+
   const wtQueue = await executeSimTool("queue", {
     cwd: wt,
     name: "Queued from linked worktree",
-    what: "Proposed fix awaiting feedback",
+    what: "Proposed multi-commit fix awaiting feedback",
     predicted: "Resolves flicker",
   });
   assert.equal(Boolean(wtQueue.isError), false, wtQueue.text);
   assert.equal(fs.existsSync(path.join(primary, ".sim", "queue.json")), true);
   assert.equal(fs.existsSync(path.join(wt, ".sim", "queue.json")), false);
   assert.equal((await executeSimTool("summary", { cwd: primary })).text.includes("Queued from linked worktree"), false);
-  assert.ok(
-    (await executeSimTool("summary", { cwd: primary, include_queue: true })).text.includes(
-      "Queued from linked worktree",
-    ),
-  );
+  const coordSummary = await executeSimTool("summary", { cwd: primary, include_queue: true });
+  assert.ok(coordSummary.text.includes("Queued from linked worktree"));
+  assert.ok(coordSummary.text.includes(`git: feat/wt ${forkBase.slice(0, 7)}..${wtCommit2.slice(0, 7)}`), coordSummary.text);
+
+  const q1Detail = await executeSimTool("find", { cwd: primary, id: "Q1" });
+  assert.equal(Boolean(q1Detail.isError), false, q1Detail.text);
+  assert.ok(q1Detail.text.includes(`git: branch=feat/wt base=${forkBase} tip=${wtCommit2}`), q1Detail.text);
+  assert.ok(q1Detail.text.includes(`worktree: ${wt}`), q1Detail.text);
+
+  const q1Json = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q1", json: true })).text);
+  assert.equal(q1Json.branch, "feat/wt");
+  assert.equal(q1Json.worktree, wt);
+  assert.equal(q1Json.base_commit, forkBase);
+  assert.equal(q1Json.tip_commit, wtCommit2);
+
+  // Commit hash verification rejects nonexistent hashes, flag-like refs, and non-ancestor ranges
+  const badBase = await executeSimTool("queue", {
+    cwd: wt,
+    name: "Bad base",
+    what: "Should reject bogus base",
+    base_commit: "deadbeefdeadbeef",
+  });
+  assert.equal(badBase.isError, true);
+  assert.match(badBase.text, /invalid base_commit/);
+
+  const badTip = await executeSimTool("queue", {
+    cwd: wt,
+    name: "Bad tip",
+    what: "Should reject bogus tip",
+    tip_commit: "--all",
+  });
+  assert.equal(badTip.isError, true);
+  assert.match(badTip.text, /invalid tip_commit/);
+
+  const swappedRange = await executeSimTool("queue", {
+    cwd: wt,
+    name: "Swapped range",
+    what: "Should reject non-ancestor base",
+    base_commit: wtCommit2,
+    tip_commit: wtCommit1,
+  });
+  assert.equal(swappedRange.isError, true);
+  assert.match(swappedRange.text, /not an ancestor of tip_commit/);
+
   assert.equal(Boolean((await executeSimTool("promote", { cwd: primary, id: "Q1", dismiss: true })).isError), false);
 
   // 2. Local mode: even when linked worktree has NO .sim/ directory at all, summary & queue still work!
