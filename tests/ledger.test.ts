@@ -36,6 +36,7 @@ function log(
     tags: opts.tags,
     harness: opts.harness,
     model: opts.model,
+    timestamp: opts.timestamp,
   });
 }
 
@@ -206,6 +207,16 @@ test("logAttempt rejects unevaluated attempts, bad verdict, bad targets, and war
 
   const res2 = log(ledger, "partial", 1, { observed: "y".repeat(280) });
   assert.deepEqual(res2.warnings, []);
+
+  // Optional backdated timestamp validates ISO strings and preserves earliest opened_at / latest updated_at
+  assert.throws(() => log(ledger, "falsified", 2, { timestamp: "not-a-date" }), /ISO timestamp/);
+  const backdated = log(ledger, "falsified", 3, {
+    pid: res2.problem.id,
+    timestamp: "2025-01-15T10:00:00Z",
+  });
+  assert.equal(backdated.attempt.timestamp, "2025-01-15T10:00:00Z");
+  assert.equal(backdated.problem.opened_at, "2025-01-15T10:00:00Z");
+  assert.equal(backdated.problem.updated_at, ts(1));
 });
 
 // --------------------------------------------------------------------------- dedup, ids, aliases, merge

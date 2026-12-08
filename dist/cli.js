@@ -4,7 +4,7 @@ import * as path from "node:path";
 import * as readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { CONFIG_FILE, defaultConfig, findProjectRoot, isInitialized, LEDGER_FILE, ledgerPath, loadConfig, SIM_DIR, SimError, TOOL_GATE_MODES, validateConfig, VCS_MODES, VERSION, withProjectLock, writeConfig, } from "./config.js";
-import { archiveProblem, find, importBatch, loadLedger, logAttempt, merge, newLedger, renderFind, renderShowMany, renderSummary, resolveId, resolveShowIds, saveLedger, unarchiveProblem, VERDICTS, } from "./ledger.js";
+import { archiveProblem, find, loadLedger, logAttempt, merge, newLedger, renderFind, renderShowMany, renderSummary, resolveId, resolveShowIds, saveLedger, unarchiveProblem, VERDICTS, } from "./ledger.js";
 import { configureVcs, contextWarnings, installGitHook, syncAll, SyncError } from "./sync.js";
 import { checkTools, formatToolReport } from "./tool-gate.js";
 function defaultIO() {
@@ -33,7 +33,6 @@ Commands:
   archive            Archive P# out of the default briefing
   unarchive          Restore an archived P# back to the briefing
   merge              Merge duplicate problem SRC into DST
-  import             Atomically validate, deduplicate, and bulk-import a JSON batch
   summary            Print the SIM briefing of evaluated problems
   show               Show full history of one or more problems
   find               Search problems and attempts
@@ -61,15 +60,13 @@ const COMMAND_HELP = {
     log: `Usage: sim log (--id P# | --name "...") --what "..." --observed "..."
                --verdict falsified|partial|fixed|regressed [--predicted "..."]
                [--reopen] [--reverted | --no-reverted] [--files ...] [--evidence ...]
-               [--tags ...] [--harness NAME] [--model NAME]
+               [--tags ...] [--harness NAME] [--model NAME] [--timestamp ISO]
 `,
     archive: `Usage: sim archive <P#>
 `,
     unarchive: `Usage: sim unarchive <P#>
 `,
     merge: `Usage: sim merge <src_id> <dst_id>
-`,
-    import: `Usage: sim import <batch.json | -> [--dry-run] [--archive-resolved] [--json]
 `,
     summary: `Usage: sim summary [--tag TAG] [--budget N]
 `,
@@ -416,6 +413,7 @@ async function cmdLog(args, globalProject, io) {
             "verdict",
             "harness",
             "model",
+            "timestamp",
         ]),
         multi: new Set(["files", "evidence", "tags"]),
     });
@@ -465,6 +463,7 @@ async function cmdLog(args, globalProject, io) {
             tags: splitCsv(parsed.flags.tags ?? []),
             harness: parsed.flags.harness !== undefined ? parsed.flags.harness : (io.env.SIM_HARNESS ?? ""),
             model: parsed.flags.model !== undefined ? parsed.flags.model : (io.env.SIM_MODEL ?? ""),
+            timestamp: parsed.flags.timestamp,
         });
         saveLedger(root, ledger);
         for (const w of res.warnings) {
@@ -520,98 +519,6 @@ async function cmdMerge(args, globalProject, io) {
         const dst = merge(ledger, srcArg, dstArg);
         saveLedger(root, ledger);
         printLine(io, `Merged ${src} into ${dst.id} (${dst.attempts.length} attempts); alias ${src} -> ${dst.id}`);
-    });
-    return 0;
-}
-async function cmdImport(args, globalProject, io) {
-    const parsed = parseSubArgs(args, {
-        booleans: new Set(["dry-run", "archive-resolved", "json"]),
-    });
-    if (parsed.help) {
-        io.stdout(COMMAND_HELP.import);
-        return 0;
-    }
-    if (parsed.positionals.length !== 1) {
-        throw new UsageError("usage: sim import <batch.json | -> [--dry-run] [--archive-resolved] [--json]");
-    }
-    const batchArg = parsed.positionals[0];
-    const dryRun = Boolean(parsed.flags["dry-run"]);
-    const archiveResolved = Boolean(parsed.flags["archive-resolved"]);
-    const asJson = Boolean(parsed.flags.json);
-    let rawText;
-    if (batchArg === "-") {
-        rawText = io.readStdin ? io.readStdin() : fs.readFileSync(0, "utf8");
-    }
-    else {
-        const resolvedBatch = path.resolve(io.cwd, batchArg);
-        if (!fs.existsSync(resolvedBatch) || !fs.statSync(resolvedBatch).isFile()) {
-            throw new SimError(`batch file not found: ${batchArg}`);
-        }
-        rawText = fs.readFileSync(resolvedBatch, "utf8");
-    }
-    let rawBatch;
-    try {
-        rawBatch = JSON.parse(rawText);
-    }
-    catch (err) {
-        throw new SimError(`${batchArg} is not valid JSON: ${err.message}`);
-    }
-    const root = projectRoot(parsed.flags.project ?? globalProject, io.cwd);
-    const applyAndReport = (ledger) => {
-        const res = importBatch(ledger, rawBatch, {
-            archiveResolved,
-        });
-        for (const w of res.warnings) {
-            printErr(io, `warning: ${w}`);
-        }
-        return res;
-    };
-    if (dryRun) {
-        const ledger = loadLedger(root);
-        const res = applyAndReport(ledger);
-        const summaryObj = {
-            dry_run: true,
-            problems_created: res.problems_created,
-            problems_updated: res.problems_updated,
-            attempts_added: res.attempts_added,
-            attempts_skipped: res.attempts_skipped,
-            archived_count: res.archived_count,
-            problem_ids: res.problem_ids,
-        };
-        if (asJson) {
-            printLine(io, JSON.stringify(summaryObj, null, 2));
-        }
-        else {
-            printLine(io, `Dry-run import: ${res.problems_created} created, ${res.problems_updated} updated, ` +
-                `${res.attempts_added} attempt(s) added (${res.attempts_skipped} skipped), ` +
-                `${res.archived_count} archived (no files modified)`);
-        }
-        return 0;
-    }
-    await withProjectLock(root, () => {
-        const ledger = loadLedger(root);
-        const res = applyAndReport(ledger);
-        const changed = res.problems_created > 0 || res.problems_updated > 0;
-        if (changed) {
-            saveLedger(root, res.ledger);
-        }
-        const summaryObj = {
-            dry_run: false,
-            problems_created: res.problems_created,
-            problems_updated: res.problems_updated,
-            attempts_added: res.attempts_added,
-            attempts_skipped: res.attempts_skipped,
-            archived_count: res.archived_count,
-            problem_ids: res.problem_ids,
-        };
-        if (asJson) {
-            printLine(io, JSON.stringify(summaryObj, null, 2));
-        }
-        else {
-            printLine(io, `Imported: ${res.problems_created} created, ${res.problems_updated} updated, ` +
-                `${res.attempts_added} attempt(s) added (${res.attempts_skipped} skipped), ` +
-                `${res.archived_count} archived`);
-        }
     });
     return 0;
 }
@@ -814,8 +721,6 @@ export async function runCli(argv, ioOverride) {
                 return await cmdArchiveToggle(false, rest, globalProject, io);
             case "merge":
                 return await cmdMerge(rest, globalProject, io);
-            case "import":
-                return await cmdImport(rest, globalProject, io);
             case "summary":
                 return await cmdSummary(rest, globalProject, io);
             case "show":

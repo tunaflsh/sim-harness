@@ -150,7 +150,7 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   const pingRpc = await client.request("ping");
   assert.deepEqual(pingRpc.result, {});
 
-  // 2. tools/list exposes exactly one compact tool named `sim` with all 12 actions + `cwd`
+  // 2. tools/list exposes exactly one compact tool named `sim` with all 11 actions + required `cwd`
   const listRpc = await client.request("tools/list");
   assert.equal(listRpc.error, undefined);
   const tools = (
@@ -367,41 +367,19 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
     ["P1"],
   );
 
-  const impDry = await client.callSim({
-    action: "import",
+  // Backdated historical log via optional timestamp
+  const historical = await client.callSim({
+    action: "log",
     cwd: project,
-    dry_run: true,
-    archive_resolved: true,
-    json: true,
-    batch: {
-      problems: [
-        {
-          name: "Imported MCP bug",
-          attempts: [{ what: "Fixed timeout", observed: "No flakes", verdict: "fixed" }],
-        },
-      ],
-    },
+    name: "Historical timeout bug",
+    what: "Fixed timeout",
+    observed: "No flakes",
+    verdict: "fixed",
+    timestamp: "2025-05-01T12:00:00Z",
   });
-  assert.equal(impDry.isError, false, impDry.text);
-  assert.equal(JSON.parse(impDry.text).dry_run, true);
-  assert.equal(JSON.parse(impDry.text).archived_count, 1);
-
-  const impReal = await client.callSim({
-    action: "import",
-    cwd: project,
-    archive_resolved: true,
-    batch: {
-      problems: [
-        {
-          name: "Imported MCP bug",
-          attempts: [{ what: "Fixed timeout", observed: "No flakes", verdict: "fixed" }],
-        },
-      ],
-    },
-  });
-  assert.equal(impReal.isError, false, impReal.text);
-  assert.equal(impReal.isError, false, impReal.text);
-  assert.ok(impReal.text.includes("Imported: 1 created"));
+  assert.equal(historical.isError, false, historical.text);
+  const showHist = await client.callSim({ action: "show", cwd: project, id: "P3", json: true });
+  assert.equal(JSON.parse(showHist.text).attempts[0].timestamp, "2025-05-01T12:00:00Z");
 
   // 9. check_tools (failing -> documented -> passing; summary omits tools) & sync
   makeTool(project, "inspect.sh", "#!/bin/sh\necho ok\n");
@@ -465,7 +443,7 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   assert.equal(client.stderr, "");
 });
 
-test("stdio MCP server requires cwd, supports batch_path import, staged check_tools, and parallel MCP writers", async (t) => {
+test("stdio MCP server requires cwd, supports staged/promoted check_tools, and coordinates parallel MCP writers", async (t) => {
   const project = makeTempDir("sim-mcp-edge-");
   t.after(() => rmDir(project));
   copyToyProject(project, true);
@@ -512,28 +490,6 @@ test("stdio MCP server requires cwd, supports batch_path import, staged check_to
   for (const label of ["Concurrent A", "Concurrent B", "Concurrent C", "Concurrent D"]) {
     assert.ok(summary.text.includes(label), `missing ${label} in summary`);
   }
-
-  // Import via batch_path + validation of neither/both batch & batch_path
-  const batchFile = path.join(project, "mcp-batch.json");
-  fs.writeFileSync(
-    batchFile,
-    JSON.stringify({
-      problems: [
-        {
-          name: "From batch_path",
-          attempts: [{ what: "Checked config", observed: "Still fails", verdict: "falsified" }],
-        },
-      ],
-    }),
-    "utf8",
-  );
-  const neither = await c1.callSim({ action: "import", cwd: project });
-  assert.equal(neither.isError, true);
-  const both = await c1.callSim({ action: "import", cwd: project, batch: [], batch_path: "mcp-batch.json" });
-  assert.equal(both.isError, true);
-  const byPath = await c1.callSim({ action: "import", cwd: project, batch_path: "mcp-batch.json", json: true });
-  assert.equal(byPath.isError, false, byPath.text);
-  assert.equal(JSON.parse(byPath.text).problems_created, 1);
 
   // Staged check_tools via MCP with json: true ignores unstaged WIP tool
   if (gitAvailable()) {
@@ -842,7 +798,7 @@ test("MCP init config covers all 8 keys and rejects invalid/misplaced/unknown ac
   assert.equal(Boolean(schemaUndefSummary.isError), false, schemaUndefSummary.text);
 });
 
-test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across log/archive/unarchive/merge/import/check_tools/sync", async (t) => {
+test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across log/archive/unarchive/merge/check_tools/sync", async (t) => {
   const project = makeTempDir("sim-mcp-invariance-");
   t.after(() => rmDir(project));
   copyToyProject(project, true);
@@ -903,22 +859,6 @@ test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across log/archive/
   });
   assert.equal(Boolean((await executeSimTool({ action: "merge", cwd: project, src: "P2", dst: "P1" })).isError), false);
   assertAgentsUntouched("merge");
-
-  // import
-  const imp = await executeSimTool({
-    action: "import",
-    cwd: project,
-    batch: {
-      problems: [
-        {
-          name: "Imported invariance entry",
-          attempts: [{ what: "Checked", observed: "Fixed", verdict: "fixed" }],
-        },
-      ],
-    },
-  });
-  assert.equal(Boolean(imp.isError), false, imp.text);
-  assertAgentsUntouched("import");
 
   // check_tools (failing then passing)
   makeTool(project, "mcp-helper.sh", "#!/bin/sh\necho ok\n");

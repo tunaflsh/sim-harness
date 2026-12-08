@@ -120,30 +120,7 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
   const merged = assertOk(runCliSync(p, ["merge", "P2", "P1"]));
   assertAgentsUntouched("sim merge", merged.stdout);
 
-  // 4. sim import
-  const batchPath = path.join(p, "batch.json");
-  fs.writeFileSync(
-    batchPath,
-    JSON.stringify({
-      problems: [
-        {
-          name: "Imported regression",
-          attempts: [
-            {
-              what: "Added lock suspecting race",
-              observed: "Still races",
-              verdict: "falsified",
-            },
-          ],
-        },
-      ],
-    }),
-    "utf8",
-  );
-  const imp = assertOk(runCliSync(p, ["import", batchPath]));
-  assertAgentsUntouched("sim import", imp.stdout);
-
-  // 5. Adding a tool (undocumented, then documented) + sim check-tools
+  // 4. Adding a tool (undocumented, then documented) + sim check-tools
   makeTool(p, "diff-frames.sh", "#!/bin/sh\necho diff\n");
   const failTools = runCliSync(p, ["check-tools"]);
   assert.equal(failTools.status, 1);
@@ -153,7 +130,7 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
   const okTools = assertOk(runCliSync(p, ["check-tools"]));
   assertAgentsUntouched("documenting tool + check-tools", okTools.stdout);
 
-  // 6. Explicit sim sync reports unchanged and leaves mtime untouched
+  // 5. Explicit sim sync reports unchanged and leaves mtime untouched
   const synced = assertOk(runCliSync(p, ["sync"]));
   assert.equal(synced.stdout.trim(), "AGENTS.md: unchanged");
   assertAgentsUntouched("sim sync");
@@ -161,7 +138,6 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
   // Meanwhile `sim summary` pulls the full up-to-date ledger briefing (tools stay in check-tools / skills)
   const summary = assertOk(runCliSync(p, ["summary"])).stdout;
   assert.ok(summary.includes("Cache invalidation bug"));
-  assert.ok(summary.includes("Imported regression"));
   assert.equal(summary.includes("tools/diff-frames.sh"), false);
   assert.ok(okTools.stdout.includes("OK: 1 tool(s) documented in tools/."));
 });
@@ -213,22 +189,6 @@ test("sync preserves bytes and mtime across CRLF AGENTS.md, peer GEMINI.md, and 
 
   assertOk(runCliSync(p, logArgs({ name: "CRLF peer invariance bug", i: 1 })));
   assertAllUntouched("sim log");
-
-  const batchPath = path.join(p, "batch.json");
-  fs.writeFileSync(
-    batchPath,
-    JSON.stringify({
-      problems: [
-        {
-          name: "Imported peer check",
-          attempts: [{ what: "w", observed: "o", verdict: "fixed" }],
-        },
-      ],
-    }),
-    "utf8",
-  );
-  assertOk(runCliSync(p, ["import", batchPath]));
-  assertAllUntouched("sim import");
 
   makeTool(p, "probe.sh", "#!/bin/sh\necho ok\n");
   makeSkill(p, "probe", "Probe helper");

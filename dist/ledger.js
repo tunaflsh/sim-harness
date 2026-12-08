@@ -261,7 +261,17 @@ function touch(problem, now) {
  * Logging against an archived problem fails with a clear hint unless `reopen: true`.
  */
 export function logAttempt(ledger, input) {
-    const now = input.now || nowIso();
+    let now;
+    if (input.timestamp !== undefined) {
+        const trimmed = typeof input.timestamp === "string" ? input.timestamp.trim() : "";
+        if (!trimmed || Number.isNaN(Date.parse(trimmed))) {
+            throw new SimError("'timestamp' must be a valid ISO timestamp string");
+        }
+        now = trimmed;
+    }
+    else {
+        now = input.now || nowIso();
+    }
     if (!isVerdict(input.verdict)) {
         throw new SimError(`verdict must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(input.verdict)}`);
     }
@@ -357,7 +367,12 @@ export function logAttempt(ledger, input) {
             problem.tags.push(t);
         }
     }
-    touch(problem, now);
+    if (!problem.opened_at || now < problem.opened_at) {
+        problem.opened_at = now;
+    }
+    if (!problem.updated_at || now > problem.updated_at) {
+        touch(problem, now);
+    }
     return { problem, attempt, created, reopened, resolvedFrom, warnings };
 }
 export function setArchived(ledger, pid, archived, now) {
@@ -440,283 +455,6 @@ export function merge(ledger, src, dst, now) {
     aliases[sId] = dId;
     ledger.aliases = aliases;
     return d;
-}
-// --------------------------------------------------------------------------- bulk import
-function attemptSignature(a) {
-    return [
-        oneLine(a.what).toLowerCase(),
-        oneLine(a.predicted ?? "").toLowerCase(),
-        oneLine(a.observed).toLowerCase(),
-        a.verdict,
-    ].join("\0");
-}
-/**
- * Atomically validate, deduplicate, and bulk-import problems and attempts.
- * Operates on a clone of `ledger`; throws `SimError` before any partial
- * mutation if any entry is invalid.
- */
-export function importBatch(ledger, rawBatch, options = {}) {
-    const now = options.now || nowIso();
-    const clone = structuredClone(ledger);
-    let rawItems;
-    if (Array.isArray(rawBatch)) {
-        rawItems = rawBatch;
-    }
-    else if (isPlainObject(rawBatch) && Array.isArray(rawBatch.problems)) {
-        rawItems = rawBatch.problems;
-    }
-    else {
-        throw new SimError("import batch must be a JSON object with a 'problems' array (or a JSON array of problems)");
-    }
-    const preExistingIds = new Set(clone.problems.map((p) => p.id));
-    const preExistingArchived = new Map(clone.problems.map((p) => [p.id, p.archived]));
-    const createdIds = new Set();
-    const updatedExistingIds = new Set();
-    const touchedOrder = [];
-    const touchedProblems = new Map();
-    let attemptsAdded = 0;
-    let attemptsSkipped = 0;
-    const warnings = [];
-    for (let i = 0; i < rawItems.length; i++) {
-        const loc = `problems[${i}]`;
-        const item = rawItems[i];
-        if (!isPlainObject(item)) {
-            throw new SimError(`${loc}: must be a JSON object`);
-        }
-        const hasId = item.id !== undefined && item.id !== null && String(item.id).trim() !== "";
-        const hasName = typeof item.name === "string" && normalizeName(item.name).length > 0;
-        if (!hasId && !hasName) {
-            throw new SimError(`${loc}: must provide a non-empty 'name' (with letters/digits) or an existing 'id'`);
-        }
-        let explicitArchived;
-        if (item.archived !== undefined) {
-            if (typeof item.archived !== "boolean") {
-                throw new SimError(`${loc}: 'archived' must be a boolean`);
-            }
-            explicitArchived = item.archived;
-        }
-        let rawTags = [];
-        if (item.tags !== undefined) {
-            if (typeof item.tags === "string") {
-                rawTags = cleanList([item.tags]);
-            }
-            else if (Array.isArray(item.tags) && item.tags.every((t) => typeof t === "string")) {
-                rawTags = cleanList(item.tags);
-            }
-            else {
-                throw new SimError(`${loc}: 'tags' must be a list of strings`);
-            }
-        }
-        let rawAttempts;
-        if (item.attempts === undefined) {
-            rawAttempts = [];
-        }
-        else if (Array.isArray(item.attempts)) {
-            rawAttempts = item.attempts;
-        }
-        else {
-            throw new SimError(`${loc}: 'attempts' must be a list`);
-        }
-        // Validate all attempts in this item first.
-        const parsedAttempts = [];
-        for (let j = 0; j < rawAttempts.length; j++) {
-            const aloc = `${loc}.attempts[${j}]`;
-            const rawA = rawAttempts[j];
-            if (!isPlainObject(rawA)) {
-                throw new SimError(`${aloc}: must be a JSON object`);
-            }
-            if (!isVerdict(rawA.verdict)) {
-                throw new SimError(`${aloc}: verdict must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(rawA.verdict)}`);
-            }
-            const requiredFields = {
-                what: "",
-                observed: "",
-            };
-            for (const k of REQUIRED_TEXT_FIELDS) {
-                const v = rawA[k];
-                if (typeof v !== "string" || !v.trim()) {
-                    throw new SimError(`${aloc}: '${k}' is required and must be non-empty (only evaluated attempts are imported)`);
-                }
-                requiredFields[k] = v.trim();
-                if (requiredFields[k].length > SOFT_LIMIT_CHARS) {
-                    warnings.push(`${aloc}: '${k}' is ${requiredFields[k].length} chars (> ${SOFT_LIMIT_CHARS})`);
-                }
-            }
-            if (rawA.predicted !== undefined && typeof rawA.predicted !== "string") {
-                throw new SimError(`${aloc}: 'predicted' must be a string`);
-            }
-            const predictedTrimmed = typeof rawA.predicted === "string" ? rawA.predicted.trim() : "";
-            if (predictedTrimmed.length > SOFT_LIMIT_CHARS) {
-                warnings.push(`${aloc}: 'predicted' is ${predictedTrimmed.length} chars (> ${SOFT_LIMIT_CHARS})`);
-            }
-            if (rawA.reverted !== undefined && typeof rawA.reverted !== "boolean") {
-                throw new SimError(`${aloc}: 'reverted' must be a boolean`);
-            }
-            if (rawA.files !== undefined && (!Array.isArray(rawA.files) || !rawA.files.every((f) => typeof f === "string"))) {
-                throw new SimError(`${aloc}: 'files' must be a list of strings`);
-            }
-            if (rawA.evidence !== undefined &&
-                (!Array.isArray(rawA.evidence) || !rawA.evidence.every((e) => typeof e === "string"))) {
-                throw new SimError(`${aloc}: 'evidence' must be a list of strings`);
-            }
-            if (rawA.timestamp !== undefined) {
-                if (typeof rawA.timestamp !== "string" || !rawA.timestamp.trim() || Number.isNaN(Date.parse(rawA.timestamp.trim()))) {
-                    throw new SimError(`${aloc}: 'timestamp' must be a valid ISO timestamp string`);
-                }
-            }
-            if (rawA.harness !== undefined && typeof rawA.harness !== "string") {
-                throw new SimError(`${aloc}: 'harness' must be a string`);
-            }
-            if (rawA.model !== undefined && typeof rawA.model !== "string") {
-                throw new SimError(`${aloc}: 'model' must be a string`);
-            }
-            parsedAttempts.push({
-                what: requiredFields.what,
-                ...(predictedTrimmed ? { predicted: predictedTrimmed } : {}),
-                observed: requiredFields.observed,
-                verdict: rawA.verdict,
-                reverted: rawA.reverted !== undefined ? rawA.reverted : rawA.verdict === "falsified",
-                files: cleanPaths(rawA.files),
-                evidence: cleanPaths(rawA.evidence),
-                harness: (rawA.harness ?? "").trim(),
-                model: (rawA.model ?? "").trim(),
-                timestamp: (rawA.timestamp ?? now).trim(),
-            });
-        }
-        // Resolve target problem (by id or normalized name).
-        let problem = null;
-        if (hasId) {
-            try {
-                problem = getProblem(clone, item.id);
-            }
-            catch (err) {
-                throw new SimError(`${loc}: ${err.message}`);
-            }
-        }
-        else if (hasName) {
-            problem = findByName(clone, item.name);
-        }
-        let isNewProblem = false;
-        if (!problem) {
-            if (parsedAttempts.length === 0) {
-                throw new SimError(`${loc}: new problem must include at least one evaluated attempt`);
-            }
-            const newId = `P${clone.next_id}`;
-            clone.next_id += 1;
-            problem = {
-                id: newId,
-                name: oneLine(item.name),
-                archived: false,
-                tags: [],
-                opened_at: parsedAttempts[0].timestamp,
-                updated_at: parsedAttempts[0].timestamp,
-                attempts: [],
-            };
-            clone.problems.push(problem);
-            createdIds.add(newId);
-            isNewProblem = true;
-        }
-        const prevUpdatedAt = problem.updated_at;
-        let mutated = false;
-        const existingSigs = new Set(problem.attempts.map(attemptSignature));
-        let addedAnyAttempt = false;
-        for (const a of parsedAttempts) {
-            const sig = attemptSignature(a);
-            if (existingSigs.has(sig)) {
-                attemptsSkipped += 1;
-                continue;
-            }
-            existingSigs.add(sig);
-            problem.attempts.push({
-                attempt: problem.attempts.length + 1,
-                ...a,
-            });
-            attemptsAdded += 1;
-            addedAnyAttempt = true;
-            mutated = true;
-        }
-        // Keep attempts chronologically ordered when timestamps exist and renumber 1..N.
-        if (addedAnyAttempt && problem.attempts.length > 1) {
-            const indexed = problem.attempts.map((a, order) => ({ a, order }));
-            indexed.sort((x, y) => {
-                const tx = x.a.timestamp || "";
-                const ty = y.a.timestamp || "";
-                if (tx !== ty)
-                    return tx < ty ? -1 : 1;
-                return x.order - y.order;
-            });
-            problem.attempts = indexed.map((entry, idx) => ({ ...entry.a, attempt: idx + 1 }));
-        }
-        for (const t of rawTags) {
-            if (!problem.tags.includes(t)) {
-                problem.tags.push(t);
-                mutated = true;
-            }
-        }
-        const attemptTs = problem.attempts.map((a) => a.timestamp).filter(Boolean).sort();
-        const allTs = [problem.opened_at, ...attemptTs].filter(Boolean).sort();
-        if (allTs.length > 0) {
-            problem.opened_at = allTs[0];
-            problem.updated_at =
-                [prevUpdatedAt, problem.updated_at, allTs[allTs.length - 1]].filter(Boolean).sort().at(-1) || now;
-        }
-        else if (prevUpdatedAt && (!problem.updated_at || problem.updated_at < prevUpdatedAt)) {
-            problem.updated_at = prevUpdatedAt;
-        }
-        if (!isNewProblem && preExistingIds.has(problem.id) && mutated) {
-            updatedExistingIds.add(problem.id);
-        }
-        if (!touchedProblems.has(problem.id)) {
-            touchedOrder.push(problem.id);
-            touchedProblems.set(problem.id, { problem, explicitArchived, addedNewAttempts: addedAnyAttempt });
-        }
-        else {
-            const entry = touchedProblems.get(problem.id);
-            if (explicitArchived !== undefined) {
-                entry.explicitArchived = explicitArchived;
-            }
-            if (addedAnyAttempt) {
-                entry.addedNewAttempts = true;
-            }
-        }
-    }
-    let archivedCount = 0;
-    for (const { problem, explicitArchived, addedNewAttempts } of touchedProblems.values()) {
-        const wasArchived = preExistingArchived.get(problem.id) ?? false;
-        let nextArchived = problem.archived;
-        if (explicitArchived !== undefined) {
-            nextArchived = explicitArchived;
-        }
-        else if (options.archiveResolved && problem.attempts.length > 0) {
-            const latest = problem.attempts[problem.attempts.length - 1];
-            if (latest.verdict === "fixed") {
-                nextArchived = true;
-            }
-        }
-        if (nextArchived !== problem.archived) {
-            problem.archived = nextArchived;
-            if (preExistingIds.has(problem.id)) {
-                updatedExistingIds.add(problem.id);
-            }
-        }
-        if (problem.archived && !wasArchived) {
-            archivedCount += 1;
-        }
-        if (wasArchived && problem.archived && addedNewAttempts && explicitArchived === undefined) {
-            warnings.push(`${problem.id} is archived; new attempt(s) were imported while keeping archived=true ` +
-                `(set "archived": false or unarchive ${problem.id} to surface it)`);
-        }
-    }
-    return {
-        ledger: clone,
-        problems_created: createdIds.size,
-        problems_updated: updatedExistingIds.size,
-        attempts_added: attemptsAdded,
-        attempts_skipped: attemptsSkipped,
-        archived_count: archivedCount,
-        warnings,
-        problem_ids: touchedOrder,
-    };
 }
 // --------------------------------------------------------------------------- search
 function attemptText(a) {

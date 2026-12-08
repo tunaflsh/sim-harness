@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 export declare const SIM_TOOL_NAME = "sim";
-export declare const SIM_ACTIONS: readonly ["init", "summary", "log", "show", "find", "archive", "unarchive", "merge", "import", "check_tools", "install_git_hook", "sync"];
+export declare const SIM_ACTIONS: readonly ["init", "summary", "log", "show", "find", "archive", "unarchive", "merge", "check_tools", "install_git_hook", "sync"];
 export type SimAction = (typeof SIM_ACTIONS)[number];
 export declare const SIM_TOOL_DESCRIPTION: string;
 export declare const SIM_TOOL_INPUT_SCHEMA: {
@@ -8,7 +8,7 @@ export declare const SIM_TOOL_INPUT_SCHEMA: {
     readonly properties: {
         readonly action: {
             readonly type: "string";
-            readonly enum: readonly ["init", "summary", "log", "show", "find", "archive", "unarchive", "merge", "import", "check_tools", "install_git_hook", "sync"];
+            readonly enum: readonly ["init", "summary", "log", "show", "find", "archive", "unarchive", "merge", "check_tools", "install_git_hook", "sync"];
             readonly description: "Operation to perform.";
         };
         readonly cwd: {
@@ -77,6 +77,10 @@ export declare const SIM_TOOL_INPUT_SCHEMA: {
             readonly type: "string";
             readonly description: "Optional model audit tag (log).";
         };
+        readonly timestamp: {
+            readonly type: "string";
+            readonly description: "Optional ISO timestamp for backdating a historical attempt (log).";
+        };
         readonly budget: {
             readonly type: "integer";
             readonly description: "Char budget override before summary switches to 1-line index (summary).";
@@ -99,7 +103,7 @@ export declare const SIM_TOOL_INPUT_SCHEMA: {
         };
         readonly json: {
             readonly type: "boolean";
-            readonly description: "Return JSON output (show, find, import, check_tools).";
+            readonly description: "Return JSON output (show, find, check_tools).";
         };
         readonly src: {
             readonly type: "string";
@@ -108,30 +112,6 @@ export declare const SIM_TOOL_INPUT_SCHEMA: {
         readonly dst: {
             readonly type: "string";
             readonly description: "Destination problem ID to merge into (merge).";
-        };
-        readonly batch: {
-            readonly type: "object";
-            readonly properties: {
-                readonly problems: {
-                    readonly type: "array";
-                    readonly items: {
-                        readonly type: "object";
-                    };
-                };
-            };
-            readonly description: "Inline JSON batch ({ problems: [...] }) for import.";
-        };
-        readonly batch_path: {
-            readonly type: "string";
-            readonly description: "Path to batch JSON file for import.";
-        };
-        readonly dry_run: {
-            readonly type: "boolean";
-            readonly description: "Validate import without modifying disk.";
-        };
-        readonly archive_resolved: {
-            readonly type: "boolean";
-            readonly description: "Archive imported problems whose latest verdict is fixed.";
         };
         readonly staged: {
             readonly type: "boolean";
@@ -160,7 +140,7 @@ export declare const SIM_TOOL_DEFINITION: {
         readonly properties: {
             readonly action: {
                 readonly type: "string";
-                readonly enum: readonly ["init", "summary", "log", "show", "find", "archive", "unarchive", "merge", "import", "check_tools", "install_git_hook", "sync"];
+                readonly enum: readonly ["init", "summary", "log", "show", "find", "archive", "unarchive", "merge", "check_tools", "install_git_hook", "sync"];
                 readonly description: "Operation to perform.";
             };
             readonly cwd: {
@@ -229,6 +209,10 @@ export declare const SIM_TOOL_DEFINITION: {
                 readonly type: "string";
                 readonly description: "Optional model audit tag (log).";
             };
+            readonly timestamp: {
+                readonly type: "string";
+                readonly description: "Optional ISO timestamp for backdating a historical attempt (log).";
+            };
             readonly budget: {
                 readonly type: "integer";
                 readonly description: "Char budget override before summary switches to 1-line index (summary).";
@@ -251,7 +235,7 @@ export declare const SIM_TOOL_DEFINITION: {
             };
             readonly json: {
                 readonly type: "boolean";
-                readonly description: "Return JSON output (show, find, import, check_tools).";
+                readonly description: "Return JSON output (show, find, check_tools).";
             };
             readonly src: {
                 readonly type: "string";
@@ -260,30 +244,6 @@ export declare const SIM_TOOL_DEFINITION: {
             readonly dst: {
                 readonly type: "string";
                 readonly description: "Destination problem ID to merge into (merge).";
-            };
-            readonly batch: {
-                readonly type: "object";
-                readonly properties: {
-                    readonly problems: {
-                        readonly type: "array";
-                        readonly items: {
-                            readonly type: "object";
-                        };
-                    };
-                };
-                readonly description: "Inline JSON batch ({ problems: [...] }) for import.";
-            };
-            readonly batch_path: {
-                readonly type: "string";
-                readonly description: "Path to batch JSON file for import.";
-            };
-            readonly dry_run: {
-                readonly type: "boolean";
-                readonly description: "Validate import without modifying disk.";
-            };
-            readonly archive_resolved: {
-                readonly type: "boolean";
-                readonly description: "Archive imported problems whose latest verdict is fixed.";
             };
             readonly staged: {
                 readonly type: "boolean";

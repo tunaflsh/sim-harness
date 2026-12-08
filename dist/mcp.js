@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CONFIG_FILE, defaultConfig, findProjectRoot, isInitialized, LEDGER_FILE, ledgerPath, loadConfig, SIM_DIR, SimError, TOOL_GATE_MODES, validateConfig, VCS_MODES, VERSION, withProjectLock, writeConfig, } from "./config.js";
-import { archiveProblem, find, importBatch, loadLedger, logAttempt, merge, newLedger, renderFind, renderShowMany, renderSummary, resolveId, resolveShowIds, saveLedger, unarchiveProblem, VERDICTS, } from "./ledger.js";
+import { archiveProblem, find, loadLedger, logAttempt, merge, newLedger, renderFind, renderShowMany, renderSummary, resolveId, resolveShowIds, saveLedger, unarchiveProblem, VERDICTS, } from "./ledger.js";
 import { configureVcs, contextWarnings, installGitHook, syncAll, SyncError } from "./sync.js";
 import { checkTools, formatToolReport } from "./tool-gate.js";
 export const SIM_TOOL_NAME = "sim";
@@ -16,7 +16,6 @@ export const SIM_ACTIONS = [
     "archive",
     "unarchive",
     "merge",
-    "import",
     "check_tools",
     "install_git_hook",
     "sync",
@@ -60,29 +59,16 @@ export const SIM_TOOL_INPUT_SCHEMA = {
         tags: { type: "array", items: { type: "string" }, description: "Tags to attach (log) or filter by (summary, find)." },
         harness: { type: "string", description: "Optional harness audit tag (log)." },
         model: { type: "string", description: "Optional model audit tag (log)." },
+        timestamp: { type: "string", description: "Optional ISO timestamp for backdating a historical attempt (log)." },
         // summary / show / find
         budget: { type: "integer", description: "Char budget override before summary switches to 1-line index (summary)." },
         query: { type: "string", description: "Search query terms (find)." },
         verdicts: { type: "array", items: { type: "string", enum: [...VERDICTS] }, description: "Filter verdicts (find)." },
         include_archived: { type: "boolean", description: "Include archived problems (find)." },
-        json: { type: "boolean", description: "Return JSON output (show, find, import, check_tools)." },
+        json: { type: "boolean", description: "Return JSON output (show, find, check_tools)." },
         // merge
         src: { type: "string", description: "Source problem ID to merge from (merge)." },
         dst: { type: "string", description: "Destination problem ID to merge into (merge)." },
-        // import
-        batch: {
-            type: "object",
-            properties: {
-                problems: {
-                    type: "array",
-                    items: { type: "object" },
-                },
-            },
-            description: "Inline JSON batch ({ problems: [...] }) for import.",
-        },
-        batch_path: { type: "string", description: "Path to batch JSON file for import." },
-        dry_run: { type: "boolean", description: "Validate import without modifying disk." },
-        archive_resolved: { type: "boolean", description: "Archive imported problems whose latest verdict is fixed." },
         // check_tools
         staged: { type: "boolean", description: "Inspect only staged tools_dir files (check_tools)." },
         promote: {
@@ -205,13 +191,13 @@ const ALLOWED_ACTION_KEYS = {
         "tags",
         "harness",
         "model",
+        "timestamp",
     ]),
     show: new Set(["action", "cwd", "id", "json"]),
     find: new Set(["action", "cwd", "query", "tags", "verdicts", "verdict", "include_archived", "json"]),
     archive: new Set(["action", "cwd", "id"]),
     unarchive: new Set(["action", "cwd", "id"]),
     merge: new Set(["action", "cwd", "src", "dst"]),
-    import: new Set(["action", "cwd", "batch", "batch_path", "dry_run", "archive_resolved", "json"]),
     check_tools: new Set(["action", "cwd", "staged", "promote", "strict", "json"]),
     install_git_hook: new Set(["action", "cwd"]),
     sync: new Set(["action", "cwd"]),
@@ -382,6 +368,7 @@ export async function executeSimTool(rawArgs, options = {}) {
                 const tags = asOptionalStringArray(rawArgs, "tags") ?? [];
                 const harness = asOptionalString(rawArgs, "harness") ?? env.SIM_HARNESS ?? "";
                 const model = asOptionalString(rawArgs, "model") ?? env.SIM_MODEL ?? "";
+                const timestamp = asOptionalString(rawArgs, "timestamp");
                 const lines = await withProjectLock(root, () => {
                     const ledger = loadLedger(root);
                     const res = logAttempt(ledger, {
@@ -398,6 +385,7 @@ export async function executeSimTool(rawArgs, options = {}) {
                         tags,
                         harness,
                         model,
+                        timestamp,
                     });
                     saveLedger(root, ledger);
                     const out = [];
@@ -480,89 +468,6 @@ export async function executeSimTool(rawArgs, options = {}) {
                     return [`Merged ${srcId} into ${dst.id} (${dst.attempts.length} attempts); alias ${srcId} -> ${dst.id}`];
                 });
                 return { text: lines.join("\n") };
-            }
-            case "import": {
-                const root = requireProjectRoot(cwd);
-                const hasBatch = rawArgs.batch !== undefined && rawArgs.batch !== null;
-                const batchPathArg = asOptionalString(rawArgs, "batch_path");
-                if (hasBatch && batchPathArg !== undefined) {
-                    throw new SimError("pass either 'batch' or 'batch_path', not both");
-                }
-                if (!hasBatch && batchPathArg === undefined) {
-                    throw new SimError("import requires either 'batch' (JSON object/array) or 'batch_path'");
-                }
-                let rawBatch;
-                if (hasBatch) {
-                    rawBatch = rawArgs.batch;
-                }
-                else {
-                    const resolvedBatch = path.resolve(cwd, batchPathArg);
-                    if (!fs.existsSync(resolvedBatch) || !fs.statSync(resolvedBatch).isFile()) {
-                        throw new SimError(`batch file not found: ${batchPathArg}`);
-                    }
-                    try {
-                        rawBatch = JSON.parse(fs.readFileSync(resolvedBatch, "utf8"));
-                    }
-                    catch (err) {
-                        throw new SimError(`${batchPathArg} is not valid JSON: ${err.message}`);
-                    }
-                }
-                const dryRun = asOptionalBoolean(rawArgs, "dry_run") ?? false;
-                const archiveResolved = asOptionalBoolean(rawArgs, "archive_resolved") ?? false;
-                const asJson = asOptionalBoolean(rawArgs, "json") ?? false;
-                if (dryRun) {
-                    const ledger = loadLedger(root);
-                    const res = importBatch(ledger, rawBatch, { archiveResolved });
-                    const summaryObj = {
-                        dry_run: true,
-                        problems_created: res.problems_created,
-                        problems_updated: res.problems_updated,
-                        attempts_added: res.attempts_added,
-                        attempts_skipped: res.attempts_skipped,
-                        archived_count: res.archived_count,
-                        problem_ids: res.problem_ids,
-                        warnings: res.warnings,
-                    };
-                    if (asJson) {
-                        return { text: JSON.stringify(summaryObj, null, 2) };
-                    }
-                    const out = [
-                        `Dry-run import: ${res.problems_created} created, ${res.problems_updated} updated, ` +
-                            `${res.attempts_added} attempt(s) added (${res.attempts_skipped} skipped), ` +
-                            `${res.archived_count} archived (no files modified)`,
-                        ...res.warnings.map((w) => `warning: ${w}`),
-                    ];
-                    return { text: out.join("\n") };
-                }
-                const text = await withProjectLock(root, () => {
-                    const ledger = loadLedger(root);
-                    const res = importBatch(ledger, rawBatch, { archiveResolved });
-                    const changed = res.problems_created > 0 || res.problems_updated > 0;
-                    if (changed) {
-                        saveLedger(root, res.ledger);
-                    }
-                    const summaryObj = {
-                        dry_run: false,
-                        problems_created: res.problems_created,
-                        problems_updated: res.problems_updated,
-                        attempts_added: res.attempts_added,
-                        attempts_skipped: res.attempts_skipped,
-                        archived_count: res.archived_count,
-                        problem_ids: res.problem_ids,
-                        warnings: res.warnings,
-                    };
-                    if (asJson) {
-                        return JSON.stringify(summaryObj, null, 2);
-                    }
-                    const out = [
-                        `Imported: ${res.problems_created} created, ${res.problems_updated} updated, ` +
-                            `${res.attempts_added} attempt(s) added (${res.attempts_skipped} skipped), ` +
-                            `${res.archived_count} archived`,
-                        ...res.warnings.map((w) => `warning: ${w}`),
-                    ];
-                    return out.join("\n");
-                });
-                return { text };
             }
             case "check_tools": {
                 const root = requireProjectRoot(cwd);

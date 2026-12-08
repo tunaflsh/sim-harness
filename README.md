@@ -42,7 +42,7 @@ Requires Node.js 20+ (zero runtime dependencies).
 ## Usage
 
 1. Run **`/sim`** in a repository.
-2. The agent inspects the repo—instruction files, scripts, skills, git history, and notes—and reviews how to set up SIM, consolidate helper scripts, and import past experiment outcomes before writing any files.
+2. The agent inspects the repo—instruction files, scripts, skills, git history, and notes—and reviews how to set up SIM, consolidate helper scripts, and record past experiment outcomes before writing any files.
 3. Work normally. Every session sees a short reminder in `AGENTS.md` to pull the SIM briefing at task start and after compaction, record observed outcomes of tested attempts, and keep reusable helper scripts documented.
 
 ## How It Works

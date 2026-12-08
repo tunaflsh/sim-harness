@@ -57,6 +57,7 @@ export interface LogAttemptInput {
     tags?: string[];
     harness?: string;
     model?: string;
+    timestamp?: string;
     now?: string;
 }
 export interface LogResult {
@@ -79,20 +80,6 @@ export interface FindOptions {
 export interface FindMatch {
     problem: Problem;
     attempts: Attempt[];
-}
-export interface ImportOptions {
-    archiveResolved?: boolean;
-    now?: string;
-}
-export interface ImportResult {
-    ledger: Ledger;
-    problems_created: number;
-    problems_updated: number;
-    attempts_added: number;
-    attempts_skipped: number;
-    archived_count: number;
-    warnings: string[];
-    problem_ids: string[];
 }
 export declare function nowIso(): string;
 /**
@@ -129,12 +116,6 @@ export declare function unarchiveProblem(ledger: Ledger, pid: string, now?: stri
     changed: boolean;
 };
 export declare function merge(ledger: Ledger, src: string, dst: string, now?: string): Problem;
-/**
- * Atomically validate, deduplicate, and bulk-import problems and attempts.
- * Operates on a clone of `ledger`; throws `SimError` before any partial
- * mutation if any entry is invalid.
- */
-export declare function importBatch(ledger: Ledger, rawBatch: unknown, options?: ImportOptions): ImportResult;
 export declare function find(ledger: Ledger, query?: string, options?: FindOptions): FindMatch[];
 export declare function verdictCounts(problem: Problem): string;
 export declare function headerBracket(problem: Problem): string;

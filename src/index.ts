@@ -262,21 +262,6 @@ export function buildDshSimParameters(): DshJsonSchema {
         type: "string",
         description: "Workspace/project directory (defaults to the active session workspace).",
       };
-    } else if (key === "batch") {
-      properties[key] = {
-        type: "object",
-        additionalProperties: false,
-        properties: {
-          problems: {
-            type: "array",
-            items: {
-              type: "object",
-              additionalProperties: true,
-            },
-          },
-        },
-        description: rawProp.description,
-      };
     } else if (key === "config") {
       properties[key] = {
         type: "object",
