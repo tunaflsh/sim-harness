@@ -111,9 +111,18 @@ test("skills/sim/SKILL.md validates and stays focused on /sim onboarding", () =>
   const body = fs.readFileSync(skillPath, "utf8");
   assert.ok(body.includes("# /sim"));
   assert.ok(body.includes("SIM tools") && body.includes("`sim` CLI"));
-  assert.ok(body.includes("**Inspect:**") && body.includes("**Confirm before writing:**") && body.includes("**Apply:**"));
-  assert.ok(body.includes("`log`") && body.includes("`timestamp`") && body.includes("`archive`"));
-  assert.ok(body.includes("`promote_skills`") && body.includes("`install_git_hook: true`"));
+  assert.ok(
+    body.includes("**Inspect:**") &&
+      body.includes("**Confirm before writing:**") &&
+      body.includes("**Apply:**") &&
+      body.includes("**Verify:**"),
+  );
+  assert.ok(body.includes("`log`") && body.includes("`timestamp`") && body.includes("`consolidate`") && body.includes("`archive`"));
+  assert.ok(
+    body.includes(".sim/skill-drafts/<stem>.md") &&
+      body.includes("`promote_skills`") &&
+      body.includes("`install_git_hook: true`"),
+  );
 
   for (const fakeSub of ["/sim init", "/sim log", "/sim check"]) {
     assert.equal(body.includes(fakeSub), false, `SKILL.md must not claim slash subcommand '${fakeSub}'`);

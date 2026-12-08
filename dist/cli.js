@@ -50,9 +50,9 @@ const COMMAND_HELP = {
   --skills-dir DIR            Skills directory (default: .agents/skills)
   --tool-gate-mode MODE       enforce | warn | off
   --summary-budget-chars N    Char budget before switching to 1-line index (default: 16000)
-  --vcs-mode MODE             tracked | local
+  --vcs-mode MODE             tracked (default) | local (.git/info/exclude)
   --sync-target PATH          Repeatable; relative instruction file path (default: AGENTS.md)
-  --install-git-hook          Idempotently install staged tool-gate pre-commit hook
+  --install-git-hook          Idempotently insert staged pre-commit hook (chains POSIX shell hooks)
   -i, --interactive           Interactive setup prompts (requires a TTY)
   --force                     Reset config to defaults (+flags); ledger is kept
 `,
@@ -65,11 +65,12 @@ const COMMAND_HELP = {
 `,
     consolidate: `Usage: sim consolidate <P#> [P# ...] --name "..." [--tags ...]
 `,
-    summary: `Usage: sim summary [--tag TAG] [--budget N]
+    summary: `Usage: sim summary [--tag TAG]... [--budget N]
+  --tag TAG                   Repeatable; require all specified tags (case-insensitive)
 `,
     show: `Usage: sim show <P#> [P# ...] [--json]
 `,
-    find: `Usage: sim find [query...] [--tag TAG] [--verdict V] [--include-archived] [--json]
+    find: `Usage: sim find [query...] [--tag TAG]... [--verdict V]... [--include-archived] [--json]
 `,
     "check-tools": `Usage: sim check-tools [--staged] [--strict] [--json]
 `,

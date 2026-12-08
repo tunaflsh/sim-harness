@@ -50,7 +50,7 @@ Requires Node.js 20+ (zero runtime dependencies).
 - **Experiment log (`.sim/ledger.json`):** Records tested attempts and their observed outcomes (`falsified`, `partial`, `fixed`, `regressed`), coordinated across parallel agents with `.sim/.lock`.
 - **Cache-safe instructions:** Writes a short static reminder into your instruction file (`AGENTS.md`, `CLAUDE.md`, or `GEMINI.md`) during onboarding; ledger updates never modify instruction files or bust the LLM prompt cache.
 - **Budgeted briefings:** Agents pull full summaries while the ledger fits within 16k chars, switching automatically to a 1-line index with on-demand drill-down as history grows.
-- **Staged script check & draft promotion:** Agents draft tool skill docs in `.sim/skill-drafts/<name>.md` without busting active skill caches, promote finalized drafts into `.agents/skills/<name>/SKILL.md` via `promote_skills`, and an optional staged Git `pre-commit` hook prevents committing undocumented scripts in `tools/`.
+- **Staged script check & draft promotion:** Agents draft tool skill docs in `.sim/skill-drafts/<stem>.md` without busting active skill caches, promote finalized drafts into `.agents/skills/<stem>/SKILL.md` via `promote_skills`, and an optional staged Git `pre-commit` hook prevents committing undocumented scripts in `tools/`.
 
 For architecture, ledger schema, and the full agent tool / CLI reference, see [DESIGN.md](DESIGN.md).
 

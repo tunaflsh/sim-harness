@@ -658,7 +658,7 @@ export function formatToolReport(report) {
             lines.push("Promote ready drafts with `promote_skills` (`sim promote-skills`), or add missing SKILL.md files.");
         }
         else {
-            lines.push(`Add missing ${report.skills_dir}/<name>/SKILL.md (or draft in ${SKILL_DRAFTS_DIR}/<name>.md and run \`promote_skills\`).`);
+            lines.push(`Add missing ${report.skills_dir}/<stem>/SKILL.md (or draft in ${SKILL_DRAFTS_DIR}/<stem>.md and run \`promote_skills\`).`);
         }
     }
     return lines.join("\n");

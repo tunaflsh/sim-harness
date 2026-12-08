@@ -255,9 +255,13 @@ test("stdio MCP server handles initialize, tools/list (9 focused tools), and ful
   assert.equal(summaryTinyBudget.text.includes("  - A1 "), false);
   assert.ok(summaryTinyBudget.text.includes("-> `sim show P1`"));
 
-  const summaryNoTagMatch = await client.callTool("summary", { cwd: project, tags: ["nonexistent"] });
-  assert.equal(summaryNoTagMatch.isError, false, summaryNoTagMatch.text);
-  assert.equal(summaryNoTagMatch.text.includes("Reflections dark"), false);
+  const summaryAllTags = await client.callTool("summary", { cwd: project, tags: ["vulkan", "reflections"] });
+  assert.equal(summaryAllTags.isError, false, summaryAllTags.text);
+  assert.ok(summaryAllTags.text.includes("Reflections dark"));
+
+  const summaryMissingOneTag = await client.callTool("summary", { cwd: project, tags: ["vulkan", "nonexistent"] });
+  assert.equal(summaryMissingOneTag.isError, false, summaryMissingOneTag.text);
+  assert.equal(summaryMissingOneTag.text.includes("Reflections dark"), false);
 
   // 7. archive -> blocked log -> reopen -> archive -> archive(archived: false)
   const arch = await client.callTool("archive", { cwd: project, id: "P1" });
@@ -535,7 +539,7 @@ test("MCP server input validation, protocol fallback, split >64KB UTF-8 EOF, and
   assert.equal(Boolean(blankIdLog.isError), false, blankIdLog.text);
 
   const verdictsArr = ["fixed"];
-  const findRes = await executeSimTool("find", { cwd: project, verdicts: verdictsArr, verdict: "falsified" });
+  const findRes = await executeSimTool("find", { cwd: project, verdicts: verdictsArr });
   assert.equal(Boolean(findRes.isError), false, findRes.text);
   assert.deepEqual(verdictsArr, ["fixed"]);
 

@@ -134,7 +134,7 @@ export declare function renderIndex(problem: Problem): string;
 export declare function renderStaticPointer(cfg: SimConfig): string;
 /**
  * Agent-first pulled briefing of non-archived evaluated problems.
- * Optional `tags` filters to problems matching any requested tag (case-insensitive).
+ * Optional `tags` filters to problems carrying all requested tags (case-insensitive).
  * Sorted deterministically by `updated_at` descending, then `idNum` descending.
  * Renders all visible problems in full if within `budget`; otherwise renders all
  * visible problems as 1-line index entries with a brief note.

@@ -787,14 +787,14 @@ export function renderIndex(problem: Problem): string {
 function buildPointerRules(cfg: SimConfig): string[] {
   const rules = [
     PULL_RULE,
-    "2. Log every tested attempt and its observed outcome via `log` (`sim log`).",
+    "2. Log substantive tested attempts and their observed outcomes via `log` (`sim log`).",
   ];
   if (cfg.tools_dir) {
     const td = brief(cfg.tools_dir, 200);
     const sd = brief(cfg.skills_dir || ".agents/skills", 200);
     rules.push(
       `3. Check available skills and \`${td}/\` before writing a helper script.`,
-      `4. Workers draft new or updated tool skills in \`.sim/skill-drafts/<name>.md\` and do not edit \`${sd}/\` or run \`promote_skills\`; the coordinator reviews, finalizes, and promotes drafts via \`promote_skills\` (\`sim promote-skills\`) before committing.`,
+      `4. Draft new or updated tool skills in \`.sim/skill-drafts/<stem>.md\` (matching the script filename stem or tool dir name, with \`name\` and \`description\` frontmatter). Workers do not edit \`${sd}/\` or run \`promote_skills\`, \`archive\`, or \`consolidate\`; the coordinator (or solo agent) reviews, finalizes, and promotes drafts via \`promote_skills\` (\`sim promote-skills\`) before committing.`,
     );
   }
   return rules;
@@ -812,7 +812,7 @@ function negTs(ts: string): number {
 
 /**
  * Agent-first pulled briefing of non-archived evaluated problems.
- * Optional `tags` filters to problems matching any requested tag (case-insensitive).
+ * Optional `tags` filters to problems carrying all requested tags (case-insensitive).
  * Sorted deterministically by `updated_at` descending, then `idNum` descending.
  * Renders all visible problems in full if within `budget`; otherwise renders all
  * visible problems as 1-line index entries with a brief note.
@@ -832,8 +832,11 @@ export function renderSummary(
 
   const visible = ledger.problems.filter((p) => {
     if (p.archived) return false;
-    if (wantTags.size > 0 && !p.tags.some((t) => wantTags.has(t.toLowerCase()))) {
-      return false;
+    if (wantTags.size > 0) {
+      const pTags = new Set(p.tags.map((t) => t.toLowerCase()));
+      for (const wt of wantTags) {
+        if (!pTags.has(wt)) return false;
+      }
     }
     return true;
   });

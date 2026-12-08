@@ -158,7 +158,7 @@ test("tools_ignore globs, disabled gate, custom dirs, and formatToolReport", (t)
   const formatted = tg.formatToolReport(report);
   assert.equal(formatted.includes("tools/real.sh"), false);
   assert.ok(formatted.includes("[FAIL] tools/common_lib.py: missing .agents/skills/common_lib/SKILL.md"));
-  assert.ok(formatted.includes("Add missing .agents/skills/<name>/SKILL.md"));
+  assert.ok(formatted.includes("Add missing .agents/skills/<stem>/SKILL.md"));
 });
 
 test("check-tools --staged ignores unstaged WIP tools and checks only staged tools", (t) => {

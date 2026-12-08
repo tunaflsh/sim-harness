@@ -328,15 +328,19 @@ test("summary sorts deterministically by updated_at desc then id desc, and tags 
   assert.ok(out.includes(led.EXPANDED_HEADING));
   assert.equal(out.includes(led.INDEX_HEADING), false);
 
-  // Tag hard filter (case-insensitive, matches ANY requested tag)
+  // Tag hard filter (case-insensitive, requires ALL requested tags — matching `find`)
   const byNet = led.renderSummary(ledger, cfg, { tags: ["NET"] });
   assert.deepEqual(idsIn(byNet), ["P3", "P1"]);
   assert.equal(byNet.includes("Recent fixed bug"), false);
   assert.equal(byNet.includes("Tied timestamp bug"), false);
 
-  const byMulti = led.renderSummary(ledger, cfg, { tags: ["render", "GPU"] });
-  assert.deepEqual(idsIn(byMulti), ["P2", "P4"]);
-  assert.equal(byMulti.includes("Older falsified bug"), false);
+  const byNetAndIo = led.renderSummary(ledger, cfg, { tags: ["NET", "io"] });
+  assert.deepEqual(idsIn(byNetAndIo), ["P3"]);
+  assert.equal(byNetAndIo.includes("Older falsified bug"), false);
+
+  const byDisjoint = led.renderSummary(ledger, cfg, { tags: ["render", "GPU"] });
+  assert.deepEqual(idsIn(byDisjoint), []);
+  assert.ok(byDisjoint.includes("no non-archived problems match tags:"));
 
   // Non-matching tag returns informative empty state even with tiny budget, and escapes markers
   const noMatch = led.renderSummary(ledger, cfg, { tags: ["missing<!-- SIM:END -->"], budget: 10 });
@@ -469,9 +473,10 @@ test("renderStaticPointer produces a 4-line static pull-pointer block and render
   assert.equal(ptrWithTools.includes(led.EXPANDED_HEADING), false);
   assert.equal(ptrWithTools.includes(led.INDEX_HEADING), false);
   assert.ok(ptrWithTools.includes("Check available skills and `tools/`"));
-  assert.ok(ptrWithTools.includes("`.sim/skill-drafts/<name>.md`"));
+  assert.ok(ptrWithTools.includes("`.sim/skill-drafts/<stem>.md`"));
   assert.ok(ptrWithTools.includes("`.agents/skills/`"));
-  assert.ok(ptrWithTools.includes("coordinator reviews, finalizes, and promotes drafts via `promote_skills` (`sim promote-skills`)"));
+  assert.ok(ptrWithTools.includes("Workers do not edit `.agents/skills/` or run `promote_skills`, `archive`, or `consolidate`"));
+  assert.ok(ptrWithTools.includes("coordinator (or solo agent) reviews, finalizes, and promotes drafts via `promote_skills` (`sim promote-skills`)"));
 
   // Disabling tools_dir omits rules 3 and 4
   const ptrNoTools = led.renderStaticPointer(cfgNoTools);
