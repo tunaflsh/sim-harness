@@ -25,4 +25,4 @@ If `.sim/` already exists and the user asked for a specific follow-up after `/si
 ## 3. Apply after confirmation
 1. Run `init` with the confirmed setup (and `install_git_hook` if confirmed).
 2. If past experiment outcomes were confirmed: validate with `import` (`dry_run: true`), then import (`archive_resolved: true` if confirmed) and remove any temporary batch file.
-3. Consolidate confirmed duplicate scripts into `tools_dir`, write `<skills_dir>/<name>/SKILL.md` (`name` matching the script filename without extension, plus `description` frontmatter) for each undocumented script, and verify with `check_tools`.
+3. Consolidate confirmed duplicate scripts into `tools_dir`, draft or write skill docs (`name` matching the script filename without extension, plus `description` frontmatter) for each undocumented script, and run `check_tools` (with `promote: true` if promoting from `.sim/skill-drafts/`).

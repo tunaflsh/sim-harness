@@ -543,6 +543,27 @@ test("stdio MCP server requires cwd, supports batch_path import, staged check_to
     const parsed = JSON.parse(stagedClean.text);
     assert.equal(parsed.ok, true);
     assert.equal(parsed.staged, true);
+
+    // Combining staged + promote fails cleanly
+    const badCombo = await c1.callSim({ action: "check_tools", cwd: project, staged: true, promote: true });
+    assert.equal(badCombo.isError, true);
+    assert.match(badCombo.text, /cannot combine 'promote' with 'staged'/);
+
+    // Finalized draft in .sim/skill-drafts/ is promoted deterministically via check_tools promote: true
+    const draftsDir = path.join(project, ".sim", "skill-drafts");
+    fs.mkdirSync(draftsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(draftsDir, "unstaged-wip.md"),
+      "---\nname: unstaged-wip\ndescription: Run WIP helper\n---\n\n# unstaged-wip\n",
+      "utf8",
+    );
+    const promoted = await c1.callSim({ action: "check_tools", cwd: project, promote: true, json: true });
+    assert.equal(promoted.isError, false, promoted.text);
+    const promoData = JSON.parse(promoted.text);
+    assert.equal(promoData.ok, true);
+    assert.equal(promoData.promoted.length, 1);
+    assert.equal(fs.existsSync(path.join(project, ".agents", "skills", "unstaged-wip", "SKILL.md")), true);
+    assert.equal(fs.existsSync(path.join(draftsDir, "unstaged-wip.md")), false);
   }
 });
 

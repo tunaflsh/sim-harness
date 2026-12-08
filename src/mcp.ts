@@ -127,6 +127,11 @@ export const SIM_TOOL_INPUT_SCHEMA = {
     archive_resolved: { type: "boolean", description: "Archive imported problems whose latest verdict is fixed." },
     // check_tools
     staged: { type: "boolean", description: "Inspect only staged tools_dir files (check_tools)." },
+    promote: {
+      type: "boolean",
+      description:
+        "Validate and promote finalized drafts from .sim/skill-drafts/<name>.md into <skills_dir>/<name>/SKILL.md (check_tools).",
+    },
     strict: { type: "boolean", description: "Fail on undocumented tools even in warn/off mode (check_tools)." },
     // init
     config: {
@@ -266,7 +271,7 @@ const ALLOWED_ACTION_KEYS: Record<SimAction, ReadonlySet<string>> = {
   unarchive: new Set(["action", "cwd", "id"]),
   merge: new Set(["action", "cwd", "src", "dst"]),
   import: new Set(["action", "cwd", "batch", "batch_path", "dry_run", "archive_resolved", "json"]),
-  check_tools: new Set(["action", "cwd", "staged", "strict", "json"]),
+  check_tools: new Set(["action", "cwd", "staged", "promote", "strict", "json"]),
   install_git_hook: new Set(["action", "cwd"]),
   sync: new Set(["action", "cwd"]),
 };
@@ -645,11 +650,22 @@ export async function executeSimTool(
       case "check_tools": {
         const root = requireProjectRoot(cwd);
         const staged = asOptionalBoolean(rawArgs, "staged") ?? false;
+        const promote = asOptionalBoolean(rawArgs, "promote") ?? false;
         const strict = asOptionalBoolean(rawArgs, "strict") ?? false;
         const asJson = asOptionalBoolean(rawArgs, "json") ?? false;
+        if (staged && promote) {
+          throw new SimError("cannot combine 'promote' with 'staged'");
+        }
 
-        const cfg = loadConfig(root);
-        const report = checkTools(root, cfg, { staged });
+        const { cfg, report } = promote
+          ? await withProjectLock(root, () => {
+              const loaded = loadConfig(root);
+              return { cfg: loaded, report: checkTools(root, loaded, { promote: true }) };
+            })
+          : (() => {
+              const loaded = loadConfig(root);
+              return { cfg: loaded, report: checkTools(root, loaded, { staged }) };
+            })();
         const isError = !report.ok && (strict || cfg.tool_gate_mode === "enforce");
         if (asJson) {
           return { text: JSON.stringify(report.toDict(), null, 2), isError };

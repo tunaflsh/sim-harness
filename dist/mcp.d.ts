@@ -137,6 +137,10 @@ export declare const SIM_TOOL_INPUT_SCHEMA: {
             readonly type: "boolean";
             readonly description: "Inspect only staged tools_dir files (check_tools).";
         };
+        readonly promote: {
+            readonly type: "boolean";
+            readonly description: "Validate and promote finalized drafts from .sim/skill-drafts/<name>.md into <skills_dir>/<name>/SKILL.md (check_tools).";
+        };
         readonly strict: {
             readonly type: "boolean";
             readonly description: "Fail on undocumented tools even in warn/off mode (check_tools).";
@@ -284,6 +288,10 @@ export declare const SIM_TOOL_DEFINITION: {
             readonly staged: {
                 readonly type: "boolean";
                 readonly description: "Inspect only staged tools_dir files (check_tools).";
+            };
+            readonly promote: {
+                readonly type: "boolean";
+                readonly description: "Validate and promote finalized drafts from .sim/skill-drafts/<name>.md into <skills_dir>/<name>/SKILL.md (check_tools).";
             };
             readonly strict: {
                 readonly type: "boolean";

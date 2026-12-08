@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { loadConfig, SimError } from "./config.js";
+import { atomicWrite, loadConfig, SIM_DIR, SimError } from "./config.js";
 export const SCRIPT_EXTENSIONS = new Set([
     ".py",
     ".sh",
@@ -29,18 +29,23 @@ export const SCRIPT_EXTENSIONS = new Set([
 export const IGNORED_NAMES = new Set(["__pycache__", "__init__.py", "node_modules", "LICENSE", "Makefile"]);
 export const IGNORED_SUFFIXES = [".md", ".pyc", ".pyo", ".swp", ".swo", ".bak", ".orig", ".tmp", "~"];
 export const SKILL_FILE = "SKILL.md";
+export const SKILL_DRAFTS_DIR = `${SIM_DIR}/skill-drafts`;
 export class ToolReport {
     enabled;
     staged;
     tools_dir;
     skills_dir;
     tools;
+    promoted;
+    orphan_drafts;
     constructor(opts) {
         this.enabled = opts.enabled;
         this.staged = Boolean(opts.staged);
         this.tools_dir = opts.tools_dir;
         this.skills_dir = opts.skills_dir;
         this.tools = opts.tools ? [...opts.tools] : [];
+        this.promoted = opts.promoted ? [...opts.promoted] : [];
+        this.orphan_drafts = opts.orphan_drafts ? [...opts.orphan_drafts] : [];
     }
     get ok() {
         return this.tools.every((t) => t.ok);
@@ -59,8 +64,11 @@ export class ToolReport {
         const names = bad
             .map((t) => (t.problem === "missing SKILL.md" ? t.name : `${t.name} (${t.problem})`))
             .join(", ");
-        return (`Undocumented tool(s) in ${this.tools_dir}/: ${names}. ` +
-            `Add ${this.skills_dir}/<name>/SKILL.md (with name + description frontmatter) before committing.`);
+        const hasReadyDraft = bad.some((t) => t.draft?.ok);
+        const hint = hasReadyDraft
+            ? `Run \`sim check-tools --promote\` (or MCP \`check_tools\` with \`promote: true\`) to promote finalized drafts from ${SKILL_DRAFTS_DIR}/, or add ${this.skills_dir}/<name>/SKILL.md before committing.`
+            : `Add ${this.skills_dir}/<name>/SKILL.md (or draft in ${SKILL_DRAFTS_DIR}/<name>.md and run \`sim check-tools --promote\`) before committing.`;
+        return `Undocumented tool(s) in ${this.tools_dir}/: ${names}. ${hint}`;
     }
     toDict() {
         return {
@@ -69,7 +77,12 @@ export class ToolReport {
             staged: this.staged,
             tools_dir: this.tools_dir,
             skills_dir: this.skills_dir,
-            tools: this.tools.map((t) => ({ ...t })),
+            tools: this.tools.map((t) => ({
+                ...t,
+                ...(t.draft ? { draft: { ...t.draft } } : {}),
+            })),
+            promoted: this.promoted.map((p) => ({ ...p })),
+            orphan_drafts: [...this.orphan_drafts],
         };
     }
 }
@@ -480,11 +493,57 @@ export function discoverTools(root, cfg, onlyEntries) {
     }
     return found;
 }
+function listDraftFiles(root) {
+    const draftsAbsDir = path.join(root, SKILL_DRAFTS_DIR);
+    const out = new Map();
+    let entries;
+    try {
+        if (!fs.statSync(draftsAbsDir).isDirectory()) {
+            return out;
+        }
+        entries = fs.readdirSync(draftsAbsDir, { withFileTypes: true });
+    }
+    catch {
+        return out;
+    }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of entries) {
+        if (e.name.startsWith(".") || !e.name.endsWith(".md")) {
+            continue;
+        }
+        const stem = e.name.slice(0, -3);
+        if (!stem) {
+            continue;
+        }
+        const full = path.join(draftsAbsDir, e.name);
+        try {
+            if (!fs.statSync(full).isFile()) {
+                continue;
+            }
+        }
+        catch {
+            continue;
+        }
+        out.set(stem, `${SKILL_DRAFTS_DIR}/${e.name}`);
+    }
+    return out;
+}
+function validateDraft(draftAbsPath, expectedName) {
+    const res = validateSkill(draftAbsPath, expectedName);
+    return {
+        ok: res.ok,
+        problem: res.problem.replace(/^invalid SKILL\.md:/, "invalid draft:"),
+    };
+}
 export function checkTools(root, cfg, options = {}) {
     const config = cfg ?? loadConfig(root);
     const toolsDir = config.tools_dir || "";
     const skillsDir = config.skills_dir || ".agents/skills";
     const staged = Boolean(options.staged);
+    const promote = Boolean(options.promote);
+    if (staged && promote) {
+        throw new SimError("cannot combine 'promote' with 'staged'");
+    }
     const report = new ToolReport({
         enabled: Boolean(toolsDir),
         staged,
@@ -495,9 +554,49 @@ export function checkTools(root, cfg, options = {}) {
         return report;
     }
     const onlyEntries = staged ? getStagedToolEntries(root, toolsDir) : undefined;
-    for (const { name, relPath } of discoverTools(root, config, onlyEntries)) {
+    const discovered = discoverTools(root, config, onlyEntries);
+    if (promote) {
+        const drafts = listDraftFiles(root);
+        const seen = new Set();
+        for (const { name } of discovered) {
+            if (seen.has(name))
+                continue;
+            seen.add(name);
+            const draftRel = drafts.get(name);
+            if (!draftRel)
+                continue;
+            const draftAbs = path.join(root, draftRel);
+            const check = validateDraft(draftAbs, name);
+            if (!check.ok) {
+                continue;
+            }
+            const skillRel = `${skillsDir}/${name}/${SKILL_FILE}`;
+            const content = fs.readFileSync(draftAbs, "utf8");
+            atomicWrite(path.join(root, skillRel), content);
+            fs.unlinkSync(draftAbs);
+            report.promoted.push({ name, from: draftRel, to: skillRel });
+        }
+        if (report.promoted.length > 0) {
+            try {
+                fs.rmdirSync(path.join(root, SKILL_DRAFTS_DIR));
+            }
+            catch {
+                // Leave directory if non-empty (e.g. invalid or orphan drafts remain).
+            }
+        }
+    }
+    const remainingDrafts = listDraftFiles(root);
+    const discoveredNames = new Set();
+    for (const { name, relPath } of discovered) {
+        discoveredNames.add(name);
         const skillRel = `${skillsDir}/${name}/${SKILL_FILE}`;
         const res = validateSkill(path.join(root, skillRel), name);
+        const draftRel = remainingDrafts.get(name);
+        let draft;
+        if (draftRel) {
+            const dRes = validateDraft(path.join(root, draftRel), name);
+            draft = { path: draftRel, ok: dRes.ok, problem: dRes.problem };
+        }
         report.tools.push({
             name,
             path: relPath,
@@ -505,7 +604,15 @@ export function checkTools(root, cfg, options = {}) {
             ok: res.ok,
             problem: res.problem,
             description: res.description,
+            ...(draft ? { draft } : {}),
         });
+    }
+    if (!staged) {
+        for (const [stem, draftRel] of remainingDrafts) {
+            if (!discoveredNames.has(stem)) {
+                report.orphan_drafts.push(draftRel);
+            }
+        }
     }
     return report;
 }
@@ -513,16 +620,36 @@ export function formatToolReport(report) {
     if (!report.enabled) {
         return "Tool gate disabled (tools_dir is empty).";
     }
-    if (report.tools.length === 0) {
-        return report.staged
-            ? `OK: no staged tools in ${report.tools_dir}/.`
-            : `OK: no tools found in ${report.tools_dir}/.`;
-    }
     const lines = [];
+    for (const p of report.promoted) {
+        lines.push(`Promoted ${p.from} -> ${p.to}`);
+    }
+    if (report.tools.length === 0) {
+        lines.push(report.staged
+            ? `OK: no staged tools in ${report.tools_dir}/.`
+            : `OK: no tools found in ${report.tools_dir}/.`);
+        if (report.orphan_drafts.length > 0) {
+            lines.push(`Orphan draft(s) in ${SKILL_DRAFTS_DIR}/ (no matching tool): ${report.orphan_drafts.join(", ")}`);
+        }
+        return lines.join("\n");
+    }
     for (const t of report.tools) {
         const mark = t.ok ? "ok  " : "FAIL";
-        const detail = t.ok ? t.skill_path : `${t.problem} -> expected ${t.skill_path}`;
+        let detail = t.ok ? t.skill_path : `${t.problem} -> expected ${t.skill_path}`;
+        if (t.draft) {
+            if (t.draft.ok) {
+                detail += t.ok
+                    ? ` (pending update draft: ${t.draft.path} — run with --promote / promote: true)`
+                    : ` (draft ready: ${t.draft.path} — run with --promote / promote: true)`;
+            }
+            else {
+                detail += ` (draft invalid: ${t.draft.path} — ${t.draft.problem})`;
+            }
+        }
         lines.push(`[${mark}] ${t.path}: ${detail}`);
+    }
+    if (report.orphan_drafts.length > 0) {
+        lines.push(`Orphan draft(s) in ${SKILL_DRAFTS_DIR}/ (no matching tool): ${report.orphan_drafts.join(", ")}`);
     }
     if (report.ok) {
         const scope = report.staged ? "staged tool(s)" : "tool(s)";

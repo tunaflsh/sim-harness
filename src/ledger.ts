@@ -1056,7 +1056,7 @@ function buildRules(cfg: SimConfig, pointerOnly = false): string[] {
     const td = brief(cfg.tools_dir, 200);
     const sd = brief(cfg.skills_dir || ".agents/skills", 200);
     rules.push(
-      `- Check available skills and \`${td}/\` before writing a helper script; document each reusable script in \`${sd}/<name>/SKILL.md\` right before committing (or at wave boundaries in multi-agent runs).`,
+      `- Check available skills and \`${td}/\` before writing a helper script. Draft new or updated tool skills in \`.sim/skill-drafts/<name>.md\` (do not edit \`${sd}/\` mid-run); promote finalized drafts into \`${sd}/<name>/SKILL.md\` via \`sim\` (\`action: "check_tools"\`, \`promote: true\`) or \`sim check-tools --promote\` before committing.`,
     );
   }
   return rules;

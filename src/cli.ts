@@ -126,7 +126,7 @@ const COMMAND_HELP: Record<string, string> = {
 `,
   find: `Usage: sim find [query...] [--tag TAG] [--verdict V] [--include-archived] [--json]
 `,
-  "check-tools": `Usage: sim check-tools [--staged] [--strict] [--json]
+  "check-tools": `Usage: sim check-tools [--staged] [--promote] [--strict] [--json]
 `,
   "install-git-hook": `Usage: sim install-git-hook
 `,
@@ -854,7 +854,7 @@ async function cmdFind(args: string[], globalProject: string | undefined, io: Cl
 
 async function cmdCheckTools(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
   const parsed = parseSubArgs(args, {
-    booleans: new Set(["json", "strict", "staged"]),
+    booleans: new Set(["json", "strict", "staged", "promote"]),
   });
   if (parsed.help) {
     io.stdout(COMMAND_HELP["check-tools"]);
@@ -865,12 +865,23 @@ async function cmdCheckTools(args: string[], globalProject: string | undefined, 
   }
 
   const staged = Boolean(parsed.flags.staged);
+  const promote = Boolean(parsed.flags.promote);
   const strict = Boolean(parsed.flags.strict);
   const asJson = Boolean(parsed.flags.json);
+  if (staged && promote) {
+    throw new UsageError("cannot combine --promote with --staged");
+  }
 
   const root = projectRoot((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
-  const cfg = loadConfig(root);
-  const report = checkTools(root, cfg, { staged });
+  const { cfg, report } = promote
+    ? await withProjectLock(root, () => {
+        const loaded = loadConfig(root);
+        return { cfg: loaded, report: checkTools(root, loaded, { promote: true }) };
+      })
+    : (() => {
+        const loaded = loadConfig(root);
+        return { cfg: loaded, report: checkTools(root, loaded, { staged }) };
+      })();
   if (asJson) {
     printLine(io, JSON.stringify(report.toDict(), null, 2));
   } else {

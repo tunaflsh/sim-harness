@@ -249,3 +249,62 @@ test("check-tools --staged works on an unborn git repo with zero commits", (t) =
     ["first"],
   );
 });
+
+test("check-tools reports drafts in .sim/skill-drafts/ and --promote deterministically finalizes valid drafts", (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmDir(dir));
+  setupProj(dir);
+
+  makeTool(dir, "capture.py", "print('cap')\n");
+  makeTool(dir, "broken.py", "print('bad')\n");
+  const draftsDir = path.join(dir, tg.SKILL_DRAFTS_DIR);
+  fs.mkdirSync(draftsDir, { recursive: true });
+  const captureDraft = "---\nname: capture\ndescription: Capture frame buffer to PNG\n---\n\n# capture\nRun `tools/capture.py`.\n";
+  fs.writeFileSync(path.join(draftsDir, "capture.md"), captureDraft, "utf8");
+  fs.writeFileSync(path.join(draftsDir, "broken.md"), "---\nname: wrong-name\ndescription: Oops\n---\n", "utf8");
+  fs.writeFileSync(path.join(draftsDir, "orphan.md"), "---\nname: orphan\ndescription: No script\n---\n", "utf8");
+
+  // Read-only check surfaces valid draft, invalid draft, and orphan draft without mutating disk
+  const readOnly = tg.checkTools(dir, loadConfig(dir));
+  assert.equal(readOnly.ok, false);
+  assert.deepEqual(readOnly.promoted, []);
+  assert.deepEqual(readOnly.orphan_drafts, [".sim/skill-drafts/orphan.md"]);
+  const capStatus = readOnly.tools.find((x) => x.name === "capture");
+  assert.equal(capStatus?.ok, false);
+  assert.deepEqual(capStatus?.draft, { path: ".sim/skill-drafts/capture.md", ok: true, problem: "" });
+  const badStatus = readOnly.tools.find((x) => x.name === "broken");
+  assert.equal(badStatus?.draft?.ok, false);
+  assert.match(badStatus?.draft?.problem ?? "", /invalid draft: name 'wrong-name' != 'broken'/);
+  const formatted = tg.formatToolReport(readOnly);
+  assert.ok(formatted.includes("draft ready: .sim/skill-drafts/capture.md"));
+  assert.ok(formatted.includes("draft invalid: .sim/skill-drafts/broken.md"));
+  assert.ok(formatted.includes("Orphan draft(s)"));
+  assert.equal(fs.existsSync(path.join(dir, ".agents", "skills", "capture", "SKILL.md")), false);
+
+  // Promoting moves valid drafts into SKILL.md and leaves invalid/orphan drafts untouched
+  const promo1 = runCliSync(dir, ["check-tools", "--promote", "--json"]);
+  assert.equal(promo1.status, 1); // broken.py still undocumented
+  const d1 = JSON.parse(promo1.stdout) as tg.ToolReportDict;
+  assert.deepEqual(d1.promoted, [
+    { name: "capture", from: ".sim/skill-drafts/capture.md", to: ".agents/skills/capture/SKILL.md" },
+  ]);
+  assert.equal(fs.readFileSync(path.join(dir, ".agents", "skills", "capture", "SKILL.md"), "utf8"), captureDraft);
+  assert.equal(fs.existsSync(path.join(draftsDir, "capture.md")), false);
+  assert.equal(fs.existsSync(path.join(draftsDir, "broken.md")), true);
+
+  // Fixing broken.md + removing orphan.md + drafting an update for capture.md -> --promote cleans up .sim/skill-drafts/
+  const updatedCapture = "---\nname: capture\ndescription: Capture and diff frame buffer\n---\n\n# capture v2\n";
+  fs.writeFileSync(path.join(draftsDir, "capture.md"), updatedCapture, "utf8");
+  fs.writeFileSync(path.join(draftsDir, "broken.md"), "---\nname: broken\ndescription: Fixed draft\n---\n", "utf8");
+  fs.unlinkSync(path.join(draftsDir, "orphan.md"));
+
+  const promo2 = assertOk(runCliSync(dir, ["check-tools", "--promote"]));
+  assert.ok(promo2.stdout.includes("Promoted .sim/skill-drafts/capture.md -> .agents/skills/capture/SKILL.md"));
+  assert.ok(promo2.stdout.includes("Promoted .sim/skill-drafts/broken.md -> .agents/skills/broken/SKILL.md"));
+  assert.ok(promo2.stdout.includes("OK: all 2 tool(s) in tools/ have a valid SKILL.md."));
+  assert.equal(fs.readFileSync(path.join(dir, ".agents", "skills", "capture", "SKILL.md"), "utf8"), updatedCapture);
+  assert.equal(fs.existsSync(draftsDir), false); // empty drafts dir removed cleanly
+
+  // Combining --promote and --staged fails cleanly
+  assert.equal(runCliSync(dir, ["check-tools", "--promote", "--staged"]).status, 2);
+});

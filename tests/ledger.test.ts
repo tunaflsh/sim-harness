@@ -421,8 +421,9 @@ test("renderStaticPointer produces a 100% static pull-pointer block and renderSu
   assert.equal(ptrWithTools.includes(led.EXPANDED_HEADING), false);
   assert.equal(ptrWithTools.includes(led.INDEX_HEADING), false);
   assert.ok(ptrWithTools.includes("Check available skills and `tools/`"));
+  assert.ok(ptrWithTools.includes("`.sim/skill-drafts/<name>.md`"));
   assert.ok(ptrWithTools.includes("`.agents/skills/<name>/SKILL.md`"));
-  assert.ok(ptrWithTools.includes("wave boundaries"));
+  assert.ok(ptrWithTools.includes("--promote"));
 
   // Disabling tools_dir omits the tools rule
   const ptrNoTools = led.renderStaticPointer(cfgNoTools);

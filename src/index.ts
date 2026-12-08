@@ -322,7 +322,9 @@ export function createDshSimTool(ctx?: DshContext): DshToolDefinition {
     },
     isConcurrencySafe: (args) => {
       if (!args || typeof args !== "object" || Array.isArray(args)) return false;
-      const action = (args as Record<string, unknown>).action;
+      const rec = args as Record<string, unknown>;
+      const action = rec.action;
+      if (action === "check_tools" && rec.promote === true) return false;
       return typeof action === "string" && READ_ONLY_ACTIONS.has(action);
     },
     async execute(args, exec) {

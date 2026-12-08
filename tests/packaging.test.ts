@@ -223,6 +223,7 @@ test("Cordis/DSH apply() registers SkillProvider and native sim tool without sha
   assert.equal(simTool.isConcurrencySafe({ action: "show" }), true);
   assert.equal(simTool.isConcurrencySafe({ action: "find" }), true);
   assert.equal(simTool.isConcurrencySafe({ action: "check_tools" }), true);
+  assert.equal(simTool.isConcurrencySafe({ action: "check_tools", promote: true }), false);
   assert.equal(simTool.isConcurrencySafe({ action: "log" }), false);
   assert.equal(simTool.isConcurrencySafe({ action: "init" }), false);
 

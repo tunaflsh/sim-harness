@@ -214,7 +214,10 @@ export function createDshSimTool(ctx) {
         isConcurrencySafe: (args) => {
             if (!args || typeof args !== "object" || Array.isArray(args))
                 return false;
-            const action = args.action;
+            const rec = args;
+            const action = rec.action;
+            if (action === "check_tools" && rec.promote === true)
+                return false;
             return typeof action === "string" && READ_ONLY_ACTIONS.has(action);
         },
         async execute(args, exec) {
