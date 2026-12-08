@@ -843,4 +843,32 @@ test("CLI queue captures and verifies base_commit and tip_commit across multi-co
   ]);
   assert.equal(reversed.status, 2);
   assert.match(reversed.stderr, /not an ancestor of tip_commit/);
+
+  // sim promote --no-git promotes into ledger without touching git commits
+  const promoNoGit = assertOk(
+    runCliSync(p, ["promote", "Q1", "--no-git", "--observed", "Kept as-is", "--verdict", "falsified"]),
+  );
+  assert.ok(promoNoGit.stdout.includes("Promoted Q1 -> Created P1: attempt 1 falsified (reverted)"));
+  assert.equal(fs.existsSync(path.join(p, "step1.txt")), true);
+  assert.equal(fs.existsSync(path.join(p, "step2.txt")), true);
+
+  // sim promote --dismiss (with default git enabled) reverts multi-commit range on primary
+  assertOk(
+    runCliSync(p, [
+      "queue",
+      "--name",
+      "Revert me via CLI",
+      "--what",
+      "Steps 1 and 2",
+      "--base-commit",
+      c1,
+      "--tip-commit",
+      c3,
+    ]),
+  );
+  const dismissedGit = assertOk(runCliSync(p, ["promote", "Q1", "--dismiss"]));
+  assert.ok(dismissedGit.stdout.includes("Dismissed Q1"));
+  assert.ok(dismissedGit.stdout.includes(`git: reverted ${c1.slice(0, 7)}..${c3.slice(0, 7)}`));
+  assert.equal(fs.existsSync(path.join(p, "step1.txt")), false);
+  assert.equal(fs.existsSync(path.join(p, "step2.txt")), false);
 });

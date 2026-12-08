@@ -47,7 +47,7 @@ Requires Node.js 20+ (zero runtime dependencies).
 
 ## How It Works
 
-- **Experiment log & pending queue (`.sim/ledger.json`, `.sim/queue.json`):** Every new attempt is staged via `queue` (`Q#`)—hidden from workers until accepted—and reviewed by the coordinator (or solo agent) to accept into `.sim/ledger.json` or dismiss via `promote`, coordinated across parallel agents and Git worktrees with `.sim/.lock`.
+- **Experiment log & pending queue (`.sim/ledger.json`, `.sim/queue.json`):** Every new attempt is staged via `queue` (`Q#`, auto-capturing verified Git base/tip commits and worktree provenance)—hidden from workers until accepted—and reviewed by the coordinator (or solo agent) via `promote` to accept into `.sim/ledger.json` (merging worktree commits and cleaning up) or dismiss/revert (reporting any merge or revert conflicts to resolve), coordinated across parallel agents and Git worktrees with `.sim/.lock`.
 - **Cache-safe instructions:** Writes a short static reminder into your instruction file (`AGENTS.md`, `CLAUDE.md`, or `GEMINI.md`) during onboarding; ledger updates never modify instruction files or bust the LLM prompt cache.
 - **Budgeted briefings:** Agents pull full summaries while the ledger fits within 16k chars, switching automatically to a 1-line index with on-demand drill-down as history grows.
 - **Staged script check & draft promotion:** Agents draft tool skill docs in `.sim/skill-drafts/<stem>.md` without busting active skill caches, promote (or dismiss) finalized drafts into `.agents/skills/<stem>/SKILL.md` via `promote`, and an optional staged Git `pre-commit` hook prevents committing undocumented scripts in `tools/`.

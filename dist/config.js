@@ -148,12 +148,25 @@ export function findProjectRoot(start) {
     return resolveSimRoots(start)?.simRoot ?? null;
 }
 const COMMIT_HASH_RE = /^[0-9a-f]{40,64}$/i;
-function runGitReadOnly(cwd, args) {
-    const res = spawnSync("git", args, { cwd, encoding: "utf8" });
+function runGit(cwd, args) {
+    const res = spawnSync("git", args, {
+        cwd,
+        encoding: "utf8",
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
     if (res.error) {
-        return { ok: false, missingGit: true, stdout: "" };
+        return { ok: false, missingGit: true, stdout: "", stderr: res.error.message };
     }
-    return { ok: res.status === 0, missingGit: false, stdout: (res.stdout ?? "").trim() };
+    return {
+        ok: res.status === 0,
+        missingGit: false,
+        stdout: (res.stdout ?? "").trim(),
+        stderr: (res.stderr ?? "").trim(),
+    };
+}
+function runGitReadOnly(cwd, args) {
+    const res = runGit(cwd, args);
+    return { ok: res.ok, missingGit: res.missingGit, stdout: res.stdout };
 }
 function verifyGitCommit(gitDir, ref, fieldName) {
     const trimmed = ref.trim();
@@ -253,6 +266,240 @@ export function resolveQueueGitProvenance(callingDir, explicit = {}) {
         ...(baseCommit ? { base_commit: baseCommit } : {}),
         ...(tipCommit ? { tip_commit: tipCommit } : {}),
     };
+}
+function listConflictedFiles(gitDir) {
+    const res = runGit(gitDir, ["diff", "--name-only", "--diff-filter=U"]);
+    if (!res.ok || !res.stdout)
+        return [];
+    return res.stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+}
+function dirtyNonSimFiles(worktreeDir, simRelPrefix, includeUntracked) {
+    const res = spawnSync("git", ["status", "--porcelain=v1", includeUntracked ? "--untracked-files=all" : "--untracked-files=no", "-z"], {
+        cwd: worktreeDir,
+        encoding: "utf8",
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
+    if (res.error || res.status !== 0 || !res.stdout) {
+        return [];
+    }
+    const simPrefix = simRelPrefix ? `${simRelPrefix.replace(/\\/g, "/").replace(/\/+$/, "")}/${SIM_DIR}` : SIM_DIR;
+    const isSimPath = (p) => {
+        const norm = p.replace(/\\/g, "/");
+        return norm === simPrefix || norm.startsWith(`${simPrefix}/`);
+    };
+    const tokens = res.stdout.split("\0");
+    const dirty = [];
+    for (let i = 0; i < tokens.length; i++) {
+        const entry = tokens[i];
+        if (!entry || entry.length < 4)
+            continue;
+        const x = entry[0];
+        const y = entry[1];
+        const filePath = entry.slice(3);
+        if (x === "R" || x === "C" || y === "R" || y === "C") {
+            // Rename/copy emits a second NUL-terminated original path right after.
+            i += 1;
+        }
+        if (!isSimPath(filePath)) {
+            dirty.push(filePath);
+        }
+    }
+    return dirty;
+}
+function formatRangeShort(prov) {
+    if (prov.base_commit && prov.tip_commit) {
+        return `${prov.base_commit.slice(0, 7)}..${prov.tip_commit.slice(0, 7)}`;
+    }
+    if (prov.tip_commit) {
+        return prov.tip_commit.slice(0, 7);
+    }
+    return "";
+}
+/**
+ * Execute Git state management for `promote` (accepting or dismissing a queued `Q#` entry):
+ * - `"land"`: merges unmerged `tip_commit` into the primary worktree (`git merge --no-edit`),
+ *   reporting merge conflicts cleanly (leaving `Q#` queued and the conflict state intact for the agent),
+ *   then cleans up unshared linked worktrees and merged branches.
+ * - `"drop"`: removes unshared linked worktrees/branches without merging, or runs
+ *   `git revert --no-edit <base>..<tip>` when commits were made directly on primary.
+ */
+export function applyPromoteGitAction(options) {
+    const { simRoot, qid, provenance, mode, otherPending } = options;
+    if (!provenance.tip_commit && !provenance.worktree && !provenance.branch) {
+        return { notes: [] };
+    }
+    const wt = detectGitWorktree(simRoot);
+    if (!wt) {
+        return { notes: [] };
+    }
+    const primaryTop = realpathSafe(wt.primaryTop);
+    const simRelPrefix = path.relative(primaryTop, realpathSafe(simRoot));
+    const headRes = runGit(primaryTop, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+    if (headRes.missingGit || !headRes.ok) {
+        return { notes: [] };
+    }
+    const gitDirRes = runGit(primaryTop, ["rev-parse", "--git-dir"]);
+    const gitDirAbs = gitDirRes.ok ? path.resolve(primaryTop, gitDirRes.stdout) : path.join(primaryTop, ".git");
+    if (fs.existsSync(path.join(gitDirAbs, "MERGE_HEAD"))) {
+        const conflicts = listConflictedFiles(primaryTop);
+        const conflictBlock = conflicts.length > 0 ? `\n  conflicted files:\n${conflicts.map((f) => `    - ${f}`).join("\n")}` : "";
+        throw new SimError(`primary worktree (${primaryTop}) has an unfinished merge.${conflictBlock}\nResolve and commit the merge (or run \`git merge --abort\`) before running \`promote\` for ${qid}.`);
+    }
+    if (fs.existsSync(path.join(gitDirAbs, "REVERT_HEAD"))) {
+        const conflicts = listConflictedFiles(primaryTop);
+        const conflictBlock = conflicts.length > 0 ? `\n  conflicted files:\n${conflicts.map((f) => `    - ${f}`).join("\n")}` : "";
+        throw new SimError(`primary worktree (${primaryTop}) has an unfinished revert.${conflictBlock}\nResolve and run \`git revert --continue\` (or \`git revert --abort\`) before running \`promote\` for ${qid}.`);
+    }
+    const primaryBranchRes = runGit(primaryTop, ["symbolic-ref", "--short", "HEAD"]);
+    const primaryBranch = primaryBranchRes.ok && primaryBranchRes.stdout ? primaryBranchRes.stdout : undefined;
+    const itemWorktree = provenance.worktree ? realpathSafe(provenance.worktree) : undefined;
+    const isLinkedSource = Boolean(itemWorktree && itemWorktree !== primaryTop);
+    const sharedWtIds = itemWorktree
+        ? otherPending.filter((o) => o.worktree && realpathSafe(o.worktree) === itemWorktree).map((o) => o.id)
+        : [];
+    const sharedBranchIds = provenance.branch
+        ? otherPending.filter((o) => o.branch === provenance.branch).map((o) => o.id)
+        : [];
+    const rangeLabel = formatRangeShort(provenance);
+    const notes = [];
+    if (mode === "land") {
+        if (isLinkedSource && itemWorktree && fs.existsSync(itemWorktree)) {
+            const dirtyWt = dirtyNonSimFiles(itemWorktree, simRelPrefix, true);
+            if (dirtyWt.length > 0) {
+                const preview = dirtyWt.slice(0, 5).join(", ") + (dirtyWt.length > 5 ? ", …" : "");
+                throw new SimError(`linked worktree (${itemWorktree}) has uncommitted changes (${preview}); commit or discard them before promoting ${qid} (or pass git: false / --no-git)`);
+            }
+        }
+        if (provenance.tip_commit) {
+            const tipCommit = verifyGitCommit(primaryTop, provenance.tip_commit, "tip_commit");
+            const alreadyLanded = runGit(primaryTop, ["merge-base", "--is-ancestor", tipCommit, "HEAD"]).ok;
+            if (!alreadyLanded) {
+                const dirtyPrimary = dirtyNonSimFiles(primaryTop, simRelPrefix, false);
+                if (dirtyPrimary.length > 0) {
+                    const preview = dirtyPrimary.slice(0, 5).join(", ") + (dirtyPrimary.length > 5 ? ", …" : "");
+                    throw new SimError(`primary worktree (${primaryTop}) has uncommitted changes (${preview}); commit or stash them before landing ${qid} (or pass git: false / --no-git)`);
+                }
+                const mergeRes = runGit(primaryTop, ["-c", "commit.gpgsign=false", "merge", "--no-edit", tipCommit]);
+                if (!mergeRes.ok) {
+                    const conflicts = listConflictedFiles(primaryTop);
+                    if (conflicts.length > 0) {
+                        throw new SimError(`merge conflict while landing ${qid} (${rangeLabel}) into ${primaryTop}:\n` +
+                            `  conflicted files:\n${conflicts.map((f) => `    - ${f}`).join("\n")}\n` +
+                            `Resolve the conflicts, commit the merge (\`git add <files> && git commit --no-edit\`), then re-run \`promote\` for ${qid} (or abort with \`git merge --abort\`).`);
+                    }
+                    throw new SimError(`git merge failed while landing ${qid}: ${mergeRes.stderr || mergeRes.stdout || "unknown error"}`);
+                }
+                notes.push(`merged ${rangeLabel || tipCommit.slice(0, 7)} into ${primaryBranch ?? "HEAD"}`);
+            }
+        }
+        if (isLinkedSource && itemWorktree) {
+            if (sharedWtIds.length > 0) {
+                notes.push(`kept worktree ${itemWorktree} (still referenced by ${sharedWtIds.join(", ")})`);
+            }
+            else if (fs.existsSync(itemWorktree)) {
+                const rmRes = runGit(primaryTop, ["worktree", "remove", "--force", itemWorktree]);
+                if (!rmRes.ok) {
+                    throw new SimError(`failed to remove worktree ${itemWorktree}: ${rmRes.stderr || rmRes.stdout}`);
+                }
+                notes.push(`removed worktree ${itemWorktree}`);
+            }
+        }
+        if (isLinkedSource && provenance.branch && provenance.branch !== primaryBranch) {
+            if (sharedBranchIds.length > 0) {
+                notes.push(`kept branch ${provenance.branch} (still referenced by ${sharedBranchIds.join(", ")})`);
+            }
+            else if (runGit(primaryTop, ["show-ref", "--verify", "--quiet", `refs/heads/${provenance.branch}`]).ok) {
+                const delRes = runGit(primaryTop, ["branch", "-d", provenance.branch]);
+                if (delRes.ok) {
+                    notes.push(`deleted branch ${provenance.branch}`);
+                }
+                else {
+                    notes.push(`kept branch ${provenance.branch} (has unmerged commits beyond ${rangeLabel || "tip"})`);
+                }
+            }
+        }
+        return { notes };
+    }
+    // mode === "drop" (dismiss or reverted: true)
+    if (isLinkedSource) {
+        if (itemWorktree) {
+            if (sharedWtIds.length > 0) {
+                notes.push(`kept worktree ${itemWorktree} (still referenced by ${sharedWtIds.join(", ")})`);
+            }
+            else if (fs.existsSync(itemWorktree)) {
+                const rmRes = runGit(primaryTop, ["worktree", "remove", "--force", itemWorktree]);
+                if (!rmRes.ok) {
+                    throw new SimError(`failed to remove worktree ${itemWorktree}: ${rmRes.stderr || rmRes.stdout}`);
+                }
+                notes.push(`removed worktree ${itemWorktree}`);
+            }
+        }
+        if (provenance.branch && provenance.branch !== primaryBranch) {
+            if (sharedBranchIds.length > 0) {
+                notes.push(`kept branch ${provenance.branch} (still referenced by ${sharedBranchIds.join(", ")})`);
+            }
+            else if (runGit(primaryTop, ["show-ref", "--verify", "--quiet", `refs/heads/${provenance.branch}`]).ok) {
+                const delRes = runGit(primaryTop, ["branch", "-D", provenance.branch]);
+                if (!delRes.ok) {
+                    throw new SimError(`failed to delete branch ${provenance.branch}: ${delRes.stderr || delRes.stdout}`);
+                }
+                notes.push(`deleted branch ${provenance.branch}`);
+            }
+        }
+        return { notes };
+    }
+    // Primary worktree drop/revert
+    if (provenance.tip_commit) {
+        const tipCommit = verifyGitCommit(primaryTop, provenance.tip_commit, "tip_commit");
+        const onPrimaryHead = runGit(primaryTop, ["merge-base", "--is-ancestor", tipCommit, "HEAD"]).ok;
+        if (!onPrimaryHead) {
+            if (provenance.branch && provenance.branch !== primaryBranch) {
+                if (sharedBranchIds.length > 0) {
+                    notes.push(`kept branch ${provenance.branch} (still referenced by ${sharedBranchIds.join(", ")})`);
+                }
+                else if (runGit(primaryTop, ["show-ref", "--verify", "--quiet", `refs/heads/${provenance.branch}`]).ok) {
+                    const delRes = runGit(primaryTop, ["branch", "-D", provenance.branch]);
+                    if (!delRes.ok) {
+                        throw new SimError(`failed to delete branch ${provenance.branch}: ${delRes.stderr || delRes.stdout}`);
+                    }
+                    notes.push(`deleted branch ${provenance.branch}`);
+                }
+            }
+            return { notes };
+        }
+        if (provenance.base_commit && provenance.base_commit !== tipCommit) {
+            const baseCommit = verifyGitCommit(primaryTop, provenance.base_commit, "base_commit");
+            const countRes = runGit(primaryTop, ["rev-list", "--count", `${baseCommit}..${tipCommit}`]);
+            if (countRes.ok && Number(countRes.stdout) > 0) {
+                const dirtyPrimary = dirtyNonSimFiles(primaryTop, simRelPrefix, false);
+                if (dirtyPrimary.length > 0) {
+                    const preview = dirtyPrimary.slice(0, 5).join(", ") + (dirtyPrimary.length > 5 ? ", …" : "");
+                    throw new SimError(`primary worktree (${primaryTop}) has uncommitted changes (${preview}); commit or stash them before reverting ${qid} (or pass git: false / --no-git)`);
+                }
+                const revRes = runGit(primaryTop, [
+                    "-c",
+                    "commit.gpgsign=false",
+                    "revert",
+                    "--no-edit",
+                    `${baseCommit}..${tipCommit}`,
+                ]);
+                if (!revRes.ok) {
+                    const conflicts = listConflictedFiles(primaryTop);
+                    if (conflicts.length > 0) {
+                        throw new SimError(`revert conflict while reverting ${qid} (${rangeLabel}) in ${primaryTop}:\n` +
+                            `  conflicted files:\n${conflicts.map((f) => `    - ${f}`).join("\n")}\n` +
+                            `Resolve the conflicts, run \`git add <files> && git revert --continue\`, then finish with \`promote\` for ${qid} passing \`git: false\` (\`--no-git\`) — or abort with \`git revert --abort\`.`);
+                    }
+                    throw new SimError(`git revert failed for ${qid}: ${revRes.stderr || revRes.stdout || "unknown error"}`);
+                }
+                notes.push(`reverted ${rangeLabel} on ${primaryBranch ?? "HEAD"}`);
+            }
+        }
+    }
+    return { notes };
 }
 /**
  * Resolve symlinks for the deepest existing ancestor of `targetPath` and join

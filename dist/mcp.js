@@ -2,7 +2,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CONFIG_FILE, defaultConfig, detectGitWorktree, isInitialized, LEDGER_FILE, ledgerPath, loadConfig, resolveQueueGitProvenance, resolveSimRoots, SIM_DIR, SimError, TOOL_GATE_MODES, validateConfig, VCS_MODES, VERSION, withProjectLock, writeConfig, } from "./config.js";
+import { applyPromoteGitAction, CONFIG_FILE, defaultConfig, detectGitWorktree, isInitialized, LEDGER_FILE, ledgerPath, loadConfig, resolveQueueGitProvenance, resolveSimRoots, SIM_DIR, SimError, TOOL_GATE_MODES, validateConfig, VCS_MODES, VERSION, withProjectLock, writeConfig, } from "./config.js";
 import { consolidateProblems, find, getProblem, loadLedger, logAttempt, newLedger, renderFind, renderShow, renderSummary, resolveId, saveLedger, setArchived, VERDICTS, } from "./ledger.js";
 import { canonicalQueueId, enqueueAttempt, getQueueItem, isQueueId, loadQueue, removeQueueItem, renderQueueShow, renderQueueSummary, saveQueue, } from "./queue.js";
 import { configureVcs, contextWarnings, installGitHook, syncAll, SyncError } from "./sync.js";
@@ -141,7 +141,8 @@ export const SIM_TOOL_DEFINITIONS = [
         name: "promote",
         description: "Coordinator (or solo agent) selector tool: accept or dismiss queued SIM attempts (Q#) and finalized tool skill drafts in .sim/skill-drafts/<stem>.md. " +
             "Pass id (Q#) to promote a queued attempt into .sim/ledger.json (supplying or overriding observed/verdict as needed) or dismiss it with dismiss=true; " +
-            "pass skills=true or skill=<stem> to validate and atomically publish drafts to <skills_dir>/<stem>/SKILL.md (or skill=<stem> with dismiss=true to delete a draft).",
+            "by default (git=true), promotes merge unmerged branch/worktree commits into primary and clean up unshared linked worktrees/branches, while dismiss or reverted=true drops unshared linked worktrees/branches or runs git revert on primary commits (reporting any merge/revert conflicts for the agent to resolve while leaving Q# queued; pass git=false for ledger-only ops). " +
+            "Pass skills=true or skill=<stem> to validate and atomically publish drafts to <skills_dir>/<stem>/SKILL.md (or skill=<stem> with dismiss=true to delete a draft).",
         inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -151,6 +152,10 @@ export const SIM_TOOL_DEFINITIONS = [
                 skills: { type: "boolean", description: "Promote all valid finalized drafts in .sim/skill-drafts/<stem>.md." },
                 skill: { type: "string", description: "Single skill draft stem to promote (or delete when dismiss=true)." },
                 dismiss: { type: "boolean", description: "Dismiss the specified Q# entry or skill draft instead of promoting." },
+                git: {
+                    type: "boolean",
+                    description: "For Q# entries: manage Git state (default true — merge/cleanup on accept, drop worktree or revert primary commits on dismiss/reverted=true; pass false for ledger-only ops such as historical backfill).",
+                },
                 problem_id: { type: "string", description: "Override target problem ID (P#) when promoting a Q# entry." },
                 name: { type: "string", description: "Override problem title when promoting a Q# entry." },
                 what: { type: "string", description: "Override what was tried when promoting a Q# entry." },
@@ -544,6 +549,7 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const rawSkill = asOptionalString(rawArgs, "skill");
                 const skill = rawSkill && rawSkill.trim() ? rawSkill : undefined;
                 const dismiss = asOptionalBoolean(rawArgs, "dismiss") ?? false;
+                const useGit = asOptionalBoolean(rawArgs, "git") ?? true;
                 const hasQueueTarget = qid !== undefined;
                 const hasSkillTarget = skillsAll || skill !== undefined;
                 if (!hasQueueTarget && !hasSkillTarget) {
@@ -558,13 +564,23 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 if (hasQueueTarget) {
                     const canonicalQid = canonicalQueueId(qid);
                     if (dismiss) {
-                        const msg = await withProjectLock(simRoot, () => {
+                        const lines = await withProjectLock(simRoot, () => {
                             const queue = loadQueue(simRoot);
-                            const removed = removeQueueItem(queue, canonicalQid);
+                            const item = getQueueItem(queue, canonicalQid);
+                            const gitNotes = useGit
+                                ? applyPromoteGitAction({
+                                    simRoot,
+                                    qid: item.id,
+                                    provenance: item,
+                                    mode: "drop",
+                                    otherPending: queue.items.filter((x) => x.id !== item.id),
+                                }).notes
+                                : [];
+                            removeQueueItem(queue, canonicalQid);
                             saveQueue(simRoot, queue);
-                            return `Dismissed ${removed.id}`;
+                            return [`Dismissed ${item.id}`, ...gitNotes.map((n) => `  git: ${n}`)];
                         });
-                        return { text: msg };
+                        return { text: lines.join("\n") };
                     }
                     const rawOverridePid = asOptionalString(rawArgs, "problem_id");
                     const rawOverrideName = asOptionalString(rawArgs, "name");
@@ -620,6 +636,15 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                             model: overrideModel !== undefined ? overrideModel : item.model || env.SIM_MODEL || "",
                             timestamp: overrideTimestamp !== undefined ? overrideTimestamp : item.timestamp || undefined,
                         });
+                        const gitNotes = useGit
+                            ? applyPromoteGitAction({
+                                simRoot,
+                                qid: item.id,
+                                provenance: item,
+                                mode: res.attempt.reverted ? "drop" : "land",
+                                otherPending: queue.items.filter((x) => x.id !== item.id),
+                            }).notes
+                            : [];
                         saveLedger(simRoot, ledger);
                         removeQueueItem(queue, canonicalQid);
                         saveQueue(simRoot, queue);
@@ -628,6 +653,7 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                         const verb = res.created ? "Created" : "Updated";
                         const out = [
                             `Promoted ${item.id} -> ${verb} ${res.problem.id}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`,
+                            ...gitNotes.map((n) => `  git: ${n}`),
                         ];
                         for (const w of res.warnings) {
                             out.push(`warning: ${w}`);

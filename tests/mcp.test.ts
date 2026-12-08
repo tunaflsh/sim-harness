@@ -1017,7 +1017,7 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
     (await executeSimTool("summary", { cwd: primary, include_queue: true })).text.includes("Worktree discovery"),
   );
 
-  const promotedWt = await executeSimTool("promote", { cwd: primary, id: "Q1" });
+  const promotedWt = await executeSimTool("promote", { cwd: primary, id: "Q1", git: false });
   assert.equal(Boolean(promotedWt.isError), false, promotedWt.text);
   assert.ok(promotedWt.text.includes("Created P3"));
   assert.equal(fs.readFileSync(wtLedgerPath, "utf8"), wtLedgerBefore, "linked worktree .sim/ledger.json must not be modified");
@@ -1123,7 +1123,7 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   assert.equal(swappedRange.isError, true);
   assert.match(swappedRange.text, /not an ancestor of tip_commit/);
 
-  assert.equal(Boolean((await executeSimTool("promote", { cwd: primary, id: "Q1", dismiss: true })).isError), false);
+  assert.equal(Boolean((await executeSimTool("promote", { cwd: primary, id: "Q1", dismiss: true, git: false })).isError), false);
 
   // 2. Local mode: even when linked worktree has NO .sim/ directory at all, summary & queue still work!
   fs.rmSync(path.join(wt, ".sim"), { recursive: true, force: true });
@@ -1139,7 +1139,257 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   });
   assert.equal(Boolean(localQueue.isError), false, localQueue.text);
   assert.equal(fs.existsSync(path.join(wt, ".sim")), false, "linked worktree must not create a local .sim/");
-  const localPromote = await executeSimTool("promote", { cwd: primary, id: "Q1" });
+  const localPromote = await executeSimTool("promote", { cwd: primary, id: "Q1", git: false });
   assert.equal(Boolean(localPromote.isError), false, localPromote.text);
   assert.equal(fs.existsSync(path.join(wt, ".sim")), false, "linked worktree must not create a local .sim/");
+});
+
+test("promote handles Git state: merge, conflicts, falsified/dismiss drop, shared worktrees, primary revert, and git:false", async (t) => {
+  if (!gitAvailable()) {
+    t.skip("git not installed");
+    return;
+  }
+
+  const base = makeTempDir("sim-git-promo-");
+  t.after(() => rmDir(base));
+  const primary = path.join(base, "primary");
+  fs.mkdirSync(primary, { recursive: true });
+  copyToyProject(primary, true);
+
+  const git = (cwd: string, ...args: string[]) => {
+    const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+    assert.equal(r.status, 0, `git ${args.join(" ")} failed: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+
+  assert.equal(Boolean((await executeSimTool("init", { cwd: primary })).isError), false);
+  fs.writeFileSync(path.join(primary, "shared.txt"), "initial\n", "utf8");
+  git(primary, "add", ".");
+  git(primary, "commit", "-q", "-m", "initial commit");
+
+  // 1. Linked worktree multi-commit land -> merges into primary, removes worktree & branch
+  const wt1 = path.join(base, "wt-land");
+  git(primary, "worktree", "add", "-q", "-b", "feat/land", wt1);
+  fs.writeFileSync(path.join(wt1, "land-1.txt"), "one\n", "utf8");
+  git(wt1, "add", "land-1.txt");
+  git(wt1, "commit", "-q", "-m", "land commit 1");
+  fs.writeFileSync(path.join(wt1, "land-2.txt"), "two\n", "utf8");
+  git(wt1, "add", "land-2.txt");
+  git(wt1, "commit", "-q", "-m", "land commit 2");
+
+  const qLand = await executeSimTool("queue", {
+    cwd: wt1,
+    name: "Multi-commit landing",
+    what: "Implemented feature across two commits",
+    observed: "Passes tests",
+    verdict: "fixed",
+  });
+  assert.equal(Boolean(qLand.isError), false, qLand.text);
+
+  const pLand = await executeSimTool("promote", { cwd: primary, id: "Q1" });
+  assert.equal(Boolean(pLand.isError), false, pLand.text);
+  assert.ok(pLand.text.includes("Promoted Q1 -> Created P1: attempt 1 fixed"));
+  assert.ok(pLand.text.includes("git: merged "));
+  assert.ok(pLand.text.includes(`git: removed worktree ${wt1}`));
+  assert.ok(pLand.text.includes("git: deleted branch feat/land"));
+  assert.equal(fs.existsSync(path.join(primary, "land-1.txt")), true);
+  assert.equal(fs.existsSync(path.join(primary, "land-2.txt")), true);
+  assert.equal(fs.existsSync(wt1), false);
+  assert.notEqual(spawnSync("git", ["show-ref", "--verify", "--quiet", "refs/heads/feat/land"], { cwd: primary }).status, 0);
+
+  // 2. Merge conflict -> reports conflicted files, keeps Q# queued & ledger untouched, succeeds on re-run after resolution
+  const wt2 = path.join(base, "wt-conflict");
+  git(primary, "worktree", "add", "-q", "-b", "feat/conflict", wt2);
+  fs.writeFileSync(path.join(wt2, "shared.txt"), "from worktree\n", "utf8");
+  git(wt2, "add", "shared.txt");
+  git(wt2, "commit", "-q", "-m", "edit shared in wt2");
+
+  fs.writeFileSync(path.join(primary, "shared.txt"), "from primary\n", "utf8");
+  git(primary, "add", "shared.txt");
+  git(primary, "commit", "-q", "-m", "edit shared in primary");
+
+  assert.equal(
+    Boolean(
+      (
+        await executeSimTool("queue", {
+          cwd: wt2,
+          name: "Conflicting change",
+          what: "Edited shared.txt on branch",
+          predicted: "Should trigger conflict",
+        })
+      ).isError,
+    ),
+    false,
+  );
+
+  const conflictRes = await executeSimTool("promote", {
+    cwd: primary,
+    id: "Q1",
+    observed: "Needs conflict resolution",
+    verdict: "fixed",
+  });
+  assert.equal(conflictRes.isError, true);
+  assert.match(conflictRes.text, /merge conflict while landing Q1/);
+  assert.ok(conflictRes.text.includes("shared.txt"));
+  // Q1 still in queue; ledger still has only P1
+  assert.equal(fs.existsSync(path.join(primary, ".sim", "queue.json")), true);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(primary, ".sim", "ledger.json"), "utf8")).problems.length, 1);
+
+  // Re-running while unfinished merge exists reports unfinished merge cleanly
+  const midMerge = await executeSimTool("promote", {
+    cwd: primary,
+    id: "Q1",
+    observed: "Still mid-merge",
+    verdict: "fixed",
+  });
+  assert.equal(midMerge.isError, true);
+  assert.match(midMerge.text, /unfinished merge/);
+
+  // Agent resolves conflict, commits merge, and re-runs promote Q1
+  fs.writeFileSync(path.join(primary, "shared.txt"), "resolved both\n", "utf8");
+  git(primary, "add", "shared.txt");
+  git(primary, "-c", "commit.gpgsign=false", "commit", "--no-edit");
+
+  const resolvedPromote = await executeSimTool("promote", {
+    cwd: primary,
+    id: "Q1",
+    observed: "Resolved merge conflict and verified",
+    verdict: "fixed",
+  });
+  assert.equal(Boolean(resolvedPromote.isError), false, resolvedPromote.text);
+  assert.ok(resolvedPromote.text.includes("Promoted Q1 -> Created P2: attempt 1 fixed"));
+  assert.equal(fs.existsSync(wt2), false);
+  assert.equal(fs.existsSync(path.join(primary, ".sim", "queue.json")), false);
+
+  // 3. Falsified (reverted: true) from linked worktree -> records P3 in ledger, does NOT merge, removes worktree & branch
+  const wt3 = path.join(base, "wt-falsified");
+  git(primary, "worktree", "add", "-q", "-b", "feat/falsified", wt3);
+  fs.writeFileSync(path.join(wt3, "bad-attempt.txt"), "bad\n", "utf8");
+  git(wt3, "add", "bad-attempt.txt");
+  git(wt3, "commit", "-q", "-m", "bad attempt");
+
+  assert.equal(
+    Boolean(
+      (
+        await executeSimTool("queue", {
+          cwd: wt3,
+          name: "Failed hypothesis",
+          what: "Added bad-attempt.txt",
+          observed: "Did not fix bug",
+          verdict: "falsified",
+        })
+      ).isError,
+    ),
+    false,
+  );
+  const pFalsified = await executeSimTool("promote", { cwd: primary, id: "Q1" });
+  assert.equal(Boolean(pFalsified.isError), false, pFalsified.text);
+  assert.ok(pFalsified.text.includes("Created P3: attempt 1 falsified (reverted)"));
+  assert.ok(pFalsified.text.includes(`git: removed worktree ${wt3}`));
+  assert.ok(pFalsified.text.includes("git: deleted branch feat/falsified"));
+  assert.equal(fs.existsSync(path.join(primary, "bad-attempt.txt")), false);
+  assert.equal(fs.existsSync(wt3), false);
+
+  // 4. Dismiss from linked worktree -> drops worktree & branch, never writes ledger
+  const wt4 = path.join(base, "wt-dismiss");
+  git(primary, "worktree", "add", "-q", "-b", "feat/dismiss", wt4);
+  fs.writeFileSync(path.join(wt4, "noise.txt"), "noise\n", "utf8");
+  git(wt4, "add", "noise.txt");
+  git(wt4, "commit", "-q", "-m", "noise commit");
+  await executeSimTool("queue", { cwd: wt4, name: "Noisy attempt", what: "Scratch edit" });
+  const dismissed = await executeSimTool("promote", { cwd: primary, id: "Q1", dismiss: true });
+  assert.equal(Boolean(dismissed.isError), false, dismissed.text);
+  assert.ok(dismissed.text.includes("Dismissed Q1"));
+  assert.ok(dismissed.text.includes(`git: removed worktree ${wt4}`));
+  assert.equal(fs.existsSync(path.join(primary, "noise.txt")), false);
+  assert.equal(fs.existsSync(wt4), false);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(primary, ".sim", "ledger.json"), "utf8")).problems.length, 3);
+
+  // 5. Shared worktree preservation: worktree kept until the last referencing Q# is resolved
+  const wt5 = path.join(base, "wt-shared");
+  git(primary, "worktree", "add", "-q", "-b", "feat/shared", wt5);
+  fs.writeFileSync(path.join(wt5, "part1.txt"), "p1\n", "utf8");
+  git(wt5, "add", "part1.txt");
+  git(wt5, "commit", "-q", "-m", "part 1");
+  await executeSimTool("queue", { cwd: wt5, name: "Shared part 1", what: "Part 1", observed: "ok", verdict: "partial" });
+
+  fs.writeFileSync(path.join(wt5, "part2.txt"), "p2\n", "utf8");
+  git(wt5, "add", "part2.txt");
+  git(wt5, "commit", "-q", "-m", "part 2");
+  await executeSimTool("queue", { cwd: wt5, name: "Shared part 2", what: "Part 2", observed: "done", verdict: "fixed" });
+
+  const pShared1 = await executeSimTool("promote", { cwd: primary, id: "Q1" });
+  assert.equal(Boolean(pShared1.isError), false, pShared1.text);
+  assert.ok(pShared1.text.includes("still referenced by Q2"));
+  assert.equal(fs.existsSync(wt5), true);
+
+  const pShared2 = await executeSimTool("promote", { cwd: primary, id: "Q2" });
+  assert.equal(Boolean(pShared2.isError), false, pShared2.text);
+  assert.ok(pShared2.text.includes(`git: removed worktree ${wt5}`));
+  assert.equal(fs.existsSync(wt5), false);
+  assert.equal(fs.existsSync(path.join(primary, "part1.txt")), true);
+  assert.equal(fs.existsSync(path.join(primary, "part2.txt")), true);
+
+  // 6. Primary worktree multi-commit revert on dismiss + revert conflict recovery via git: false
+  const revBase = git(primary, "rev-parse", "HEAD");
+  fs.writeFileSync(path.join(primary, "direct-1.txt"), "d1\n", "utf8");
+  git(primary, "add", "direct-1.txt");
+  git(primary, "commit", "-q", "-m", "direct commit 1");
+  fs.writeFileSync(path.join(primary, "direct-2.txt"), "d2\n", "utf8");
+  git(primary, "add", "direct-2.txt");
+  git(primary, "commit", "-q", "-m", "direct commit 2");
+
+  await executeSimTool("queue", {
+    cwd: primary,
+    name: "Direct primary experiment",
+    what: "Added direct-1 and direct-2 on main",
+    base_commit: revBase,
+  });
+  const revDismiss = await executeSimTool("promote", { cwd: primary, id: "Q1", dismiss: true });
+  assert.equal(Boolean(revDismiss.isError), false, revDismiss.text);
+  assert.ok(revDismiss.text.includes("git: reverted "));
+  assert.equal(fs.existsSync(path.join(primary, "direct-1.txt")), false);
+  assert.equal(fs.existsSync(path.join(primary, "direct-2.txt")), false);
+
+  // Revert conflict on primary -> reports conflicted files, keeps Q# queued; agent resolves + finishes with git: false
+  const confBase = git(primary, "rev-parse", "HEAD");
+  fs.writeFileSync(path.join(primary, "shared.txt"), "v2 from experiment\n", "utf8");
+  git(primary, "add", "shared.txt");
+  git(primary, "commit", "-q", "-m", "experiment edit shared");
+  await executeSimTool("queue", {
+    cwd: primary,
+    name: "Primary revert conflict test",
+    what: "Edited shared.txt to v2",
+    base_commit: confBase,
+  });
+  fs.writeFileSync(path.join(primary, "shared.txt"), "v3 later change on same line\n", "utf8");
+  git(primary, "add", "shared.txt");
+  git(primary, "commit", "-q", "-m", "later edit on same line");
+
+  const revConf = await executeSimTool("promote", {
+    cwd: primary,
+    id: "Q1",
+    observed: "Falsified after later edit",
+    verdict: "falsified",
+  });
+  assert.equal(revConf.isError, true);
+  assert.match(revConf.text, /revert conflict while reverting Q1/);
+  assert.ok(revConf.text.includes("shared.txt"));
+  assert.equal(fs.existsSync(path.join(primary, ".sim", "queue.json")), true);
+
+  // Agent resolves revert conflict, continues revert, and finishes ledger promotion with git: false
+  fs.writeFileSync(path.join(primary, "shared.txt"), "v3 without v2\n", "utf8");
+  git(primary, "add", "shared.txt");
+  git(primary, "-c", "commit.gpgsign=false", "revert", "--continue");
+
+  const finishNoGit = await executeSimTool("promote", {
+    cwd: primary,
+    id: "Q1",
+    observed: "Falsified after later edit",
+    verdict: "falsified",
+    git: false,
+  });
+  assert.equal(Boolean(finishNoGit.isError), false, finishNoGit.text);
+  assert.ok(finishNoGit.text.includes("Promoted Q1 -> Created P6: attempt 1 falsified (reverted)"));
+  assert.equal(fs.existsSync(path.join(primary, ".sim", "queue.json")), false);
 });

@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { CONFIG_FILE, defaultConfig, detectGitWorktree, isInitialized, LEDGER_FILE, ledgerPath, loadConfig, resolveQueueGitProvenance, resolveSimRoots, SIM_DIR, SimError, TOOL_GATE_MODES, validateConfig, VCS_MODES, VERSION, withProjectLock, writeConfig, } from "./config.js";
+import { applyPromoteGitAction, CONFIG_FILE, defaultConfig, detectGitWorktree, isInitialized, LEDGER_FILE, ledgerPath, loadConfig, resolveQueueGitProvenance, resolveSimRoots, SIM_DIR, SimError, TOOL_GATE_MODES, validateConfig, VCS_MODES, VERSION, withProjectLock, writeConfig, } from "./config.js";
 import { archiveProblem, consolidateProblems, find, getProblem, loadLedger, logAttempt, newLedger, renderFind, renderShow, renderSummary, resolveId, saveLedger, unarchiveProblem, VERDICTS, } from "./ledger.js";
 import { canonicalQueueId, enqueueAttempt, getQueueItem, isQueueId, loadQueue, removeQueueItem, renderQueueShow, renderQueueSummary, saveQueue, } from "./queue.js";
 import { configureVcs, contextWarnings, installGitHook, syncAll, SyncError } from "./sync.js";
@@ -62,7 +62,7 @@ const COMMAND_HELP = {
                  [--tags ...] [--base-commit REV] [--tip-commit REV]
                  [--harness NAME] [--model NAME] [--timestamp ISO]
 `,
-    promote: `Usage: sim promote <Q#> [--dismiss] [--observed "..."] [--verdict V]
+    promote: `Usage: sim promote <Q#> [--dismiss] [--no-git] [--observed "..."] [--verdict V]
                    [--problem-id P# | --name "..."] [--what "..."] [--predicted "..."]
                    [--reopen] [--reverted | --no-reverted] [--files ...] [--evidence ...]
                    [--tags ...] [--harness NAME] [--model NAME] [--timestamp ISO]
@@ -684,7 +684,7 @@ async function cmdQueue(args, globalProject, io) {
 }
 async function cmdPromote(args, globalProject, io) {
     const parsed = parseSubArgs(args, {
-        booleans: new Set(["skills", "dismiss", "json", "strict", "reverted", "no-reverted", "reopen"]),
+        booleans: new Set(["skills", "dismiss", "no-git", "json", "strict", "reverted", "no-reverted", "reopen"]),
         strings: new Set([
             "skill",
             "problem-id",
@@ -710,6 +710,7 @@ async function cmdPromote(args, globalProject, io) {
     const skillsAll = Boolean(parsed.flags.skills);
     const skill = parsed.flags.skill;
     const dismiss = Boolean(parsed.flags.dismiss);
+    const useGit = !parsed.flags["no-git"];
     const hasQueueTarget = qid !== undefined;
     const hasSkillTarget = skillsAll || skill !== undefined;
     if (!hasQueueTarget && !hasSkillTarget) {
@@ -727,9 +728,22 @@ async function cmdPromote(args, globalProject, io) {
         if (dismiss) {
             await withProjectLock(simRoot, () => {
                 const queue = loadQueue(simRoot);
-                const removed = removeQueueItem(queue, canonicalQid);
+                const item = getQueueItem(queue, canonicalQid);
+                const gitNotes = useGit
+                    ? applyPromoteGitAction({
+                        simRoot,
+                        qid: item.id,
+                        provenance: item,
+                        mode: "drop",
+                        otherPending: queue.items.filter((x) => x.id !== item.id),
+                    }).notes
+                    : [];
+                removeQueueItem(queue, canonicalQid);
                 saveQueue(simRoot, queue);
-                printLine(io, `Dismissed ${removed.id}`);
+                printLine(io, `Dismissed ${item.id}`);
+                for (const n of gitNotes) {
+                    printLine(io, `  git: ${n}`);
+                }
             });
             return 0;
         }
@@ -783,6 +797,15 @@ async function cmdPromote(args, globalProject, io) {
                 model: parsed.flags.model !== undefined ? parsed.flags.model : item.model || io.env.SIM_MODEL || "",
                 timestamp: parsed.flags.timestamp !== undefined ? parsed.flags.timestamp : item.timestamp || undefined,
             });
+            const gitNotes = useGit
+                ? applyPromoteGitAction({
+                    simRoot,
+                    qid: item.id,
+                    provenance: item,
+                    mode: res.attempt.reverted ? "drop" : "land",
+                    otherPending: queue.items.filter((x) => x.id !== item.id),
+                }).notes
+                : [];
             saveLedger(simRoot, ledger);
             removeQueueItem(queue, canonicalQid);
             saveQueue(simRoot, queue);
@@ -793,6 +816,9 @@ async function cmdPromote(args, globalProject, io) {
             const revertedNote = res.attempt.reverted ? " (reverted)" : "";
             const verb = res.created ? "Created" : "Updated";
             printLine(io, `Promoted ${item.id} -> ${verb} ${res.problem.id}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`);
+            for (const n of gitNotes) {
+                printLine(io, `  git: ${n}`);
+            }
         });
         return 0;
     }

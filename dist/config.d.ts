@@ -69,6 +69,34 @@ export declare function resolveQueueGitProvenance(callingDir: string, explicit?:
     baseCommit?: string;
     tipCommit?: string;
 }): QueueGitProvenance;
+export interface PromoteGitActionOptions {
+    /** Primary project root owning `.sim/`. */
+    simRoot: string;
+    /** Queue entry ID (`Q#`), used in status and conflict messages. */
+    qid: string;
+    /** Recorded git provenance on the queued entry. */
+    provenance: QueueGitProvenance;
+    /** `"land"` merges unmerged commits into primary; `"drop"` removes linked worktree/branch or reverts primary commits. */
+    mode: "land" | "drop";
+    /** Other pending queue items (excluding this one) to avoid removing shared worktrees/branches. */
+    otherPending: Array<{
+        id: string;
+        worktree?: string;
+        branch?: string;
+    }>;
+}
+export interface PromoteGitActionResult {
+    notes: string[];
+}
+/**
+ * Execute Git state management for `promote` (accepting or dismissing a queued `Q#` entry):
+ * - `"land"`: merges unmerged `tip_commit` into the primary worktree (`git merge --no-edit`),
+ *   reporting merge conflicts cleanly (leaving `Q#` queued and the conflict state intact for the agent),
+ *   then cleans up unshared linked worktrees and merged branches.
+ * - `"drop"`: removes unshared linked worktrees/branches without merging, or runs
+ *   `git revert --no-edit <base>..<tip>` when commits were made directly on primary.
+ */
+export declare function applyPromoteGitAction(options: PromoteGitActionOptions): PromoteGitActionResult;
 /**
  * Resolve symlinks for the deepest existing ancestor of `targetPath` and join
  * the remaining segments, even when the target file does not exist yet.

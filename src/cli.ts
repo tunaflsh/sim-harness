@@ -5,6 +5,7 @@ import * as readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 import {
+  applyPromoteGitAction,
   CONFIG_FILE,
   defaultConfig,
   detectGitWorktree,
@@ -122,7 +123,7 @@ const COMMAND_HELP: Record<string, string> = {
                  [--tags ...] [--base-commit REV] [--tip-commit REV]
                  [--harness NAME] [--model NAME] [--timestamp ISO]
 `,
-  promote: `Usage: sim promote <Q#> [--dismiss] [--observed "..."] [--verdict V]
+  promote: `Usage: sim promote <Q#> [--dismiss] [--no-git] [--observed "..."] [--verdict V]
                    [--problem-id P# | --name "..."] [--what "..."] [--predicted "..."]
                    [--reopen] [--reverted | --no-reverted] [--files ...] [--evidence ...]
                    [--tags ...] [--harness NAME] [--model NAME] [--timestamp ISO]
@@ -822,7 +823,7 @@ async function cmdQueue(args: string[], globalProject: string | undefined, io: C
 
 async function cmdPromote(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
   const parsed = parseSubArgs(args, {
-    booleans: new Set(["skills", "dismiss", "json", "strict", "reverted", "no-reverted", "reopen"]),
+    booleans: new Set(["skills", "dismiss", "no-git", "json", "strict", "reverted", "no-reverted", "reopen"]),
     strings: new Set([
       "skill",
       "problem-id",
@@ -849,6 +850,7 @@ async function cmdPromote(args: string[], globalProject: string | undefined, io:
   const skillsAll = Boolean(parsed.flags.skills);
   const skill = parsed.flags.skill as string | undefined;
   const dismiss = Boolean(parsed.flags.dismiss);
+  const useGit = !parsed.flags["no-git"];
 
   const hasQueueTarget = qid !== undefined;
   const hasSkillTarget = skillsAll || skill !== undefined;
@@ -869,9 +871,22 @@ async function cmdPromote(args: string[], globalProject: string | undefined, io:
     if (dismiss) {
       await withProjectLock(simRoot, () => {
         const queue = loadQueue(simRoot);
-        const removed = removeQueueItem(queue, canonicalQid);
+        const item = getQueueItem(queue, canonicalQid);
+        const gitNotes = useGit
+          ? applyPromoteGitAction({
+              simRoot,
+              qid: item.id,
+              provenance: item,
+              mode: "drop",
+              otherPending: queue.items.filter((x) => x.id !== item.id),
+            }).notes
+          : [];
+        removeQueueItem(queue, canonicalQid);
         saveQueue(simRoot, queue);
-        printLine(io, `Dismissed ${removed.id}`);
+        printLine(io, `Dismissed ${item.id}`);
+        for (const n of gitNotes) {
+          printLine(io, `  git: ${n}`);
+        }
       });
       return 0;
     }
@@ -932,6 +947,15 @@ async function cmdPromote(args: string[], globalProject: string | undefined, io:
         timestamp:
           parsed.flags.timestamp !== undefined ? (parsed.flags.timestamp as string) : item.timestamp || undefined,
       });
+      const gitNotes = useGit
+        ? applyPromoteGitAction({
+            simRoot,
+            qid: item.id,
+            provenance: item,
+            mode: res.attempt.reverted ? "drop" : "land",
+            otherPending: queue.items.filter((x) => x.id !== item.id),
+          }).notes
+        : [];
       saveLedger(simRoot, ledger);
       removeQueueItem(queue, canonicalQid);
       saveQueue(simRoot, queue);
@@ -946,6 +970,9 @@ async function cmdPromote(args: string[], globalProject: string | undefined, io:
         io,
         `Promoted ${item.id} -> ${verb} ${res.problem.id}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`,
       );
+      for (const n of gitNotes) {
+        printLine(io, `  git: ${n}`);
+      }
     });
     return 0;
   }
