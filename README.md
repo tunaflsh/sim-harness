@@ -2,13 +2,13 @@
 
 > Inspired by Self-Improvement Memory (SIM) from Yu et al., *Self-Improvement Memory Enables Continual Recursive Self-Improvement* ([arXiv:2611.18856](https://arxiv.org/pdf/2611.18856), Nov 2026).
 
-Persistent memory for coding agents across Antigravity, DSH, Claude Code, Codex CLI, Cursor, OpenCode, and Gemini CLI.
+An **experiment log** for coding agents across Antigravity, DSH, Claude Code, Codex CLI, Cursor, OpenCode, and Gemini CLI.
 
 Long-running and multi-agent coding sessions tend to fail in two ways:
 1. Agents repeat failed approaches or break old fixes because Git history is too noisy to mine before every change.
 2. Agents rebuild duplicate helper scripts because existing scripts are not documented as discoverable skills.
 
-`sim-harness` fixes both automatically for the agent—you onboard a repo once, then work normally.
+`sim-harness` gives agents a shared log of tested attempts and their observed outcomes—you onboard a repo once, then work normally.
 
 ## Install
 
@@ -42,13 +42,13 @@ Requires Node.js 20+ (zero runtime dependencies).
 ## Usage
 
 1. Run **`/sim`** in a repository.
-2. The agent inspects the repo—instruction files, scripts, skills, git history, and notes—and proposes a setup plan for your approval (including any past failed attempts or fixes from git history to import, and any helper scripts to document or consolidate). Nothing is written until you approve.
-3. Work normally. At the start of each task and after context compaction, agents pull the ledger briefing, avoid repeating falsified attempts, record new tested outcomes, and keep reusable helper scripts documented.
+2. The agent inspects the repo—instruction files, scripts, skills, git history, and notes—and reviews how to set up SIM, consolidate helper scripts, and import past experiment outcomes before writing any files.
+3. Work normally. Every session sees a short reminder in `AGENTS.md` to pull the SIM briefing at task start and after compaction, record observed outcomes of tested attempts, and keep reusable helper scripts documented.
 
 ## How It Works
 
-- **Evaluated-only ledger (`.sim/ledger.json`):** Records only tested attempts (`falsified`, `partial`, `fixed`, `regressed`), coordinated across parallel agents with `.sim/.lock`.
-- **Cache-safe instructions:** Writes one static reminder block into your instruction file (`AGENTS.md`, `CLAUDE.md`, or `GEMINI.md`) during setup; ledger updates never modify instruction files or bust the LLM prompt cache.
+- **Experiment log (`.sim/ledger.json`):** Records tested attempts and their observed outcomes (`falsified`, `partial`, `fixed`, `regressed`), coordinated across parallel agents with `.sim/.lock`.
+- **Cache-safe instructions:** Writes a short static reminder into your instruction file (`AGENTS.md`, `CLAUDE.md`, or `GEMINI.md`) during onboarding; ledger updates never modify instruction files or bust the LLM prompt cache.
 - **Budgeted briefings:** Agents pull full summaries while the ledger fits within 16k chars, switching automatically to a 1-line index with on-demand drill-down as history grows.
 - **Staged script check:** An optional Git `pre-commit` hook checks that staged helper scripts in `tools/` have a matching `SKILL.md`.
 

@@ -17,9 +17,7 @@ export const BRIEFING_TITLE = "## SIM Memory & Project Tools (managed by sim-har
 export const SUMMARY_TITLE = "## SIM Memory Briefing";
 export const EXPANDED_HEADING = "### Evaluated Problems (DO NOT REPEAT falsified attempts; guard fixed ones from regression)";
 export const INDEX_HEADING = "### Evaluated Problems (index)";
-export const PULL_RULE = "- **Pull the SIM briefing first** — at the start of every task and after context compaction, call the `sim` MCP tool " +
-    "(`action: \"summary\"`, passing workspace `cwd`) when available, or run `sim summary` " +
-    "(or `node <plugin-root>/dist/cli.js summary`). This synced block stays static so ledger writes never invalidate prompt caching.";
+export const PULL_RULE = "- **Pull the SIM briefing first** — at task start and after compaction, call `sim` (`action: \"summary\"`) or run `sim summary`.";
 // --------------------------------------------------------------------------- helpers
 export function nowIso() {
     return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -849,21 +847,15 @@ export function renderIndex(problem) {
 function buildRules(cfg, pointerOnly = false) {
     const rules = ["Rules:"];
     if (pointerOnly) {
-        rules.push(PULL_RULE, "- Before testing a hypothesis or modifying a tricky area, check evaluated attempts via the `sim` MCP tool " +
-            "(`summary` / `show` / `find`) or CLI (`sim summary` / `sim show <P#>` / `sim find <query>`). Do not repeat " +
-            "`falsified` attempts without new contradicting evidence.", "- After testing a hypothesis or landing a non-trivial fix, record the evaluated outcome via `sim` (`action: \"log\"`) " +
-            "or `sim log ...` (especially falsified/reverted attempts).");
+        rules.push(PULL_RULE, "- Check past experiment outcomes before retrying an approach; do not repeat `falsified` attempts without new contradicting evidence.", "- After testing a hypothesis or fix, record the observed outcome via `sim` (`action: \"log\"`) or `sim log`.");
     }
     else {
-        rules.push("- Before testing a hypothesis or modifying a tricky area, check the evaluated attempts below " +
-            "(call `sim` `show` or run `sim show <P#>` for details). Do not repeat `falsified` attempts without new contradicting evidence.", "- After testing a hypothesis or landing a non-trivial fix, record the evaluated outcome via `sim` (`action: \"log\"`) " +
-            "or `sim log ...` (especially falsified/reverted attempts).");
+        rules.push("- Check the experiment outcomes below (`show` / `find` for details); do not repeat `falsified` attempts without new contradicting evidence.", "- After testing a hypothesis or fix, record the observed outcome via `sim` (`action: \"log\"`) or `sim log`.");
     }
     if (cfg.tools_dir) {
         const td = brief(cfg.tools_dir, 200);
         const sd = brief(cfg.skills_dir || ".agents/skills", 200);
-        rules.push(`- Before building a helper script, check available skills and \`${td}/\` first. Every new reusable script in ` +
-            `\`${td}/\` must have \`${sd}/<name>/SKILL.md\`.`);
+        rules.push(`- Check available skills and \`${td}/\` before writing a helper script; document each reusable script in \`${sd}/<name>/SKILL.md\` right before committing (or at wave boundaries in multi-agent runs).`);
     }
     return rules;
 }

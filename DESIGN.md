@@ -9,14 +9,14 @@ Long-running engineering projects fail in two recurring ways across sessions and
 2. **Rebuilding duplicate helper tools:** Agents write ad-hoc inspection, capture, or diff scripts without documenting them as discoverable skills, so later agents rebuild the same tools.
 
 `sim-harness` solves both with **zero runtime dependencies and minimal surface area**:
-- **Evaluated evidence only:** Entries are created only when an attempt has actually been tested (`what`, `observed`, `verdict`: `falsified | partial | fixed | regressed`, optional `predicted`), specifically to prevent **repetition** and **regression**. `falsified` attempts default to `reverted: true` (with `--no-reverted` / `reverted: false` opt-out); other verdicts default to `reverted: false` (with `--reverted` opt-in).
-- **Unified `sim` agent tool + CLI surface:** `src/mcp.ts` (`dist/mcp.js`) implements a zero-dependency JSON-RPC 2.0 stdio MCP server exposing one compact tool named `sim` (12 actions + `cwd`, with `init` options grouped under `config` to keep always-loaded schema overhead low). In DSH/Cordis, `src/index.ts` registers the `/sim` skill (`ctx.skills.registerProvider`) and the native `sim` tool (`ctx.tools.register`, resolving workspace `cwd` via `ctx.get("workingDirectory")`). The `sim` CLI (`src/cli.ts`) provides the same operations for human terminal use and Git hooks.
+- **Experiment log (observed outcomes only):** Entries record the observed outcome of a tested attempt (`what`, `observed`, `verdict`: `falsified | partial | fixed | regressed`, optional `predicted`) grouped by problem, specifically to prevent **repetition** and **regression**. `falsified` attempts default to `reverted: true` (with `--no-reverted` / `reverted: false` opt-out); other verdicts default to `reverted: false` (with `--reverted` opt-in).
+- **Unified `sim` agent tool + CLI surface:** `src/mcp.ts` (`dist/mcp.js`) implements a zero-dependency JSON-RPC 2.0 stdio MCP server exposing one compact tool named `sim` (12 actions, requiring `action` and `cwd`, with `init` options grouped under `config` to keep always-loaded schema overhead low). In DSH/Cordis, `src/index.ts` registers the `/sim` skill (`ctx.skills.registerProvider`) and the native `sim` tool (`ctx.tools.register`, where `cwd` is optional and defaults to the active session workspace via `ctx.get("workingDirectory")`). The `sim` CLI (`src/cli.ts`) provides the same operations for human terminal use and Git hooks.
 - **Explicit archiving (`archived: boolean`):** Problems stay visible with their verdict counts (`2 falsified, 1 fixed`) until explicitly archived via `archive` (restored via `unarchive`). Logging against an archived problem fails with a clear hint unless `reopen` / `--reopen` is passed.
-- **Cache-friendly pull-first briefing (`summary`) + static pointer in instruction files:** `summary` prints the SIM briefing of evaluated problems. The "pull the SIM briefing first" rule is delivered via the `/sim` skill description and a static fenced pointer block (`<!-- SIM:START --> ... <!-- SIM:END -->`) written on `init`/`sync` into configured instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`). Because editing always-on instruction files mid-session invalidates the LLM input prompt cache, instruction files remain unchanged during ledger updates (§6.1).
+- **Cache-friendly pull-first briefing (`summary`) + short static pointer in instruction files:** `summary` prints the SIM briefing of recorded experiment outcomes. Day-to-day agent rules live in a short static fenced pointer block (`<!-- SIM:START --> ... <!-- SIM:END -->`) written on `init`/`sync` into configured instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) plus the `sim` tool description and `/sim` skill description—leveraging progressive disclosure while keeping instruction files unchanged during ledger updates (§6.1).
 - **Budget-aware full or 1-line index (`summary_budget_chars: 16000`):** Small and medium ledgers (~10–15 problems, ~4k tokens) render in full; when the full briefing exceeds `summary_budget_chars`, `summary` renders every visible problem as a 1-line index entry (`-> sim show P#`) so agents can pull one or more full histories in a single `show` call or filter by `tags` / `find`.
 - **Multi-agent file locking:** All mutating operations across MCP, DSH, and CLI coordinate through `.sim/.lock` (with jittered retry, timeout, and race-safe stale-lock recovery) so parallel swarm/agent workers cannot clobber `next_id`, `ledger.json`, or synced instruction files.
 - **Harness-agnostic staged tool gate:** `check_tools` and the optional staged Git `pre-commit` hook (`install_git_hook` / `sim install-git-hook`) enforce that scripts in `tools_dir` have matching `SKILL.md` docs. The hook uses the bundled CLI (`dist/cli.js`) if `sim` is not on `PATH` and inspects only staged files under `tools_dir`, so unstaged work-in-progress scripts never block unrelated commits across parallel agents. `init` also runs a read-only tool check and emits a non-fatal warning if existing scripts lack valid `SKILL.md` docs.
-- **Setup & onboarding:** User-invoked `/sim` inspects instruction files, scripts, skills, git history, and notes read-only first, proposes a setup plan (including any past attempts from git history/notes to import and undocumented scripts to clean up) for user approval, and writes `.sim/`, `.agents/skills/`, and synced instruction files only after confirmation.
+- **Onboarding (`/sim`):** `skills/sim/SKILL.md` is purely the user-invoked onboarding runbook: inspect instruction files, scripts, skills, git history, and notes read-only first, review tool and experiment-log consolidation with the user, and write `.sim/`, `.agents/skills/`, and synced instruction files only after confirmation.
 
 ---
 
@@ -36,7 +36,7 @@ sim-harness/
 ├── README.md                 # User-facing overview, install, and usage
 ├── skills/
 │   └── sim/
-│       └── SKILL.md          # Open-standard /sim skill (onboarding & automatic agent workflow)
+│       └── SKILL.md          # Open-standard /sim onboarding skill
 ├── src/                      # TypeScript source (Node.js 20+ built-ins only)
 │   ├── index.ts              # Public library exports + Cordis/DSH apply() (skills, tools)
 │   ├── config.ts             # .sim/config.json load/validate/write, atomicWrite, .sim/.lock
@@ -73,7 +73,7 @@ sim-harness/
 
 ## 3. Project Onboarding (`/sim`)
 
-In agent sessions, `/sim` inspects instruction files, scripts, existing skills, git history, and notes read-only first, then proposes a setup plan for user approval before modifying anything (falling back on empty repos to confirming the defaults). When approved, it initializes `.sim/config.json`, `.sim/ledger.json`, and synced instruction targets (and runs optional `import` / `SKILL.md` / `install_git_hook` steps).
+In agent sessions, `/sim` inspects instruction files, scripts, existing skills, git history, and notes read-only first, then reviews tool and experiment-log consolidation with the user before modifying anything (falling back on empty repos to confirming the defaults in 2–3 sentences). After confirmation, it initializes `.sim/config.json`, `.sim/ledger.json`, and synced instruction targets (and runs optional `import` / `SKILL.md` / `install_git_hook` steps).
 
 Under the hood, `sim init` / `action: "init"` accepts these configuration settings (also editable directly via `sim init -i` / CLI flags):
 
@@ -199,7 +199,7 @@ Tool-to-skill enforcement is harness-agnostic and staged-only so parallel work i
   - `dry_run` / `--dry-run` validates and reports counts without modifying disk.
   - `archive_resolved` / `--archive-resolved` marks imported problems whose latest attempt has `verdict === "fixed"` as `archived: true`.
   - Runs under `.sim/.lock`.
-- User-invoked `/sim` in `skills/sim/SKILL.md` inspects the repo first (instruction files, scripts, skills, git history, and notes), proposes a setup plan with any candidate `import` entries (validated via `dry_run`) and duplicate/undocumented scripts for user approval, then runs `init`, `import`, `SKILL.md` generation, and `check_tools`.
+- User-invoked `/sim` in `skills/sim/SKILL.md` inspects the repo first (instruction files, scripts, skills, git history, and notes), reviews tool and experiment-log consolidation with the user (validating candidate `import` entries via `dry_run` when `.sim/` exists), and then runs `init`, `import`, `SKILL.md` generation, and `check_tools` after confirmation.
 
 ---
 
@@ -221,7 +221,7 @@ All 12 operations are exposed via the single `sim` agent tool (native in DSH, st
 | `install_git_hook` | `install-git-hook` | Idempotently insert the staged tool check into `.git/hooks/pre-commit`, preserving existing shell hooks. |
 | `sync` | `sync` | Re-render managed `<!-- SIM:START --> ... <!-- SIM:END -->` pointer blocks across configured `sync_targets` and warn if instruction files exceed ~24 KB or ~20k aggregate tokens. |
 
-Attempt verdicts: `falsified` (`✗`, default `reverted: true`), `partial` (`◐`), `fixed` (`✓`), and `regressed` (`↺`). In DSH, `cwd` defaults to the active session workspace automatically; pass `cwd` explicitly on MCP calls (or `-C <dir>` on CLI calls).
+Attempt verdicts: `falsified` (`✗`, default `reverted: true`), `partial` (`◐`), `fixed` (`✓`), and `regressed` (`↺`). `cwd` is required in MCP (`required: ["action", "cwd"]`); in DSH, `cwd` is optional and defaults to the active session workspace automatically (on CLI calls, pass `-C <dir>` or run inside the project).
 
 ---
 

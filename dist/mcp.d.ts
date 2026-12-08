@@ -13,7 +13,7 @@ export declare const SIM_TOOL_INPUT_SCHEMA: {
         };
         readonly cwd: {
             readonly type: "string";
-            readonly description: "Workspace/project directory (defaults to process.cwd()).";
+            readonly description: "Workspace/project directory.";
         };
         readonly id: {
             readonly type: "string";
@@ -146,7 +146,7 @@ export declare const SIM_TOOL_INPUT_SCHEMA: {
             readonly description: string;
         };
     };
-    readonly required: readonly ["action"];
+    readonly required: readonly ["action", "cwd"];
 };
 export declare const SIM_TOOL_DEFINITION: {
     name: string;
@@ -161,7 +161,7 @@ export declare const SIM_TOOL_DEFINITION: {
             };
             readonly cwd: {
                 readonly type: "string";
-                readonly description: "Workspace/project directory (defaults to process.cwd()).";
+                readonly description: "Workspace/project directory.";
             };
             readonly id: {
                 readonly type: "string";
@@ -294,7 +294,7 @@ export declare const SIM_TOOL_DEFINITION: {
                 readonly description: string;
             };
         };
-        readonly required: readonly ["action"];
+        readonly required: readonly ["action", "cwd"];
     };
 };
 export interface SimToolResult {

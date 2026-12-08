@@ -257,7 +257,12 @@ function toDshSchemaProperty(prop: Record<string, unknown>): DshJsonSchema {
 export function buildDshSimParameters(): DshJsonSchema {
   const properties: Record<string, DshJsonSchema> = {};
   for (const [key, rawProp] of Object.entries(SIM_TOOL_INPUT_SCHEMA.properties)) {
-    if (key === "batch") {
+    if (key === "cwd") {
+      properties[key] = {
+        type: "string",
+        description: "Workspace/project directory (defaults to the active session workspace).",
+      };
+    } else if (key === "batch") {
       properties[key] = {
         type: "object",
         additionalProperties: false,
@@ -285,7 +290,7 @@ export function buildDshSimParameters(): DshJsonSchema {
   return {
     type: "object",
     properties,
-    required: [...SIM_TOOL_INPUT_SCHEMA.required],
+    required: ["action"],
     additionalProperties: false,
   };
 }

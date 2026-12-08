@@ -153,10 +153,14 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   // 2. tools/list exposes exactly one compact tool named `sim` with all 12 actions + `cwd`
   const listRpc = await client.request("tools/list");
   assert.equal(listRpc.error, undefined);
-  const tools = (listRpc.result as { tools: Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }> })
-    .tools;
+  const tools = (
+    listRpc.result as {
+      tools: Array<{ name: string; inputSchema: { properties: Record<string, unknown>; required: string[] } }>;
+    }
+  ).tools;
   assert.equal(tools.length, 1);
   assert.equal(tools[0].name, "sim");
+  assert.deepEqual(tools[0].inputSchema.required, ["action", "cwd"]);
   const actionSchema = tools[0].inputSchema.properties.action as { enum: string[] };
   assert.deepEqual(actionSchema.enum, [...SIM_ACTIONS]);
   assert.ok("cwd" in tools[0].inputSchema.properties);
@@ -461,38 +465,49 @@ test("stdio MCP server handles initialize, tools/list, and full sim workflow via
   assert.equal(client.stderr, "");
 });
 
-test("stdio MCP server handles cwd fallback, batch_path import, staged check_tools, and parallel MCP writers", async (t) => {
+test("stdio MCP server requires cwd, supports batch_path import, staged check_tools, and parallel MCP writers", async (t) => {
   const project = makeTempDir("sim-mcp-edge-");
   t.after(() => rmDir(project));
   copyToyProject(project, true);
 
-  // Spawn server directly inside project to test omitted `cwd` fallback
   const c1 = new McpStdioClient(project);
   const c2 = new McpStdioClient(REPO);
   t.after(async () => {
     await Promise.all([c1.close(), c2.close()]);
   });
 
+  // MCP enforces cwd deterministically when omitted or blank
+  const missingCwd = await c1.callSim({ action: "summary" });
+  assert.equal(missingCwd.isError, true);
+  assert.match(missingCwd.text, /'cwd' is required/);
+  const blankCwd = await c1.callSim({ action: "init", cwd: "   " });
+  assert.equal(blankCwd.isError, true);
+  assert.match(blankCwd.text, /'cwd' is required/);
+
   // Uninitialized summary returns isError: true
-  const uninit = await c1.callSim({ action: "summary" });
+  const uninit = await c1.callSim({ action: "summary", cwd: project });
   assert.equal(uninit.isError, true);
   assert.match(uninit.text, /run action 'init' first/);
 
-  // Init without explicit cwd (uses process.cwd() = project)
-  const initRes = await c1.callSim({ action: "init" });
+  // Init with explicit cwd
+  const initRes = await c1.callSim({ action: "init", cwd: project });
   assert.equal(initRes.isError, false, initRes.text);
+
+  // Host-injected defaultCwd (used by in-process hosts like DSH) allows omitting cwd
+  const hostFallback = await executeSimTool({ action: "summary" }, { defaultCwd: project });
+  assert.equal(Boolean(hostFallback.isError), false, hostFallback.text);
 
   // Parallel writes from two independent MCP server processes coordinate via .sim/.lock
   const writes = await Promise.all([
-    c1.callSim({ action: "log", name: "Concurrent A", what: "A1", observed: "O1", verdict: "falsified" }),
+    c1.callSim({ action: "log", cwd: project, name: "Concurrent A", what: "A1", observed: "O1", verdict: "falsified" }),
     c2.callSim({ action: "log", cwd: project, name: "Concurrent B", what: "B1", observed: "O2", verdict: "partial" }),
-    c1.callSim({ action: "log", name: "Concurrent C", what: "C1", observed: "O3", verdict: "fixed" }),
+    c1.callSim({ action: "log", cwd: project, name: "Concurrent C", what: "C1", observed: "O3", verdict: "fixed" }),
     c2.callSim({ action: "log", cwd: project, name: "Concurrent D", what: "D1", observed: "O4", verdict: "regressed" }),
   ]);
   for (const w of writes) {
     assert.equal(w.isError, false, w.text);
   }
-  const summary = await c1.callSim({ action: "summary" });
+  const summary = await c1.callSim({ action: "summary", cwd: project });
   assert.equal(summary.isError, false);
   for (const label of ["Concurrent A", "Concurrent B", "Concurrent C", "Concurrent D"]) {
     assert.ok(summary.text.includes(label), `missing ${label} in summary`);
@@ -512,18 +527,18 @@ test("stdio MCP server handles cwd fallback, batch_path import, staged check_too
     }),
     "utf8",
   );
-  const neither = await c1.callSim({ action: "import" });
+  const neither = await c1.callSim({ action: "import", cwd: project });
   assert.equal(neither.isError, true);
-  const both = await c1.callSim({ action: "import", batch: [], batch_path: "mcp-batch.json" });
+  const both = await c1.callSim({ action: "import", cwd: project, batch: [], batch_path: "mcp-batch.json" });
   assert.equal(both.isError, true);
-  const byPath = await c1.callSim({ action: "import", batch_path: "mcp-batch.json", json: true });
+  const byPath = await c1.callSim({ action: "import", cwd: project, batch_path: "mcp-batch.json", json: true });
   assert.equal(byPath.isError, false, byPath.text);
   assert.equal(JSON.parse(byPath.text).problems_created, 1);
 
   // Staged check_tools via MCP with json: true ignores unstaged WIP tool
   if (gitAvailable()) {
     makeTool(project, "unstaged-wip.sh", "#!/bin/sh\necho wip\n");
-    const stagedClean = await c1.callSim({ action: "check_tools", staged: true, strict: true, json: true });
+    const stagedClean = await c1.callSim({ action: "check_tools", cwd: project, staged: true, strict: true, json: true });
     assert.equal(stagedClean.isError, false, stagedClean.text);
     const parsed = JSON.parse(stagedClean.text);
     assert.equal(parsed.ok, true);

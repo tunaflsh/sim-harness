@@ -10,7 +10,7 @@ export declare const BRIEFING_TITLE = "## SIM Memory & Project Tools (managed by
 export declare const SUMMARY_TITLE = "## SIM Memory Briefing";
 export declare const EXPANDED_HEADING = "### Evaluated Problems (DO NOT REPEAT falsified attempts; guard fixed ones from regression)";
 export declare const INDEX_HEADING = "### Evaluated Problems (index)";
-export declare const PULL_RULE: string;
+export declare const PULL_RULE = "- **Pull the SIM briefing first** \u2014 at task start and after compaction, call `sim` (`action: \"summary\"`) or run `sim summary`.";
 export interface Attempt {
     attempt: number;
     what: string;

@@ -420,8 +420,9 @@ test("renderStaticPointer produces a 100% static pull-pointer block and renderSu
   assert.deepEqual(idsIn(ptrWithTools), []);
   assert.equal(ptrWithTools.includes(led.EXPANDED_HEADING), false);
   assert.equal(ptrWithTools.includes(led.INDEX_HEADING), false);
-  assert.ok(ptrWithTools.includes("check available skills and `tools/` first"));
+  assert.ok(ptrWithTools.includes("Check available skills and `tools/`"));
   assert.ok(ptrWithTools.includes("`.agents/skills/<name>/SKILL.md`"));
+  assert.ok(ptrWithTools.includes("wave boundaries"));
 
   // Disabling tools_dir omits the tools rule
   const ptrNoTools = led.renderStaticPointer(cfgNoTools);
@@ -440,12 +441,12 @@ test("renderStaticPointer produces a 100% static pull-pointer block and renderSu
   assert.ok(pulledSmall.startsWith(led.SUMMARY_TITLE + "\n\nRules:\n"));
   assert.equal(pulledSmall.includes("do not hand-edit"), false);
   assert.equal(pulledSmall.includes(led.PULL_RULE), false);
-  assert.ok(pulledSmall.includes("check available skills and `tools/` first"));
+  assert.ok(pulledSmall.includes("Check available skills and `tools/`"));
   assert.ok(pulledSmall.includes("`.agents/skills/<name>/SKILL.md`"));
 
   // Disabling tools_dir also omits the helper-script rule from renderSummary
   const pulledNoTools = led.renderSummary(small, cfgNoTools);
-  assert.equal(pulledNoTools.includes("check available skills"), false);
+  assert.equal(pulledNoTools.includes("Check available skills"), false);
   assert.equal(pulledNoTools.includes("SKILL.md"), false);
 });
 

@@ -21,9 +21,9 @@ export const SIM_ACTIONS = [
     "install_git_hook",
     "sync",
 ];
-export const SIM_TOOL_DESCRIPTION = "Self-Improvement Memory (SIM) ledger of evaluated attempts and tools/ -> SKILL.md gate. " +
-    "Pass workspace root as `cwd` on every call. Run action='summary' at task start and after compaction; " +
-    "record tested outcomes with action='log' (falsified defaults reverted=true; pass reverted=false to opt out).";
+export const SIM_TOOL_DESCRIPTION = "Self-Improvement Memory (SIM) experiment log of tested attempts and observed outcomes, plus tools/ -> SKILL.md check. " +
+    "Run action='summary' at task start and after compaction; record tested outcomes with action='log' " +
+    "(falsified defaults reverted=true; pass reverted=false to opt out).";
 export const SIM_TOOL_INPUT_SCHEMA = {
     type: "object",
     properties: {
@@ -34,7 +34,7 @@ export const SIM_TOOL_INPUT_SCHEMA = {
         },
         cwd: {
             type: "string",
-            description: "Workspace/project directory (defaults to process.cwd()).",
+            description: "Workspace/project directory.",
         },
         // Shared identifiers & log fields
         id: {
@@ -93,7 +93,7 @@ export const SIM_TOOL_INPUT_SCHEMA = {
                 "skills_dir, tool_gate_mode, summary_budget_chars, vcs_mode, sync_targets, force.",
         },
     },
-    required: ["action"],
+    required: ["action", "cwd"],
 };
 export const SIM_TOOL_DEFINITION = {
     name: SIM_TOOL_NAME,
@@ -155,7 +155,13 @@ function asOptionalStringArray(obj, key) {
 }
 function resolveStartCwd(args, defaultCwd) {
     const raw = asOptionalString(args, "cwd");
-    return path.resolve(raw && raw.trim() ? raw : defaultCwd ?? process.cwd());
+    if (raw !== undefined && raw.trim()) {
+        return path.resolve(raw);
+    }
+    if (defaultCwd !== undefined && defaultCwd.trim()) {
+        return path.resolve(defaultCwd);
+    }
+    throw new SimError("'cwd' is required (pass the workspace/project directory)");
 }
 function requireProjectRoot(cwd) {
     const root = findProjectRoot(cwd);

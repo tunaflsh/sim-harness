@@ -1,11 +1,11 @@
 {
   "name": "sim-harness",
   "displayName": "SIM Harness",
-  "description": "Portable SIM ledger (evaluated hypotheses & fixes) and tool-to-skill enforcement across coding-agent harnesses.",
+  "description": "Portable SIM experiment log (tested attempts & observed outcomes) and tool-to-skill check across coding-agent harnesses.",
   "version": "1.0.0",
   "suggestedPrompts": [
-    "/sim — inspect this project and plan SIM onboarding",
-    "Pull the SIM briefing and summarize what has already been tried",
+    "/sim — inspect this project and onboard it to SIM",
+    "Pull the SIM briefing and summarize past experiment outcomes",
     "Audit helper scripts and verify every project tool has a SKILL.md"
   ]
 }

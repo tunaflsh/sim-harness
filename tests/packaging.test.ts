@@ -101,7 +101,7 @@ test("dist/ contains clean zero-dependency ESM output and executable cli.js and 
   }
 });
 
-test("skills/sim/SKILL.md validates and gives concise onboarding + day-to-day instructions", () => {
+test("skills/sim/SKILL.md validates and stays focused on /sim onboarding", () => {
   const skillPath = path.join(REPO, "skills", "sim", "SKILL.md");
   const res = validateSkill(skillPath, "sim");
   assert.equal(res.ok, true, res.problem);
@@ -109,34 +109,16 @@ test("skills/sim/SKILL.md validates and gives concise onboarding + day-to-day in
   assert.ok(res.description.includes("sim") && res.description.includes("summary"));
 
   const body = fs.readFileSync(skillPath, "utf8");
+  assert.ok(body.includes("# /sim — Project Onboarding"));
   assert.ok(body.includes("`sim` tool") && body.includes("dist/cli.js"));
-
-  const onboardingStart = body.indexOf("## Onboarding");
-  assert.ok(onboardingStart !== -1, "SKILL.md should document ## Onboarding");
-  const nextSectionIdx = body.indexOf("\n## ", onboardingStart + 1);
-  const onboardingSection = nextSectionIdx === -1 ? body.slice(onboardingStart) : body.slice(onboardingStart, nextSectionIdx);
-  assert.ok(onboardingSection.includes("approval"), "Onboarding must require user approval before writing");
-  assert.ok(onboardingSection.includes("import") && onboardingSection.includes("dry_run"), "Onboarding must document dry-run import");
-  assert.ok(onboardingSection.includes("check_tools"), "Onboarding must document check_tools verification");
-  assert.ok(onboardingSection.includes("install_git_hook"), "Onboarding must document install_git_hook");
+  assert.ok(body.includes("Inspect") && body.includes("Review consolidation") && body.includes("Apply after confirmation"));
+  assert.ok(body.includes("confirm before writing") || body.includes("wait for confirmation"));
+  assert.ok(body.includes("import") && body.includes("dry_run"));
+  assert.ok(body.includes("check_tools") && body.includes("install_git_hook"));
 
   for (const fakeSub of ["/sim init", "/sim log", "/sim check"]) {
     assert.equal(body.includes(fakeSub), false, `SKILL.md must not claim slash subcommand '${fakeSub}'`);
   }
-
-  const workflowStart = body.indexOf("## Day-to-Day Workflow");
-  assert.ok(workflowStart !== -1, "SKILL.md should document ## Day-to-Day Workflow");
-  const workflowSection = body.slice(workflowStart);
-  assert.ok(workflowSection.includes("summary") && workflowSection.includes("show") && workflowSection.includes("log"));
-  assert.ok(workflowSection.includes("--reopen") && workflowSection.includes("--no-reverted"));
-  assert.ok(
-    workflowSection.includes("available skills") && workflowSection.includes("tools_dir"),
-    "Day-to-day workflow should direct agents to check available skills and tools_dir first",
-  );
-  assert.ok(
-    workflowSection.includes("wave boundary"),
-    "Day-to-day workflow should specify when to write SKILL.md in multi-agent runs",
-  );
 });
 
 function assertBooleanAdditionalProperties(node: unknown, schemaPath: string): void {
