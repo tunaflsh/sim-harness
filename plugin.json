@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "suggestedPrompts": [
     "/sim — inspect this project and onboard it to SIM",
-    "Pull the SIM briefing and summarize past experiment outcomes",
-    "Audit helper scripts and verify every project tool has a SKILL.md"
+    "/sim-propose — explore parallel approaches in isolated worktrees and promote the winner",
+    "Pull the SIM briefing and summarize past experiment outcomes"
   ]
 }

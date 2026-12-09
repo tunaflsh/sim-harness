@@ -2,12 +2,14 @@ import { TOOL_GATE_MODES, VCS_MODES } from "../config.js";
 import { ON_PUSHED_MODES } from "../git/types.js";
 import { DEFAULT_QUEUE_RULE } from "../ledger/render.js";
 import { VERDICTS } from "../ledger/types.js";
+import { PROPOSE_ACTIONS } from "../proposals.js";
 export const SIM_TOOL_NAMES = [
     "summary",
     "find",
     "check_tools",
     "queue",
     "promote",
+    "propose",
     "archive",
     "consolidate",
     "init",
@@ -178,6 +180,55 @@ export const SIM_TOOL_DEFINITIONS = [
                 timestamp: { type: "string", description: "Override ISO-8601 timestamp." },
                 strict: { type: "boolean", description: "For skill promotion: fail if undocumented tools remain even in warn or off mode." },
                 json: { type: "boolean", description: "For skill promotion: return JSON output." },
+            },
+            required: ["cwd"],
+        },
+    },
+    {
+        name: "propose",
+        description: "Manage parallel linked-worktree proposal batches: prepare isolated worktrees, inspect Selector readiness against pending Q# entries, or clean up orphaned worktrees and finished batches.",
+        inputSchema: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+                cwd: CWD_PROP,
+                action: {
+                    type: "string",
+                    enum: [...PROPOSE_ACTIONS],
+                    description: 'Lifecycle action: "prepare" (default), "status", or "cleanup".',
+                },
+                count: {
+                    type: "integer",
+                    description: "For prepare: number of linked worktrees to create (2..5, default 3).",
+                },
+                slug: {
+                    type: "string",
+                    description: 'For prepare: short branch and directory label (default "opt").',
+                },
+                base_dir: {
+                    type: "string",
+                    description: "For prepare: parent directory outside the Git repository for created worktrees.",
+                },
+                eval_cmd: {
+                    type: "string",
+                    description: "For prepare: verification command recorded on the batch for workers and Selector.",
+                },
+                setup_cmd: {
+                    type: "string",
+                    description: "For prepare: optional per-worktree dependency setup command recorded on the batch.",
+                },
+                batch_id: {
+                    type: "string",
+                    description: "For status or cleanup: target proposal batch ID such as B1.",
+                },
+                force: {
+                    type: "boolean",
+                    description: "For cleanup: remove worktrees and branches even if still referenced by pending Q# entries.",
+                },
+                json: {
+                    type: "boolean",
+                    description: "Return JSON output.",
+                },
             },
             required: ["cwd"],
         },

@@ -25,7 +25,7 @@ import {
 } from "./helpers.js";
 import { McpStdioClient, recordDirect, recordViaClient } from "./mcp-helpers.js";
 
-test("stdio MCP server handles initialize, tools/list (8 focused tools), and full workflow via explicit cwd", async (t) => {
+test("stdio MCP server handles initialize, tools/list (9 focused tools), and full workflow via explicit cwd", async (t) => {
   const project = makeTempDir("sim-mcp-");
   t.after(() => rmDir(project));
   copyToyProject(project, true);
@@ -55,7 +55,7 @@ test("stdio MCP server handles initialize, tools/list (8 focused tools), and ful
   const pingRpc = await client.request("ping");
   assert.deepEqual(pingRpc.result, {});
 
-  // 2. tools/list exposes all 8 focused tools with strict typed schemas & required `cwd`
+  // 2. tools/list exposes all 9 focused tools with strict typed schemas & required `cwd`
   const listRpc = await client.request("tools/list");
   assert.equal(listRpc.error, undefined);
   const tools = (listRpc.result as { tools: McpToolDefinition[] }).tools;
@@ -63,7 +63,7 @@ test("stdio MCP server handles initialize, tools/list (8 focused tools), and ful
     tools.map((tool) => tool.name),
     [...SIM_TOOL_NAMES],
   );
-  assert.equal(tools.length, 8);
+  assert.equal(tools.length, 9);
   assert.equal(tools.length, SIM_TOOL_DEFINITIONS.length);
   for (const tool of tools) {
     assert.equal(tool.inputSchema.type, "object");

@@ -141,6 +141,23 @@ test("skills/sim/SKILL.md validates and stays focused on /sim onboarding", () =>
   }
 });
 
+test("skills/sim-propose/SKILL.md validates and stays harness-agnostic", () => {
+  const skillPath = path.join(REPO, "skills", "sim-propose", "SKILL.md");
+  const res = validateSkill(skillPath, "sim-propose");
+  assert.equal(res.ok, true, res.problem);
+  assert.ok(res.description.length <= 1024);
+
+  const body = fs.readFileSync(skillPath, "utf8");
+  assert.ok(body.includes("# /sim-propose"));
+  assert.ok(body.includes("`propose`") && body.includes('action: "prepare"') && body.includes('action: "status"') && body.includes('action: "cleanup"'));
+  assert.ok(body.includes("`queue`") && body.includes("`promote`") && body.includes("`dismiss: true`"));
+  assert.ok(body.includes("node_modules") && body.includes("self-contained"));
+
+  for (const harnessLeak of ["define_subagent", "/teamwork", "/boost", "EnableMCPTools", "sim_propose", "Antigravity", "Claude"]) {
+    assert.equal(body.includes(harnessLeak), false, `sim-propose SKILL.md must stay harness-agnostic (found '${harnessLeak}')`);
+  }
+});
+
 function assertBooleanAdditionalProperties(node: unknown, schemaPath: string): void {
   if (!node || typeof node !== "object" || Array.isArray(node)) return;
   const record = node as Record<string, unknown>;
@@ -165,11 +182,12 @@ function assertBooleanAdditionalProperties(node: unknown, schemaPath: string): v
   }
 }
 
-test("Cordis/DSH apply() registers SkillProvider and 8 native sim_* tools without shadowing /sim", async (t) => {
+test("Cordis/DSH apply() registers SkillProvider (2 skills) and 9 native sim_* tools without shadowing /sim", async (t) => {
   assert.equal(pluginName, "sim-harness");
   assert.deepEqual([...inject], ["skills", "tools"]);
   assert.equal(BUNDLED_SKILL_RANK, 600);
   assert.ok(fs.existsSync(path.join(skillsRoot(), "sim", "SKILL.md")));
+  assert.ok(fs.existsSync(path.join(skillsRoot(), "sim-propose", "SKILL.md")));
   assert.equal(mcpServerPath(), MCP_DIST);
 
   const dir = makeTempDir();
@@ -207,29 +225,33 @@ test("Cordis/DSH apply() registers SkillProvider and 8 native sim_* tools withou
   } as Parameters<typeof apply>[0]);
 
   assert.equal(registeredProviders.length, 1);
-  assert.equal(registeredTools.length, 8);
+  assert.equal(registeredTools.length, 9);
   // Never register on ctx.commands so `/sim` always invokes the `/sim` skill.
   assert.equal(registeredCommands.length, 0);
 
   const provider = registeredProviders[0];
   assert.equal(provider.name, "sim-harness");
   const candidates = await provider.list();
-  assert.equal(candidates.length, 1);
-  assert.equal(candidates[0].name, "sim");
-  assert.equal(candidates[0].rank, 600);
-  assert.equal(candidates[0].source, "bundled");
-  assert.equal(candidates[0].provider, "sim-harness");
-  assert.deepEqual(candidates[0].invocation, { modelInvocable: true, userInvocable: true });
-  assert.deepEqual(candidates[0].resourceBase, {
-    kind: "directory",
-    path: path.join(skillsRoot(), "sim"),
-  });
-  assert.ok(candidates[0].description.length > 0);
-
-  const skillDef = await provider.get(candidates[0]);
-  assert.ok(skillDef);
-  assert.equal(skillDef.content.startsWith("---"), false, "loaded skill content should strip frontmatter");
-  assert.ok(skillDef.content.includes("# /sim"), "loaded skill content should contain Markdown body");
+  assert.equal(candidates.length, 2);
+  assert.deepEqual(
+    candidates.map((c) => c.name),
+    ["sim", "sim-propose"],
+  );
+  for (const cand of candidates) {
+    assert.equal(cand.rank, 600);
+    assert.equal(cand.source, "bundled");
+    assert.equal(cand.provider, "sim-harness");
+    assert.deepEqual(cand.invocation, { modelInvocable: true, userInvocable: true });
+    assert.deepEqual(cand.resourceBase, {
+      kind: "directory",
+      path: path.join(skillsRoot(), cand.name),
+    });
+    assert.ok(cand.description.length > 0);
+    const skillDef = await provider.get(cand);
+    assert.ok(skillDef);
+    assert.equal(skillDef.content.startsWith("---"), false, `${cand.name}: loaded skill content should strip frontmatter`);
+    assert.ok(skillDef.content.includes(`# /${cand.name}`), `${cand.name}: loaded skill content should contain Markdown body`);
+  }
 
   const byName = new Map(registeredTools.map((tool) => [tool.name, tool]));
   assert.deepEqual(
@@ -240,6 +262,7 @@ test("Cordis/DSH apply() registers SkillProvider and 8 native sim_* tools withou
       "sim_check_tools",
       "sim_queue",
       "sim_promote",
+      "sim_propose",
       "sim_archive",
       "sim_consolidate",
       "sim_init",
@@ -285,7 +308,7 @@ test("Cordis/DSH apply() registers SkillProvider and 8 native sim_* tools withou
   apply(undefined); // safe no-op
 });
 
-test("agy plugin validate . passes with zero errors (skills 1, rules 1, mcpServers 1)", (t) => {
+test("agy plugin validate . passes with zero errors (skills 2, rules 1, mcpServers 1)", (t) => {
   const probe = spawnSync("agy", ["--version"], { encoding: "utf8" });
   if (probe.error || probe.status !== 0) {
     t.skip("agy CLI not installed");
@@ -298,7 +321,7 @@ test("agy plugin validate . passes with zero errors (skills 1, rules 1, mcpServe
   });
   assert.equal(res.status, 0, `agy plugin validate failed:\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
   const parsed = JSON.parse(res.stdout) as { components?: { skills?: number; rules?: number; mcpServers?: number } };
-  assert.equal(parsed.components?.skills, 1);
+  assert.equal(parsed.components?.skills, 2);
   assert.equal(parsed.components?.rules, 1);
   assert.equal(parsed.components?.mcpServers, 1);
 });

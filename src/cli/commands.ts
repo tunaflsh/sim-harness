@@ -2,6 +2,7 @@ import * as path from "node:path";
 
 import { executeInit, type InitPatch } from "../app/init.js";
 import { executeArchive, executeConsolidate } from "../app/ledger-ops.js";
+import { executeProposeCleanup, executeProposePrepare, executeProposeStatus } from "../app/propose.js";
 import { executeCheckTools, executeFind, executeSummary } from "../app/query.js";
 import {
   executeDismissSkill,
@@ -26,6 +27,7 @@ import { SimError } from "../core/errors.js";
 import { ON_PUSHED_MODES, type OnPushedMode, type PendingPromoteOverrides } from "../git/types.js";
 import { LEDGER_FILE } from "../ledger/store.js";
 import { isVerdict, VERDICTS } from "../ledger/types.js";
+import { PROPOSE_ACTIONS, type ProposeAction } from "../proposals.js";
 import {
   parseIntStrict,
   parsePositiveInt,
@@ -571,6 +573,99 @@ async function cmdPromote(args: string[], globalProject: string | undefined, io:
   return res.failed ? 1 : 0;
 }
 
+async function cmdPropose(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
+  const parsed = parseSubArgs(args, {
+    booleans: new Set(["force", "json"]),
+    strings: new Set(["count", "slug", "base-dir", "eval-cmd", "setup-cmd", "batch"]),
+    aliases: { "--batch-id": "--batch" },
+  });
+  if (parsed.help) {
+    io.stdout(SUB_HELP.propose);
+    return 0;
+  }
+  if (parsed.positionals.length > 1) {
+    throw new UsageError(`unexpected positional argument(s): ${parsed.positionals.slice(1).join(" ")}`);
+  }
+
+  const actionRaw = parsed.positionals[0] ?? "prepare";
+  if (!(PROPOSE_ACTIONS as readonly string[]).includes(actionRaw)) {
+    throw new UsageError(`unknown propose action ${JSON.stringify(actionRaw)} (expected ${PROPOSE_ACTIONS.join(" | ")})`);
+  }
+  const action = actionRaw as ProposeAction;
+  const asJson = Boolean(parsed.flags.json);
+  const force = Boolean(parsed.flags.force);
+  const batchId = parsed.flags.batch as string | undefined;
+  const countRaw = parsed.flags.count as string | undefined;
+  const slug = parsed.flags.slug as string | undefined;
+  const baseDir = parsed.flags["base-dir"] as string | undefined;
+  const evalCmd = parsed.flags["eval-cmd"] as string | undefined;
+  const setupCmd = parsed.flags["setup-cmd"] as string | undefined;
+
+  const { simRoot, worktreeRoot } = projectRoots((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
+
+  if (action === "prepare") {
+    if (batchId !== undefined) {
+      throw new UsageError("cannot pass --batch with `sim propose prepare`");
+    }
+    if (force) {
+      throw new UsageError("cannot pass --force with `sim propose prepare`");
+    }
+    const count = countRaw !== undefined ? parseIntStrict(countRaw, "--count") : undefined;
+    const res = await executeProposePrepare({
+      simRoot,
+      callingDir: worktreeRoot,
+      count,
+      slug,
+      baseDir,
+      evalCmd,
+      setupCmd,
+    });
+    if (asJson) {
+      printLine(io, JSON.stringify(res.json, null, 2));
+    } else {
+      io.stdout(res.text);
+    }
+    return 0;
+  }
+
+  const prepareOnly = [
+    countRaw !== undefined ? "--count" : null,
+    slug !== undefined ? "--slug" : null,
+    baseDir !== undefined ? "--base-dir" : null,
+    evalCmd !== undefined ? "--eval-cmd" : null,
+    setupCmd !== undefined ? "--setup-cmd" : null,
+  ].filter(Boolean);
+  if (prepareOnly.length > 0) {
+    throw new UsageError(`cannot pass ${prepareOnly.join(", ")} with \`sim propose ${action}\``);
+  }
+
+  if (action === "status") {
+    if (force) {
+      throw new UsageError("cannot pass --force with `sim propose status`");
+    }
+    const res = executeProposeStatus({ simRoot, batchId });
+    if (asJson) {
+      printLine(io, JSON.stringify(res.json, null, 2));
+    } else {
+      io.stdout(res.text);
+    }
+    return 0;
+  }
+
+  const res = await executeProposeCleanup({
+    simRoot,
+    callingDir: worktreeRoot,
+    batchId,
+    force,
+  });
+  if (asJson) {
+    printLine(io, JSON.stringify(res.json, null, 2));
+  } else {
+    io.stdout(res.text);
+  }
+  return 0;
+}
+
 export async function runCli(argv: string[], ioOverride?: Partial<CliIO>): Promise<number> {
   const io: CliIO = { ...defaultIO(), ...ioOverride };
 
@@ -620,6 +715,8 @@ export async function runCli(argv: string[], ioOverride?: Partial<CliIO>): Promi
         return await cmdQueue(rest, globalProject, io);
       case "promote":
         return await cmdPromote(rest, globalProject, io);
+      case "propose":
+        return await cmdPropose(rest, globalProject, io);
       case "archive":
         return await cmdArchive(rest, globalProject, io);
       case "consolidate":

@@ -10,13 +10,13 @@ Long-running engineering projects fail in two recurring ways across sessions and
 
 `sim-harness` solves both with **zero runtime dependencies and minimal surface area**:
 - **Experiment log (observed outcomes only):** Entries record the observed outcome of a tested attempt (`what`, `observed`, `verdict`: `falsified | partial | fixed | regressed`, optional `predicted`) grouped by problem, specifically to prevent **repetition** and **regression**. `falsified` attempts default to `reverted: true` (with `--no-reverted` / `reverted: false` opt-out); other verdicts default to `reverted: false` (with `--reverted` opt-in).
-- **Focused 8-tool surface with 1:1 CLI parity:** `src/mcp.ts` (`dist/mcp.js`) implements a zero-dependency JSON-RPC 2.0 stdio MCP server exposing 8 focused tools with narrow typed schemas (`additionalProperties: false`): 3 read-only (`summary`, `find`, `check_tools`), 1 proposer write (`queue`), and 4 coordinator/selector writes (`promote`, `archive`, `consolidate`, `init`), each requiring `cwd`. In DSH/Cordis, `src/index.ts` registers the `/sim` skill (`ctx.skills.registerProvider`) and all 8 native tools prefixed as `sim_<name>` (`ctx.tools.register`, where `cwd` is optional and defaults to the active session workspace via `ctx.get("workingDirectory")`, and `isConcurrencySafe` is statically `true` for the 3 read-only tools). The `sim` CLI (`src/cli.ts`) exposes the exact same 8 commands for human terminal use and Git hooks.
+- **Focused 9-tool surface with 1:1 CLI parity:** `src/mcp.ts` (`dist/mcp.js`) implements a zero-dependency JSON-RPC 2.0 stdio MCP server exposing 9 focused tools with narrow typed schemas (`additionalProperties: false`): 3 read-only (`summary`, `find`, `check_tools`), 1 proposer write (`queue`), and 5 coordinator/selector writes (`promote`, `propose`, `archive`, `consolidate`, `init`), each requiring `cwd`. In DSH/Cordis, `src/index.ts` registers all bundled skills (`skills/<dir>/SKILL.md`: `/sim` and `/sim-propose`, via `ctx.skills.registerProvider`) and all 9 native tools prefixed as `sim_<name>` (`ctx.tools.register`, where `cwd` is optional and defaults to the active session workspace via `ctx.get("workingDirectory")`, and `isConcurrencySafe` is statically `true` for the 3 read-only tools). The `sim` CLI (`src/cli.ts`) exposes the exact same 9 commands for human terminal use and Git hooks.
 - **Explicit archiving (`archived: boolean`):** Problems stay visible with their verdict counts (`2 falsified, 1 fixed`) until explicitly archived via `archive` (restored via `archive` with `archived: false` / `--unarchive`). Promoting against an archived problem fails with a clear hint unless `reopen` / `--reopen` is passed.
 - **Cache-friendly pull-first briefing (`summary`) + static pointer in instruction files:** `summary` prints the SIM briefing of accepted entries headed by 6 crisp usage rules adapted from Appendix D.2 of arXiv:2611.18856 (pending `Q#` entries are hidden by default so workers never see unaccepted items; coordinators pass `include_queue: true` / `--include-queue`). Always-on instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) receive only a short static fenced pointer block (`<!-- SIM:START --> ... <!-- SIM:END -->`) written on `init`—avoiding instruction duplication while keeping instruction files unchanged during ledger updates (§6.1).
 - **Budget-aware full or 1-line index (`summary_budget_chars: 16000`):** Small and medium ledgers (~10–15 problems, ~4k tokens) render in full; when the full briefing exceeds `summary_budget_chars`, `summary` renders every visible problem as a 1-line index entry (`-> sim find --id P#`) so agents can pull one or more full histories in a single `find` (`id: "P1,P2"`) call or filter by `tags` / `query`.
 - **Multi-agent file locking & primary-worktree resolution:** All mutating operations across MCP, DSH, and CLI coordinate through `.sim/.lock` (with jittered retry, timeout, and race-safe stale-lock recovery) so parallel swarm/agent workers cannot clobber `next_id`, `ledger.json`, `queue.json`, or synced instruction files. When invoked from a linked Git worktree, ledger and queue operations (`summary`, `find`, `queue`, `promote`, `archive`, `consolidate`) automatically resolve to the primary worktree's `.sim/` (leaving any tracked `.sim/` copies inside linked worktrees untouched and allowing `local` mode to work seamlessly from linked worktrees), while `check_tools` and skill promotion inspect the calling worktree's `tools/` and `.sim/skill-drafts/` using the primary worktree's `.sim/config.json`. Running `init` inside a linked worktree is rejected with a hint pointing to the primary worktree.
 - **Strict proposer queue & coordinator selector (`queue` → `promote`):** All new attempts enter via `queue` (`Q#` in `.sim/queue.json`), with optional `observed`/`verdict` so changes awaiting delayed feedback can pre-register `what` + `predicted`, and tool skill docs are drafted in `.sim/skill-drafts/<stem>.md`. Inside Git repositories, `queue` automatically captures read-only git provenance from the calling worktree (`worktree`, `branch`, `base_commit`, and `tip_commit` — auto-chaining `base_commit` from the latest pending `Q#` in the same worktree, guarding the `HEAD~1` fallback from claiming `.sim/`-only commits, verifying explicit `--base-commit` / `--tip-commit` hashes against Git, confirming `base_commit` is an ancestor of `tip_commit`, and rejecting merge commits in `base..tip` with linearization guidance). Pass `backfill: true` (`--backfill`) on `queue` for historical or non-code entries with no Git commit range. Workers never see `.sim/queue.json` in default `summary` and never write directly to `.sim/ledger.json` or `.agents/skills/`. The coordinator (or solo agent) reviews pending entries via `summary` (`include_queue: true`) and uses the single `promote` tool (`sim promote`) to accept or dismiss queued `Q#` entries and publish or dismiss finalized skill drafts in `<skills_dir>/<stem>/SKILL.md`. `promote` deterministically manages Git state: accepting non-reverted entries cherry-picks unlanded `base_commit..tip_commit` commits onto the primary worktree (`git cherry-pick`) and removes unshared linked worktrees/branches; dismissing (`dismiss: true`) or promoting `reverted: true` entries (such as `falsified`) drops unshared linked worktrees/branches without landing, or excises unpushed commits on primary (or shared worktree branches) via `git reset --hard <base>` (if at `HEAD`) / `git rebase --onto <base> <tip>` while automatically remapping later stacked `Q#` commit hashes. When dropping commits already pushed to `@{upstream}`, `promote` stops and instructs the agent to ask the user whether to re-run with `on_pushed: "revert"` (`--on-pushed revert`, non-rewriting `git revert --no-edit`) or `on_pushed: "rewrite"` (`--on-pushed rewrite`, reset/rebase requiring force-push). Any cherry-pick, rebase, or revert conflict saves conflict state on `Q#` (leaving `.sim/ledger.json` untouched) and reports the conflicted files; after resolving conflicts and staging with `git add`, calling `promote` with `continue: true` (`sim promote <Q#> --continue`) finishes Git continuation, linked worktree/branch cleanup, stacked `Q#` SHA remapping, and ledger/queue updates. Whenever `promote` (accept), `archive`, or `consolidate` writes `.sim/ledger.json` in `vcs_mode: "tracked"` inside a Git repo with `HEAD`, it automatically commits only `.sim/ledger.json` via `git commit --no-gpg-sign --only`. Read-only `check_tools` surfaces missing skills and pending/orphan drafts. The optional staged Git `pre-commit` hook (`init` with `install_git_hook: true` / `sim init --install-git-hook`) inspects only staged files under `tools_dir` (using bundled `dist/cli.js` if `sim` is not on `PATH`), so unstaged WIP scripts never block unrelated commits. `init` also runs a read-only tool check and emits a non-fatal warning if existing scripts lack valid `SKILL.md` docs.
-- **Onboarding (`/sim`):** `skills/sim/SKILL.md` is purely the user-invoked onboarding runbook: inspect instruction files, scripts, skills, git history, and notes read-only first, review tool and experiment-log consolidation with the user, and write `.sim/`, `.agents/skills/`, and synced instruction files only after confirmation.
+- **Onboarding (`/sim`) & parallel proposals (`/sim-propose`):** `skills/sim/SKILL.md` is the user-invoked onboarding runbook: inspect instruction files, scripts, skills, git history, and notes read-only first, review tool and experiment-log consolidation with the user, and write `.sim/`, `.agents/skills/`, and synced instruction files only after confirmation. `skills/sim-propose/SKILL.md` is the harness-agnostic parallel proposal runbook delegating linked-worktree lifecycle to `propose` (`prepare` -> `status` -> `cleanup`) with Mock E2E baseline verification, unbiased multi-approach exploration, runtime anti-recursion and symlinked-`node_modules` guards, and Selector `promote`/dismissal.
 
 ---
 
@@ -35,25 +35,28 @@ sim-harness/
 ├── DESIGN.md                 # Architecture, schema, and tool/CLI reference
 ├── README.md                 # User-facing overview, install, and usage
 ├── skills/
-│   └── sim/
-│       └── SKILL.md          # Open-standard /sim onboarding skill
+│   ├── sim/
+│   │   └── SKILL.md          # Open-standard /sim onboarding skill
+│   └── sim-propose/
+│       └── SKILL.md          # Open-standard /sim-propose parallel proposal runbook
 ├── rules/
 │   └── subagents.md          # Antigravity conditional rule for /teamwork, /boost, and define_subagent
 ├── src/                      # TypeScript source (Node.js 20+ built-ins only, 4-layer acyclic modules)
 │   ├── core/                 # Layer 0: errors, utils, fs (atomicWrite/JSON), advisory lock, git & fenced helpers
 │   ├── config.ts             # Layer 1: .sim/config.json schema, primary-worktree roots, advisory project lock
 │   ├── queue.ts              # Layer 1: transient pending queue (.sim/queue.json) store, ops, and rendering
-│   ├── git/                  # Layer 1: queue provenance, worktree helpers, cherry-pick/reset/rebase/continue promote
+│   ├── proposals.ts          # Layer 1: transient proposal batch store (.sim/proposals.json)
+│   ├── git/                  # Layer 1: queue provenance, worktree helpers, propose worktree lifecycle, cherry-pick/reset/rebase/continue promote
 │   ├── ledger/               # Layer 1: evaluated-only ledger types, store, CRUD/consolidate/find, rendering
 │   ├── tool-gate/            # Layer 1: tools_dir <-> skills_dir/<stem>/SKILL.md discovery, frontmatter, drafts
 │   ├── sync/                 # Layer 1: fenced sync & context warnings, VCS mode, pre-commit hook
-│   ├── app/                  # Layer 2: shared init, query, queue/promote, and ledger-ops workflows
+│   ├── app/                  # Layer 2: shared init, query, queue/promote, propose, and ledger-ops workflows
 │   ├── cli/                  # Layer 3: argv parser, help text, interactive init, command handlers
 │   ├── mcp/                  # Layer 3: tool schemas, arg validation, tool execution, stdio JSON-RPC server
-│   ├── dsh.ts                # Layer 3: Cordis/DSH plugin apply() registering /sim skill and 8 sim_* tools
+│   ├── dsh.ts                # Layer 3: Cordis/DSH plugin apply() registering bundled skills and 9 sim_* tools
 │   ├── index.ts              # Public library facade + DSH entry point
-│   ├── cli.ts                # `sim` CLI entry point (8 commands, #!/usr/bin/env node)
-│   └── mcp.ts                # 8-tool stdio MCP server entry point (#!/usr/bin/env node)
+│   ├── cli.ts                # `sim` CLI entry point (9 commands, #!/usr/bin/env node)
+│   └── mcp.ts                # 9-tool stdio MCP server entry point (#!/usr/bin/env node)
 ├── dist/                     # Compiled zero-dependency ESM output (built by `prepare`)
 └── tests/
     ├── helpers.ts
@@ -68,6 +71,7 @@ sim-harness/
     ├── mcp.test.ts
     ├── mcp-init.test.ts
     ├── mcp-git.test.ts
+    ├── propose.test.ts
     ├── packaging.test.ts
     └── fixtures/
         └── toy_project/      # Minimal fixture for E2E CLI & MCP tests
@@ -80,7 +84,7 @@ sim-harness/
 ### Package & DSH/Cordis Contract (`package.json` & `cordis.patch.yml`)
 - `"type": "module"`, `"bin": { "sim": "./dist/cli.js" }`, zero runtime `"dependencies"`, `"files": ["dist", "skills", "rules", "plugin.json", "mcp_config.json", "cordis.patch.yml", "README.md", "DESIGN.md"]`.
 - `"dsh": { "bundle": { "patch": "./cordis.patch.yml" } }` and `"exports"` exposing `"."`, `"./cordis.patch.yml"`, and `"./package.json"` so `dsh plugin add github:<owner>/sim-harness` and `pnpm add -g` work from the same package root.
-- `src/index.ts` exports `inject = ["skills", "tools"]` and `apply(ctx)`, registering the bundled `/sim` skill via `ctx.skills.registerProvider(...)` and all 8 native `sim_<name>` tools via `ctx.tools.register(...)` (resolving session workspace `cwd` via `ctx.get("workingDirectory")`).
+- `src/index.ts` exports `inject = ["skills", "tools"]` and `apply(ctx)`, registering bundled skills (`/sim` and `/sim-propose`) via `ctx.skills.registerProvider(...)` and all 9 native `sim_<name>` tools via `ctx.tools.register(...)` (resolving session workspace `cwd` via `ctx.get("workingDirectory")`).
 
 ---
 
@@ -114,6 +118,7 @@ After syncing targets, `init` runs a read-only tool check and emits a non-fatal 
 │   ├── config.json                  # Project-tailored settings
 │   ├── ledger.json                  # Evaluated-only SIM ledger
 │   ├── queue.json                   # Transient pending queue (Q#) awaiting coordinator review / delayed feedback
+│   ├── proposals.json               # Transient active linked-worktree proposal batches (B#), excluded in .git/info/exclude
 │   ├── skill-drafts/<stem>.md       # Scratchpad drafts pending review/promotion via promote
 │   └── .lock                        # Transient advisory lockfile during mutating operations
 ├── AGENTS.md                        # Configured instruction file(s): AGENTS.md / CLAUDE.md / GEMINI.md
@@ -206,7 +211,7 @@ Tool-to-skill enforcement is harness-agnostic and staged-only so parallel work i
 
 ## 8. Agent Tool & CLI Reference
 
-All 8 operations have exact 1:1 parity across MCP tools (`dist/mcp.js`), native DSH tools (`sim_<name>`), and the `sim` CLI:
+All 9 operations have exact 1:1 parity across MCP tools (`dist/mcp.js`), native DSH tools (`sim_<name>`), and the `sim` CLI:
 
 | MCP Tool | DSH Tool | CLI Command | Role & Purpose |
 |---|---|---|---|
@@ -214,7 +219,8 @@ All 8 operations have exact 1:1 parity across MCP tools (`dist/mcp.js`), native 
 | `find` | `sim_find` | `sim find [--id P#\|Q#]... [query] [--tag t]... [--verdict v]... [--include-archived] [--json]` | Read-only (all agents): pass `id` (`"P1,P3"`, `"Q1"`) for full attempt history, files, evidence, provenance, and lineage; or omit `id` to search accepted `.sim/ledger.json` entries (`tags` requires all tags; `verdicts` matches any verdict; CLI exits `1` when search has no matches). |
 | `check_tools` | `sim_check_tools` | `sim check-tools [--staged] [--strict] [--json]` | Read-only (all agents & Git hook): verify executable/script tools and tool subdirectories in `tools_dir` have matching `<skills_dir>/<stem>/SKILL.md` frontmatter and report pending/invalid/orphan drafts in `.sim/skill-drafts/<stem>.md`. |
 | `queue` | `sim_queue` | `sim queue (--id P# \| --name "...") --what ... [--predicted ...] [--observed ...] [--verdict ...] [--base-commit REV] [--tip-commit REV]` | Proposer write (all agents): stage a candidate attempt (`Q#`) in `.sim/queue.json` for coordinator review or delayed feedback (auto-captures and verifies `worktree`, `branch`, `base_commit`, and `tip_commit` in Git repos). |
-| `promote` | `sim_promote` | `sim promote <Q#> [--dismiss] [--continue] [--no-git] [...] \| sim promote --skills \| sim promote --skill <stem> [--dismiss]` | Coordinator (or solo agent) selector: accept queued `Q#` attempts into `.sim/ledger.json` (supplying/overriding `observed`/`verdict` as needed) or dismiss them—automatically cherry-picking `base..tip` & cleaning up linked worktrees, or excising unpushed commits via `reset`/`rebase --onto` (remapping stacked `Q#` hashes); pass `continue: true` (`--continue`) after resolving cherry-pick/rebase conflicts (`--no-git` / `git: false` for ledger-only ops); also validates and atomically publishes or dismisses `.sim/skill-drafts/<stem>.md`. |
+| `promote` | `sim_promote` | `sim promote <Q#> [--dismiss] [--continue] [--on-pushed revert\|rewrite] [...] \| sim promote --skills \| sim promote --skill <stem> [--dismiss]` | Coordinator (or solo agent) selector: accept queued `Q#` attempts into `.sim/ledger.json` (supplying/overriding `observed`/`verdict` as needed) or dismiss them—automatically cherry-picking `base..tip` & cleaning up linked worktrees, or excising unpushed commits via `reset`/`rebase --onto` (remapping stacked `Q#` hashes); pass `continue: true` (`--continue`) after resolving cherry-pick/rebase conflicts; also validates and atomically publishes or dismisses `.sim/skill-drafts/<stem>.md`. |
+| `propose` | `sim_propose` | `sim propose [prepare\|status\|cleanup] [--count N] [--slug S] [--base-dir DIR] [--eval-cmd CMD] [--setup-cmd CMD] [--batch B#] [--force] [--json]` | Coordinator/Selector batch lifecycle: `prepare` atomically provisions 2–5 isolated linked Git worktrees from the primary worktree (rejecting nested linked worktrees and dirty tracked trees), records `.sim/proposals.json`, and prints the dispatch plan; `status` joins live Git state (cleanliness, commits ahead, merges, symlinked `node_modules`) with pending `Q#` entries; `cleanup` removes orphaned worktrees/branches and closes finished batches while refusing slots still referenced by pending `Q#` unless `force: true`. |
 | `archive` | `sim_archive` | `sim archive <P#> [--unarchive]` | Coordinator (or solo agent): hide an obsolete or no-longer-applicable problem from default briefings (`archived: true`), or restore it (`archived: false` / `--unarchive`). |
 | `consolidate` | `sim_consolidate` | `sim consolidate <P#> [P# ...] --name "..." [--tags ...]` | Coordinator (or solo agent): non-destructively generalize multiple problems or re-scope a single drifted problem into a new active `P#`, merging attempts/tags/aka deterministically while archiving sources intact with `superseded_by` pointers. |
 | `init` | `sim_init` | `sim init [options] [--install-git-hook] [-i] [--force]` | Setup/reconfigure: create or merge into `.sim/config.json` in the primary worktree (never overwriting ledger), apply VCS mode (`tracked` default or `local`), sync static pointer blocks, warn on oversized instruction files or undocumented scripts, and optionally chain the staged `pre-commit` hook into existing POSIX shell hooks. |
@@ -226,7 +232,7 @@ Attempt verdicts: `falsified` (`✗`, default `reverted: true`), `partial` (`◐
 ## 9. Verification & Test Suite (`pnpm test`)
 
 - **Zero runtime dependencies:** `package.json` has no `dependencies`; built `dist/*.js` files import only `node:*` built-ins and local `./` modules.
-- **Plugin manifest validation:** `agy plugin validate .` passes with 0 errors (`skills: 1`, `mcpServers: 1`).
+- **Plugin manifest validation:** `agy plugin validate .` passes with 0 errors (`skills: 2`, `rules: 1`, `mcpServers: 1`).
 - **Automated tests (`pnpm run typecheck && pnpm test`):** Runs TypeScript typechecking, rebuilds `dist/`, and executes the Node.js built-in test suite across unit, concurrency, integration, and packaging coverage:
   - Ledger CRUD, backdated `timestamp`, archiving/`--reopen`, dedup and non-destructive `consolidate` (`supersedes`/`superseded_by`), `summary` all-full vs. 1-line index + `tags` filtering, and multi-ID `find --id` (`tests/ledger.test.ts`).
   - Multi-process `.sim/.lock` contention, stale-lock recovery, and timeouts (`tests/lock.test.ts`).

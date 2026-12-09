@@ -1,5 +1,6 @@
 import { executeInit } from "../app/init.js";
 import { executeArchive, executeConsolidate } from "../app/ledger-ops.js";
+import { executeProposeCleanup, executeProposePrepare, executeProposeStatus } from "../app/propose.js";
 import { executeCheckTools, executeFind, executeSummary } from "../app/query.js";
 import { executeDismissSkill, executePromoteAccept, executePromoteContinue, executePromoteDismiss, executePromoteSkills, executeQueue, } from "../app/queue-promote.js";
 import { CONFIG_FILE, SIM_DIR, TOOL_GATE_MODES, VCS_MODES, } from "../config.js";
@@ -7,6 +8,7 @@ import { SimError } from "../core/errors.js";
 import { isPlainObject } from "../core/utils.js";
 import { ON_PUSHED_MODES } from "../git/types.js";
 import { LEDGER_FILE } from "../ledger/store.js";
+import { PROPOSE_ACTIONS } from "../proposals.js";
 import { optBool, optInt, optNonEmptyString, optString, optStringArray, rejectUnknownKeys, reqString, requireProjectRoot, requireProjectRoots, resolveStartCwd, } from "./args.js";
 import { SIM_TOOL_NAMES, TOOL_BY_NAME } from "./schemas.js";
 const MCP_PROMOTE_STYLE = {
@@ -247,6 +249,64 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                     text: asJson ? JSON.stringify(res.json, null, 2) : res.text,
                     isError: res.failed,
                 };
+            }
+            case "propose": {
+                const { simRoot, worktreeRoot } = requireProjectRoots(cwd);
+                const actionRaw = optString(rawArgs, "action") ?? "prepare";
+                if (!PROPOSE_ACTIONS.includes(actionRaw)) {
+                    throw new SimError(`'action' must be one of ${PROPOSE_ACTIONS.join(", ")}`);
+                }
+                const action = actionRaw;
+                const count = optInt(rawArgs, "count");
+                const slug = optNonEmptyString(rawArgs, "slug");
+                const baseDir = optNonEmptyString(rawArgs, "base_dir");
+                const evalCmd = optString(rawArgs, "eval_cmd");
+                const setupCmd = optString(rawArgs, "setup_cmd");
+                const batchId = optNonEmptyString(rawArgs, "batch_id");
+                const force = optBool(rawArgs, "force");
+                const asJson = optBool(rawArgs, "json") ?? false;
+                if (action === "prepare") {
+                    if (batchId !== undefined) {
+                        throw new SimError("cannot pass 'batch_id' with action 'prepare'");
+                    }
+                    if (force !== undefined) {
+                        throw new SimError("cannot pass 'force' with action 'prepare'");
+                    }
+                    const res = await executeProposePrepare({
+                        simRoot,
+                        callingDir: worktreeRoot,
+                        count,
+                        slug,
+                        baseDir,
+                        evalCmd,
+                        setupCmd,
+                    });
+                    return { text: asJson ? JSON.stringify(res.json, null, 2) : res.text.trimEnd() };
+                }
+                const prepareOnly = [
+                    count !== undefined ? "count" : null,
+                    slug !== undefined ? "slug" : null,
+                    baseDir !== undefined ? "base_dir" : null,
+                    evalCmd !== undefined ? "eval_cmd" : null,
+                    setupCmd !== undefined ? "setup_cmd" : null,
+                ].filter(Boolean);
+                if (prepareOnly.length > 0) {
+                    throw new SimError(`cannot pass ${prepareOnly.join(", ")} with action '${action}'`);
+                }
+                if (action === "status") {
+                    if (force !== undefined) {
+                        throw new SimError("cannot pass 'force' with action 'status'");
+                    }
+                    const res = executeProposeStatus({ simRoot, batchId });
+                    return { text: asJson ? JSON.stringify(res.json, null, 2) : res.text.trimEnd() };
+                }
+                const res = await executeProposeCleanup({
+                    simRoot,
+                    callingDir: worktreeRoot,
+                    batchId,
+                    force: Boolean(force),
+                });
+                return { text: asJson ? JSON.stringify(res.json, null, 2) : res.text.trimEnd() };
             }
             case "find": {
                 const root = requireProjectRoot(cwd);

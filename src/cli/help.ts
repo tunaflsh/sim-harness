@@ -8,6 +8,7 @@ Commands:
   init         Create or reconfigure .sim/, sync instruction files, optionally install hook
   queue        Queue a candidate Q# problem entry for coordinator review or delayed feedback
   promote      Accept or dismiss queued Q# entries and finalized .sim/skill-drafts/*.md
+  propose      Prepare, inspect, or clean up parallel linked-worktree proposal batches
   archive      Archive an obsolete problem out of default briefings (--unarchive to restore)
   consolidate  Non-destructively generalize or re-scope problems into a new entry
   summary      Print the SIM briefing of accepted problems (--include-queue for coordinator)
@@ -48,6 +49,11 @@ export const SUB_HELP: Record<string, string> = {
                    [--harness NAME] [--model NAME] [--timestamp ISO]
        sim promote --skills [--strict] [--json]
        sim promote --skill <stem> [--dismiss] [--strict] [--json]
+`,
+  propose: `Usage: sim propose [prepare] [--count N] [--slug S] [--base-dir DIR]
+                   [--eval-cmd CMD] [--setup-cmd CMD] [--json]
+       sim propose status [--batch B#] [--json]
+       sim propose cleanup [--batch B#] [--force] [--json]
 `,
   archive: `Usage: sim archive <P#> [--unarchive]
 `,

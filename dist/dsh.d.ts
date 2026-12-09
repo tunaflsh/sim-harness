@@ -79,7 +79,7 @@ export interface DshContext {
 }
 export declare const DSH_TOOL_PREFIX = "sim_";
 /**
- * Create the DSH SkillProvider serving the bundled `/sim` skill from `skills/sim/SKILL.md`.
+ * Create the DSH SkillProvider serving all bundled `skills/<dir>/SKILL.md` skills.
  */
 export declare function createDshSkillProvider(): DshSkillProvider;
 /**

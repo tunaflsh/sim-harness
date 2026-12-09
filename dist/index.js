@@ -1,11 +1,14 @@
 export * from "./config.js";
 export * from "./queue.js";
+export * from "./proposals.js";
 export { SimError, SyncError } from "./core/errors.js";
 export { atomicWrite, readJson, realpathSafe, safeRelpath, writeJson } from "./core/fs.js";
 export { detectGitWorktree } from "./core/git.js";
 export {} from "./core/lock.js";
 export { nowIso } from "./core/utils.js";
 export { applyPromoteGitAction, commitLedgerIfTracked, continuePromoteGitAction } from "./git/promote.js";
+export { findMatchingQueueItems, hasSymlinkedNodeModules, inspectProposalBatch, prepareProposalWorktrees, removeProposalSlot, } from "./git/propose.js";
+export { executeProposeCleanup, executeProposePrepare, executeProposeStatus, renderProposalDispatchPlan, renderProposalStatus, } from "./app/propose.js";
 export { resolveQueueGitProvenance } from "./git/provenance.js";
 export { ON_PUSHED_MODES, PromoteConflictError, } from "./git/types.js";
 export { BRIEFING_FIELD_LIMIT, LEDGER_VERSION, SOFT_LIMIT_CHARS, VERDICT_MARK, VERDICTS, } from "./ledger/types.js";

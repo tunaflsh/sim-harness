@@ -23,9 +23,10 @@ Requires Node.js 20+ (zero runtime dependencies).
   dsh plugin add github:tunaflsh/sim-harness
   ```
 - **Claude Code, Codex CLI, OpenCode, Cursor, Gemini CLI:**
-  Link the skill and register the MCP server:
+  Link the skills and register the MCP server:
   ```bash
   ln -s /path/to/sim-harness/skills/sim ~/.agents/skills/sim
+  ln -s /path/to/sim-harness/skills/sim-propose ~/.agents/skills/sim-propose
   ```
   ```json
   {
@@ -44,10 +45,11 @@ Requires Node.js 20+ (zero runtime dependencies).
 1. Run **`/sim`** in a repository.
 2. The agent inspects the repo—instruction files, scripts, skills, git history, and notes—and reviews how to set up SIM, consolidate helper scripts, and record past experiment outcomes before writing any files.
 3. Work normally. Every session sees a short reminder in `AGENTS.md` to pull the SIM briefing at task start and after compaction, record observed outcomes of tested attempts, and keep reusable helper scripts documented.
+4. For non-trivial changes with competing designs, run **`/sim-propose`** (powered by `propose`) to provision isolated linked Git worktrees, inspect candidate readiness side by side, land the winner via `promote`, and clean up orphaned worktrees.
 
 ## How It Works
 
-- **Experiment log & pending queue (`.sim/ledger.json`, `.sim/queue.json`):** Every new attempt is staged via `queue` (`Q#`, auto-capturing verified Git base/tip commits and worktree provenance)—hidden from workers until accepted—and reviewed by the coordinator (or solo agent) via `promote` to accept into `.sim/ledger.json` (cherry-picking `base..tip` onto primary and cleaning up) or drop/excise commits via `reset`/`rebase` (remapping stacked queue entries and reporting any cherry-pick or rebase conflicts to resolve), coordinated across parallel agents and Git worktrees with `.sim/.lock`.
+- **Experiment log, pending queue & proposal batches (`.sim/ledger.json`, `.sim/queue.json`, `.sim/proposals.json`):** Every new attempt is staged via `queue` (`Q#`, auto-capturing verified Git base/tip commits and worktree provenance)—hidden from workers until accepted—and reviewed by the coordinator (or solo agent) via `promote` to accept into `.sim/ledger.json` (cherry-picking `base..tip` onto primary and cleaning up) or drop/excise commits via `reset`/`rebase` (remapping stacked queue entries and reporting any cherry-pick or rebase conflicts to resolve), coordinated across parallel agents and Git worktrees with `.sim/.lock`. `propose` (`prepare` / `status` / `cleanup`) manages parallel linked-worktree batches with runtime anti-recursion and symlinked-`node_modules` checks.
 - **Cache-safe instructions:** Writes a short static reminder into your instruction file (`AGENTS.md`, `CLAUDE.md`, or `GEMINI.md`) during onboarding; ledger updates never modify instruction files or bust the LLM prompt cache.
 - **Budgeted briefings:** Agents pull full summaries while the ledger fits within 16k chars, switching automatically to a 1-line index with on-demand drill-down as history grows.
 - **Staged script check & draft promotion:** Agents draft tool skill docs in `.sim/skill-drafts/<stem>.md` without busting active skill caches, promote (or dismiss) finalized drafts into `.agents/skills/<stem>/SKILL.md` via `promote`, and an optional staged Git `pre-commit` hook prevents committing undocumented scripts in `tools/`.

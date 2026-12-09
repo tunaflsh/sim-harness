@@ -260,7 +260,7 @@ test("VCS modes manage .git/info/exclude idempotently without touching .gitignor
   // Switching to tracked removes .sim/ and idempotently excludes transient SIM runtime state
   const rem = configureVcs(dir, "tracked");
   assert.ok(rem.some((m) => m.includes("removed")));
-  assert.ok(rem.some((m) => m.includes(".sim/queue.json") && m.includes(".sim/.lock")));
+  assert.ok(rem.some((m) => m.includes(".sim/queue.json") && m.includes(".sim/proposals.json") && m.includes(".sim/.lock")));
   assert.deepEqual(configureVcs(dir, "tracked"), []);
   const trackedExclude = fs.readFileSync(excludePath, "utf8");
   assert.equal(trackedExclude.split("\n").includes(EXCLUDE_LINE), false);
@@ -295,8 +295,10 @@ test("VCS modes manage .git/info/exclude idempotently without touching .gitignor
   assert.deepEqual(configureVcs(sub, "tracked"), []);
   const monorepoExclude = fs.readFileSync(excludePath, "utf8");
   assert.ok(monorepoExclude.split("\n").includes("packages/app/.sim/queue.json"));
+  assert.ok(monorepoExclude.split("\n").includes("packages/app/.sim/proposals.json"));
   assert.ok(monorepoExclude.split("\n").includes("packages/app/.sim/.lock"));
   assert.ok(monorepoExclude.split("\n").includes(".sim/queue.json"));
+  assert.ok(monorepoExclude.split("\n").includes(".sim/proposals.json"));
 
   // User-written .sim/ entry is left untouched in tracked mode without warning-free clobbering
   fs.writeFileSync(excludePath, ".sim/\n", "utf8");

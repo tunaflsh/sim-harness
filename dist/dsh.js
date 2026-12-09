@@ -25,10 +25,10 @@ export const DSH_TOOL_PREFIX = "sim_";
 /**
  * Parse a SKILL.md file into validated frontmatter metadata and its trimmed Markdown body.
  */
-function parseSkillMarkdown(raw) {
+function parseSkillMarkdown(raw, relLabel) {
     const parsed = splitFrontmatter(raw);
     if (!parsed || !parsed.frontmatter.name || !parsed.frontmatter.description) {
-        throw new SimError("skills/sim/SKILL.md must declare name and description YAML frontmatter");
+        throw new SimError(`${relLabel} must declare name and description YAML frontmatter`);
     }
     return {
         name: parsed.frontmatter.name,
@@ -37,45 +37,64 @@ function parseSkillMarkdown(raw) {
     };
 }
 /**
- * Create the DSH SkillProvider serving the bundled `/sim` skill from `skills/sim/SKILL.md`.
+ * Create the DSH SkillProvider serving all bundled `skills/<dir>/SKILL.md` skills.
  */
 export function createDshSkillProvider() {
-    const skillDir = path.join(skillsRoot(), "sim");
-    const skillFile = path.join(skillDir, "SKILL.md");
-    const initial = parseSkillMarkdown(fs.readFileSync(skillFile, "utf8"));
-    const resourceBase = {
-        kind: "directory",
-        path: skillDir,
-    };
+    const root = skillsRoot();
     const invocation = {
         modelInvocable: true,
         userInvocable: true,
     };
-    const candidate = {
-        name: initial.name,
-        description: initial.description,
-        invocation,
-        provider: name,
-        source: "bundled",
-        resourceBase,
-        path: skillFile,
-        rank: BUNDLED_SKILL_RANK,
-        locator: skillFile,
-    };
+    const entries = fs
+        .readdirSync(root, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(root, entry.name, "SKILL.md")))
+        .sort((a, b) => a.name.localeCompare(b.name));
+    const byLocator = new Map();
+    const byName = new Map();
+    const candidates = [];
+    for (const entry of entries) {
+        const skillDir = path.join(root, entry.name);
+        const skillFile = path.join(skillDir, "SKILL.md");
+        const relLabel = `skills/${entry.name}/SKILL.md`;
+        const initial = parseSkillMarkdown(fs.readFileSync(skillFile, "utf8"), relLabel);
+        const resourceBase = {
+            kind: "directory",
+            path: skillDir,
+        };
+        const candidate = {
+            name: initial.name,
+            description: initial.description,
+            invocation,
+            provider: name,
+            source: "bundled",
+            resourceBase,
+            path: skillFile,
+            rank: BUNDLED_SKILL_RANK,
+            locator: skillFile,
+        };
+        const record = { candidate, skillFile, relLabel, resourceBase };
+        candidates.push(candidate);
+        byLocator.set(skillFile, record);
+        byName.set(initial.name, record);
+    }
     return {
         name,
-        list: () => Promise.resolve([candidate]),
-        async get(_candidate) {
-            const raw = await fsPromises.readFile(skillFile, "utf8");
-            const parsed = parseSkillMarkdown(raw);
+        list: () => Promise.resolve([...candidates]),
+        async get(candidate) {
+            const record = byLocator.get(candidate.locator) ?? byName.get(candidate.name);
+            if (!record) {
+                return undefined;
+            }
+            const raw = await fsPromises.readFile(record.skillFile, "utf8");
+            const parsed = parseSkillMarkdown(raw, record.relLabel);
             return {
                 name: parsed.name,
                 description: parsed.description,
                 invocation,
                 provider: name,
                 source: "bundled",
-                resourceBase,
-                path: skillFile,
+                resourceBase: record.resourceBase,
+                path: record.skillFile,
                 content: parsed.content,
             };
         },
