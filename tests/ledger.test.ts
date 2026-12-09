@@ -471,7 +471,12 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   );
   assert.ok(
     ptrWithTools.includes(
-      "Only the top-level coordinator or a solo agent reviews pending entries via `summary` with `include_queue: true`, accepts or dismisses them via `promote`, and promotes finalized skill drafts before committing tool scripts.",
+      'Solo agents commit code first (unless `backfill: true`), call `queue` with existing `id: "P#"` (or `name` if new), `observed`, and `verdict`, then call `promote` with the returned `Q#` directly (no `summary` with `include_queue: true` or manual `.sim/ledger.json` commit needed; `promote` auto-commits it in tracked mode).',
+    ),
+  );
+  assert.ok(
+    ptrWithTools.includes(
+      "Top-level coordinators review worker queues via `summary` with `include_queue: true` before calling `promote`. Only solo agents or top-level coordinators promote finalized skill drafts before committing tool scripts.",
     ),
   );
 
@@ -482,7 +487,7 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.equal(ptrNoTools.includes("skill-drafts"), false);
   assert.ok(
     ptrNoTools.includes(
-      "3. Subagents and workers (including internal coordinators) must not run `promote`, `archive`, or `consolidate`. Only the top-level coordinator or a solo agent reviews pending entries via `summary` with `include_queue: true` and accepts or dismisses them via `promote`.",
+      '3. Subagents and workers (including internal coordinators) must not run `promote`, `archive`, or `consolidate`. Solo agents commit code first (unless `backfill: true`), call `queue` with existing `id: "P#"` (or `name` if new), `observed`, and `verdict`, then call `promote` with the returned `Q#` directly (no `summary` with `include_queue: true` or manual `.sim/ledger.json` commit needed; `promote` auto-commits it in tracked mode). Top-level coordinators review worker queues via `summary` with `include_queue: true` before calling `promote`.',
     ),
   );
   assert.equal(ptrNoTools.includes("`log`"), false);
@@ -515,8 +520,10 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.equal(pulledSmall.includes(CLI_FALLBACK_LINE), false);
   assert.equal(pulledSmall.includes(PULL_RULE), false);
   assert.ok(pulledSmall.includes("1. Treat entries as prior experience, not rigid rules."));
-  assert.ok(pulledSmall.includes("verify they still hold after major refactors or environment changes"));
+  assert.ok(pulledSmall.includes("verify prior claims still hold after major refactors or environment changes"));
+  assert.ok(pulledSmall.includes('Reuse an existing problem by passing `id: "P#"` to `queue`'));
   assert.ok(pulledSmall.includes("6. Use `consolidate` only for a shared verified root cause"));
+  assert.ok(pulledSmall.includes("7. Recording workflow: commit code fixes first"));
   assert.equal(pulledSmall.includes("Weight entries more heavily"), false);
   assert.equal(pulledSmall.includes("promote_skills"), false);
 });

@@ -26,8 +26,10 @@ const CWD_PROP = {
 export const SIM_TOOL_DEFINITIONS = [
     {
         name: "summary",
-        description: "Pull the SIM briefing of accepted problems, switching to a 1-line index when over budget. " +
-            "Call at task start and after compaction. Pending Q# entries are hidden by default; coordinators pass include_queue=true to review them.",
+        description: "Pull the SIM briefing of accepted problems (full attempts when within budget, or a 1-line index when over budget). " +
+            "Call once at task start and after compaction—do not re-call after queueing your own entry or after promote. " +
+            "Pending Q# entries are hidden by default; only coordinators reviewing worker/delayed entries need include_queue=true. " +
+            "For keyword search or full P#/Q# files and details, use find instead.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -40,7 +42,7 @@ export const SIM_TOOL_DEFINITIONS = [
                 },
                 include_queue: {
                     type: "boolean",
-                    description: "Coordinator option: include pending Q# entries awaiting review or feedback.",
+                    description: "Coordinator option: include pending Q# entries from workers or awaiting feedback. Solo agents who just called queue do not need this before promote.",
                 },
             },
             required: ["cwd"],
@@ -48,7 +50,8 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "find",
-        description: "Search accepted SIM problems, or pass id for exact P# or Q# details including attempt history, files, evidence, and lineage.",
+        description: "Search accepted SIM problems (by query, tags, verdicts, or include_archived), or pass id for exact P# or Q# details including full attempt history, files, predicted, evidence, and lineage. " +
+            'When summary already showed expanded entries, call find only for relevant IDs whose files/details you need (batch multiple IDs as "P1,P3"); do not combine id with query, tags, or verdicts.',
         inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -56,20 +59,23 @@ export const SIM_TOOL_DEFINITIONS = [
                 cwd: CWD_PROP,
                 id: {
                     type: "string",
-                    description: 'Exact P# or Q# ID, or comma-separated IDs like "P1,P3", for full details. Cannot combine with query, tags, or verdicts.',
+                    description: 'Exact P# or Q# ID, or comma-separated IDs like "P1,P3", for full details (also resolves archived P#s). Mutually exclusive with query, tags, and verdicts.',
                 },
-                query: { type: "string", description: "Space-separated search terms; all must match." },
+                query: { type: "string", description: "Space-separated search terms; all must match. Cannot combine with id." },
                 tags: {
                     type: "array",
                     items: { type: "string" },
-                    description: "Filter to problems carrying all specified tags, case-insensitive.",
+                    description: "Filter to problems carrying all specified tags, case-insensitive. Cannot combine with id.",
                 },
                 verdicts: {
                     type: "array",
                     items: { type: "string", enum: [...VERDICTS] },
-                    description: "Filter to attempts matching any of these verdicts.",
+                    description: "Filter to attempts matching any of these verdicts. Cannot combine with id.",
                 },
-                include_archived: { type: "boolean", description: "Include archived problems in search results." },
+                include_archived: {
+                    type: "boolean",
+                    description: "Include archived problems in search results (ignored when id is passed).",
+                },
             },
             required: ["cwd"],
         },
@@ -90,20 +96,38 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "queue",
-        description: "Queue a candidate Q# problem fix, failed approach, or experiment for coordinator review or delayed feedback. " +
-            "Omit observed and verdict when awaiting feedback; later accept into .sim/ledger.json or dismiss via promote. Pass either id or name.",
+        description: "Queue a candidate Q# problem fix, failed approach, or experiment into .sim/queue.json (Git-excluded; does not dirty git status). " +
+            "Commit code changes on a linear non-merge commit BEFORE calling queue so it auto-captures base_commit..HEAD (pass backfill=true only for non-code/historical entries). " +
+            "Pass id (existing P#) whenever a problem from summary matches to avoid duplicates, or name for a new problem (never both). " +
+            "Include observed and verdict if already tested locally so promote needs only id; omit both when awaiting delayed feedback.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
             properties: {
                 cwd: CWD_PROP,
-                id: { type: "string", description: "Existing P# problem ID; mutually exclusive with name." },
-                name: { type: "string", description: "Title for a new or normalized-match problem; mutually exclusive with id." },
+                id: {
+                    type: "string",
+                    description: "Existing P# problem ID to append to; reuse when an entry in summary matches. Mutually exclusive with name.",
+                },
+                name: {
+                    type: "string",
+                    description: "Title for a new problem (only when no existing P# matches); mutually exclusive with id.",
+                },
                 what: { type: "string", description: "1-2 sentence summary of what was tried and why." },
                 predicted: { type: "string", description: "Predicted outcome; recommended when awaiting delayed feedback." },
-                observed: { type: "string", description: "Observed outcome if already tested locally." },
-                verdict: { type: "string", enum: [...VERDICTS], description: "Suggested verdict if already tested locally." },
-                reverted: { type: "boolean", description: "Whether changes were reverted." },
+                observed: {
+                    type: "string",
+                    description: "Observed outcome if already tested locally (pass with verdict so promote does not need them repeated).",
+                },
+                verdict: {
+                    type: "string",
+                    enum: [...VERDICTS],
+                    description: "Evaluated verdict if already tested locally (falsified defaults reverted=true).",
+                },
+                reverted: {
+                    type: "boolean",
+                    description: "Whether changes were reverted (defaults to true for falsified, false otherwise).",
+                },
                 files: { type: "array", items: { type: "string" }, description: "Repo-relative modified or inspected file paths." },
                 evidence: {
                     type: "array",
@@ -114,11 +138,11 @@ export const SIM_TOOL_DEFINITIONS = [
                 timestamp: { type: "string", description: "ISO-8601 timestamp." },
                 base_commit: {
                     type: "string",
-                    description: "Base commit for the change range. Auto-chains from the latest pending Q# in this worktree or the fork point; must be a linear non-merge ancestor of tip_commit.",
+                    description: "Base commit for the change range. Omit to auto-chain from the latest pending Q# in this worktree or the fork point; must be a linear non-merge ancestor of tip_commit and cannot combine with backfill.",
                 },
                 tip_commit: {
                     type: "string",
-                    description: "Tip commit for the change range; defaults to HEAD.",
+                    description: "Tip commit for the change range; defaults to HEAD. Cannot combine with backfill.",
                 },
                 backfill: {
                     type: "boolean",
@@ -130,36 +154,50 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "promote",
-        description: "Accept or dismiss queued Q# entries or finalized tool skill drafts. " +
-            "For Q# entries, deterministically lands or drops recorded Git commits and commits .sim/ledger.json in tracked mode.",
+        description: "Accept or dismiss a queued Q# entry or finalized tool skill drafts (solo agents and top-level coordinators only). " +
+            "For Q# entries, deterministically lands or drops recorded Git commits and auto-commits .sim/ledger.json in tracked mode—no manual ledger commit or follow-up git status check is needed. " +
+            "If observed and verdict were already supplied in queue, call promote with only id (no need to re-run summary first). " +
+            "Pass exactly one target: id (Q#), skills=true, or skill (<stem>).",
         inputSchema: {
             type: "object",
             additionalProperties: false,
             properties: {
                 cwd: CWD_PROP,
-                id: { type: "string", description: "Q# entry ID to accept into .sim/ledger.json or dismiss." },
-                skills: { type: "boolean", description: "Promote all valid finalized drafts in .sim/skill-drafts/." },
-                skill: { type: "string", description: "Single skill draft stem to promote, or delete when dismiss is true." },
-                dismiss: { type: "boolean", description: "Dismiss the specified Q# entry or skill draft instead of promoting." },
+                id: {
+                    type: "string",
+                    description: "Q# entry ID to accept into .sim/ledger.json or dismiss; mutually exclusive with skills and skill.",
+                },
+                skills: {
+                    type: "boolean",
+                    description: "Promote all valid finalized drafts in .sim/skill-drafts/; mutually exclusive with id, skill, and dismiss.",
+                },
+                skill: {
+                    type: "string",
+                    description: "Single skill draft stem to promote, or delete when dismiss is true; mutually exclusive with id and skills.",
+                },
+                dismiss: {
+                    type: "boolean",
+                    description: "Dismiss the specified Q# entry or single skill draft instead of promoting (cannot combine with skills=true).",
+                },
                 continue: {
                     type: "boolean",
-                    description: "Resume an in-progress cherry-pick, rebase, or revert conflict after resolving and staging files with git add.",
+                    description: "Resume an in-progress cherry-pick, rebase, or revert conflict after resolving and staging files with git add. Q# only; cannot combine with skills, skill, or on_pushed.",
                 },
                 on_pushed: {
                     type: "string",
                     enum: [...ON_PUSHED_MODES],
                     description: "How to drop Q# commits already pushed to @{upstream}: 'revert' adds a revert commit; 'rewrite' resets or rebases local history and requires force-push.",
                 },
-                problem_id: { type: "string", description: "Override target P# problem ID." },
-                name: { type: "string", description: "Override problem title." },
+                problem_id: { type: "string", description: "Override target P# problem ID; mutually exclusive with name." },
+                name: { type: "string", description: "Override problem title; mutually exclusive with problem_id." },
                 observed: {
                     type: "string",
-                    description: "Self-contained observed outcome without transient Q# references; required when promoting an awaiting-feedback Q#.",
+                    description: "Self-contained observed outcome without transient Q# references; omit if already supplied in queue, required for awaiting-feedback Q#.",
                 },
                 verdict: {
                     type: "string",
                     enum: [...VERDICTS],
-                    description: "Final evaluated verdict; required when promoting an awaiting-feedback Q#.",
+                    description: "Final evaluated verdict; omit if already supplied in queue, required for awaiting-feedback Q#.",
                 },
                 reverted: { type: "boolean", description: "Override reverted flag." },
                 tags: { type: "array", items: { type: "string" }, description: "Extra tags to append." },

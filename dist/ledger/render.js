@@ -13,11 +13,12 @@ export const DEFAULT_QUEUE_RULE = "Queue problems with non-obvious root causes a
 export const SUMMARY_RULES = [
     "How to use these entries:",
     "1. Treat entries as prior experience, not rigid rules.",
-    "2. Check an entry's files and evidence via `find` by ID before relying on or overriding it, and verify they still hold after major refactors or environment changes.",
-    "3. Start from an existing problem when it explains the current failure; open a new problem only when existing entries do not.",
+    "2. Expanded entries already show each attempt's `what`, `observed`, and `evidence`; call `find` by ID only for relevant entries when you need their full `files`, `predicted`, or details (or from a 1-line index), and verify prior claims still hold after major refactors or environment changes.",
+    "3. Reuse an existing problem by passing `id: \"P#\"` to `queue` whenever it explains the current failure; open a new problem via `name` only when no existing entry applies (avoid duplicates).",
     "4. Revisit a `falsified` approach only when new evidence, code changes, or context justify it.",
-    "5. Revise, replace, or override a `fixed` solution when new evidence warrants it, and record the new outcome.",
+    "5. Revise, replace, or override a `fixed` solution when new evidence warrants it, and record the new outcome against the same `P#`.",
     "6. Use `consolidate` only for a shared verified root cause or drifted framing, not broad categories; use `archive` only when a problem is obsolete, not merely because it is `fixed`.",
+    "7. Recording workflow: commit code fixes first (unless using `backfill: true`), then call `queue` with `id: \"P#\"` (or `name` if new), `what`, `observed`, and `verdict`. Solo agents immediately call `promote` on the returned `Q#` (no need to re-run `summary` with `include_queue: true`, re-pass `observed`/`verdict`, or manually commit `.sim/ledger.json`—`promote` auto-commits it in tracked mode). Subagents stop after `queue` and let the top-level coordinator review via `summary` with `include_queue: true` and `promote`.",
 ];
 export function verdictCounts(problem) {
     const counts = {
@@ -88,13 +89,13 @@ function buildPointerRules(cfg) {
             PULL_RULE,
             formatQueueRule(cfg),
             `3. Check existing skills and \`${td}/\` before writing a helper script. Draft new or updated tool skills in \`.sim/skill-drafts/<stem>.md\` with \`name\` and \`description\` frontmatter matching the script stem or tool dir name.`,
-            `4. Subagents and workers (including internal coordinators) must not edit \`${sd}/\` or run \`promote\`, \`archive\`, or \`consolidate\`. Only the top-level coordinator or a solo agent reviews pending entries via \`summary\` with \`include_queue: true\`, accepts or dismisses them via \`promote\`, and promotes finalized skill drafts before committing tool scripts.`,
+            `4. Subagents and workers (including internal coordinators) must not edit \`${sd}/\` or run \`promote\`, \`archive\`, or \`consolidate\`. Solo agents commit code first (unless \`backfill: true\`), call \`queue\` with existing \`id: "P#"\` (or \`name\` if new), \`observed\`, and \`verdict\`, then call \`promote\` with the returned \`Q#\` directly (no \`summary\` with \`include_queue: true\` or manual \`.sim/ledger.json\` commit needed; \`promote\` auto-commits it in tracked mode). Top-level coordinators review worker queues via \`summary\` with \`include_queue: true\` before calling \`promote\`. Only solo agents or top-level coordinators promote finalized skill drafts before committing tool scripts.`,
         ];
     }
     return [
         PULL_RULE,
         formatQueueRule(cfg),
-        "3. Subagents and workers (including internal coordinators) must not run `promote`, `archive`, or `consolidate`. Only the top-level coordinator or a solo agent reviews pending entries via `summary` with `include_queue: true` and accepts or dismisses them via `promote`.",
+        `3. Subagents and workers (including internal coordinators) must not run \`promote\`, \`archive\`, or \`consolidate\`. Solo agents commit code first (unless \`backfill: true\`), call \`queue\` with existing \`id: "P#"\` (or \`name\` if new), \`observed\`, and \`verdict\`, then call \`promote\` with the returned \`Q#\` directly (no \`summary\` with \`include_queue: true\` or manual \`.sim/ledger.json\` commit needed; \`promote\` auto-commits it in tracked mode). Top-level coordinators review worker queues via \`summary\` with \`include_queue: true\` before calling \`promote\`.`,
     ];
 }
 export function renderStaticPointer(cfg) {
