@@ -1,7 +1,7 @@
 {
   "version": 1,
   "project": "sim-harness",
-  "next_id": 5,
+  "next_id": 6,
   "problems": [
     {
       "id": "P1",
@@ -175,7 +175,6 @@
         {
           "attempt": 2,
           "what": "Excluded transient .sim/queue.json and .sim/.lock in .git/info/exclude under tracked mode, clarified AGENTS.md to forbid subagents and internal coordinators from promoting, and aligned rules/subagents.md handoff and completion review.",
-          "predicted": "Subagents running sim queue in tracked repos keep git status clean (eliminating dirty-tree escalation to sim promote), while clarified AGENTS.md and rules/subagents.md prevent /teamwork or /boost internal coordinators from self-promoting.",
           "observed": "Fixes the dirty git-status trigger (.sim/queue.json and .sim/.lock excluded in .git/info/exclude) and clarifies internal-coordinator limits in AGENTS.md and rules/subagents.md without adding env-var surface; 63/63 tests pass.",
           "verdict": "fixed",
           "reverted": false,
@@ -192,7 +191,53 @@
           "evidence": [],
           "harness": "",
           "model": "",
-          "timestamp": "2026-12-09T03:50:18Z"
+          "timestamp": "2026-12-09T03:50:18Z",
+          "predicted": "Subagents running sim queue in tracked repos keep git status clean (eliminating dirty-tree escalation to sim promote), while clarified AGENTS.md and rules/subagents.md prevent /teamwork or /boost internal coordinators from self-promoting."
+        }
+      ]
+    },
+    {
+      "id": "P5",
+      "name": "Reusable mock-E2E + 3-worktree proposer/selector workflow",
+      "archived": false,
+      "tags": [
+        "workflow",
+        "propose",
+        "harness-agnostic"
+      ],
+      "opened_at": "2026-12-09T04:44:27Z",
+      "updated_at": "2026-12-09T04:44:27Z",
+      "attempts": [
+        {
+          "attempt": 1,
+          "what": "Added 9th tool propose (MCP/DSH/CLI) for linked-worktree prepare/status/cleanup with anti-recursion & symlinked node_modules guards, transient .sim/proposals.json in .git/info/exclude, DSH multi-skill discovery, and slim /sim-propose skill.",
+          "observed": "Selected deterministic propose tool (prepare/status/cleanup across MCP, DSH, and CLI) plus slim bundled /sim-propose skill and dynamic multi-skill DSH discovery over prose-only skill and config-scaffolded AGENTS.md alternatives. Verified 67/67 tests passing, agy plugin validate clean (2 skills, 1 rule, 1 MCP server), DSH apply() clean (9 tools, 2 skills), and live prepare/status/cleanup E2E against /tmp/sim-rsi-e2e with clean git status.",
+          "verdict": "fixed",
+          "reverted": false,
+          "files": [
+            "src/proposals.ts",
+            "src/git/propose.ts",
+            "src/app/propose.ts",
+            "src/sync/vcs.ts",
+            "src/mcp/schemas.ts",
+            "src/mcp/execute.ts",
+            "src/dsh.ts",
+            "src/cli/commands.ts",
+            "src/cli/help.ts",
+            "src/index.ts",
+            "skills/sim-propose/SKILL.md",
+            "plugin.json",
+            "README.md",
+            "DESIGN.md",
+            "tests/propose.test.ts",
+            "tests/packaging.test.ts",
+            "tests/mcp.test.ts",
+            "tests/sync.test.ts"
+          ],
+          "evidence": [],
+          "harness": "",
+          "model": "",
+          "timestamp": "2026-12-09T04:44:27Z"
         }
       ]
     }
