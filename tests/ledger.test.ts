@@ -485,10 +485,14 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
     ),
   );
   assert.ok(ptrWithTools.includes("`.agents/skills/`"));
-  assert.ok(ptrWithTools.includes("Workers must not edit `.agents/skills/` or run `promote`, `archive`, or `consolidate`"));
   assert.ok(
     ptrWithTools.includes(
-      "Coordinators and solo agents review pending entries via `summary` with `include_queue: true`, accept or dismiss them via `promote`, and promote finalized skill drafts before committing tool scripts.",
+      "Subagents and workers (including internal coordinators) must not edit `.agents/skills/` or run `promote`, `archive`, or `consolidate`",
+    ),
+  );
+  assert.ok(
+    ptrWithTools.includes(
+      "Only the top-level coordinator or a solo agent reviews pending entries via `summary` with `include_queue: true`, accepts or dismisses them via `promote`, and promotes finalized skill drafts before committing tool scripts.",
     ),
   );
 
@@ -497,7 +501,11 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.ok(ptrNoTools.startsWith(BRIEFING_TITLE + "\n\n" + CLI_FALLBACK_LINE + "\n" + PULL_RULE));
   assert.equal(ptrNoTools.includes("`tools/`"), false);
   assert.equal(ptrNoTools.includes("skill-drafts"), false);
-  assert.ok(ptrNoTools.includes("accept or dismiss them via `promote`"));
+  assert.ok(
+    ptrNoTools.includes(
+      "3. Subagents and workers (including internal coordinators) must not run `promote`, `archive`, or `consolidate`. Only the top-level coordinator or a solo agent reviews pending entries via `summary` with `include_queue: true` and accepts or dismisses them via `promote`.",
+    ),
+  );
   assert.equal(ptrNoTools.includes("`log`"), false);
 
   // Custom queue_rule replaces instruction 2 in its entirety while preserving instruction 3 (skill drafts)

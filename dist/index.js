@@ -13,7 +13,7 @@ export { canonicalId, findByName, getProblem, idNum, LEDGER_FILE, ledgerPath, lo
 export { archiveProblem, consolidateProblems, find, logAttempt, REQUIRED_TEXT_FIELDS, setArchived, unarchiveProblem, } from "./ledger/ops.js";
 export { BRIEFING_TITLE, CLI_FALLBACK_LINE, DEFAULT_QUEUE_RULE, EXPANDED_HEADING, headerBracket, INDEX_HEADING, PULL_RULE, renderExpanded, renderFind, renderIndex, renderShow, renderStaticPointer, renderSummary, SUMMARY_RULES, SUMMARY_TITLE, verdictCounts, } from "./ledger/render.js";
 export { applyFenced, CHARS_PER_TOKEN, CONTEXT_TOKEN_LIMIT, contextWarnings, END, extractBlock, renderBlock, START, syncAll, syncTarget, TRUNCATE_BYTES, } from "./sync/fenced-sync.js";
-export { configureVcs, EXCLUDE_COMMENT, EXCLUDE_LINE, gitExcludePath } from "./sync/vcs.js";
+export { configureVcs, EXCLUDE_COMMENT, EXCLUDE_LINE, gitExcludePath, TRANSIENT_EXCLUDE_COMMENT, TRANSIENT_EXCLUDE_LINES, } from "./sync/vcs.js";
 export { applyPreCommitHook, HOOK_END, HOOK_START, installGitHook, renderPreCommitBlock, } from "./sync/hook.js";
 export { ToolReport, } from "./tool-gate/types.js";
 export { parseFrontmatter, validateSkill } from "./tool-gate/frontmatter.js";

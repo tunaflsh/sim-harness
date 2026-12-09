@@ -88,13 +88,13 @@ function buildPointerRules(cfg) {
             PULL_RULE,
             formatQueueRule(cfg),
             `3. Check existing skills and \`${td}/\` before writing a helper script. Draft new or updated tool skills in \`.sim/skill-drafts/<stem>.md\` with \`name\` and \`description\` frontmatter matching the script stem or tool dir name.`,
-            `4. Workers must not edit \`${sd}/\` or run \`promote\`, \`archive\`, or \`consolidate\`. Coordinators and solo agents review pending entries via \`summary\` with \`include_queue: true\`, accept or dismiss them via \`promote\`, and promote finalized skill drafts before committing tool scripts.`,
+            `4. Subagents and workers (including internal coordinators) must not edit \`${sd}/\` or run \`promote\`, \`archive\`, or \`consolidate\`. Only the top-level coordinator or a solo agent reviews pending entries via \`summary\` with \`include_queue: true\`, accepts or dismisses them via \`promote\`, and promotes finalized skill drafts before committing tool scripts.`,
         ];
     }
     return [
         PULL_RULE,
         formatQueueRule(cfg),
-        "3. Workers must not run `promote`, `archive`, or `consolidate`. Coordinators and solo agents review pending entries via `summary` with `include_queue: true` and accept or dismiss them via `promote`.",
+        "3. Subagents and workers (including internal coordinators) must not run `promote`, `archive`, or `consolidate`. Only the top-level coordinator or a solo agent reviews pending entries via `summary` with `include_queue: true` and accepts or dismisses them via `promote`.",
     ];
 }
 export function renderStaticPointer(cfg) {

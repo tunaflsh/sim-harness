@@ -90,7 +90,14 @@ export {
   syncTarget,
   TRUNCATE_BYTES,
 } from "./sync/fenced-sync.js";
-export { configureVcs, EXCLUDE_COMMENT, EXCLUDE_LINE, gitExcludePath } from "./sync/vcs.js";
+export {
+  configureVcs,
+  EXCLUDE_COMMENT,
+  EXCLUDE_LINE,
+  gitExcludePath,
+  TRANSIENT_EXCLUDE_COMMENT,
+  TRANSIENT_EXCLUDE_LINES,
+} from "./sync/vcs.js";
 export {
   applyPreCommitHook,
   HOOK_END,

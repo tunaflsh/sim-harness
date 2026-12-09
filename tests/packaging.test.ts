@@ -67,7 +67,13 @@ test("root package.json has zero runtime deps, sim bin, mcp_config.json in files
   assert.ok(Array.isArray(files) && files.includes("rules"), 'package.json "files" must include rules');
   const rulePath = path.join(REPO, "rules", "subagents.md");
   assert.ok(fs.existsSync(rulePath), "rules/subagents.md must exist");
-  assert.match(fs.readFileSync(rulePath, "utf8"), /trigger:\s*model_decision/);
+  const ruleText = fs.readFileSync(rulePath, "utf8");
+  assert.match(ruleText, /trigger:\s*model_decision/);
+  assert.ok(ruleText.includes("internal coordinators"));
+  assert.ok(ruleText.includes("`promote`, `archive`, or `consolidate`"));
+  assert.ok(ruleText.includes("<skills_dir>/"));
+  assert.ok(ruleText.includes("`include_queue: true`"));
+  assert.ok(ruleText.includes("`EnableMCPTools: true`"));
 
   const dsh = pkg.dsh as { bundle?: { patch?: string }; skills?: unknown } | undefined;
   assert.equal(dsh?.bundle?.patch, "./cordis.patch.yml");

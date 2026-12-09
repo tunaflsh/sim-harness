@@ -18,7 +18,13 @@ import {
   TRUNCATE_BYTES,
 } from "../src/sync/fenced-sync.js";
 import { applyPreCommitHook, HOOK_END, HOOK_START, installGitHook, renderPreCommitBlock } from "../src/sync/hook.js";
-import { configureVcs } from "../src/sync/vcs.js";
+import {
+  configureVcs,
+  EXCLUDE_COMMENT,
+  EXCLUDE_LINE,
+  TRANSIENT_EXCLUDE_COMMENT,
+  TRANSIENT_EXCLUDE_LINES,
+} from "../src/sync/vcs.js";
 import {
   assertOk,
   CLI_DIST,
@@ -227,7 +233,7 @@ test("contextWarnings checks UTF-8 bytes, peer instruction files + configured ta
 
 // --------------------------------------------------------------------------- VCS mode
 
-test("local VCS mode excludes .sim/ idempotently without touching .gitignore, and tracked restores it", (t) => {
+test("VCS modes manage .git/info/exclude idempotently without touching .gitignore (local, tracked, user .sim/, monorepo)", (t) => {
   if (!gitAvailable()) {
     t.skip("git not installed");
     return;
@@ -247,13 +253,104 @@ test("local VCS mode excludes .sim/ idempotently without touching .gitignore, an
     fs
       .readFileSync(excludePath, "utf8")
       .split("\n")
-      .filter((l) => l === ".sim/").length,
+      .filter((l) => l === EXCLUDE_LINE).length,
     1,
   );
 
+  // Switching to tracked removes .sim/ and idempotently excludes transient SIM runtime state
   const rem = configureVcs(dir, "tracked");
   assert.ok(rem.some((m) => m.includes("removed")));
-  assert.equal(fs.readFileSync(excludePath, "utf8").includes(".sim/"), false);
+  assert.ok(rem.some((m) => m.includes(".sim/queue.json") && m.includes(".sim/.lock")));
+  assert.deepEqual(configureVcs(dir, "tracked"), []);
+  const trackedExclude = fs.readFileSync(excludePath, "utf8");
+  assert.equal(trackedExclude.split("\n").includes(EXCLUDE_LINE), false);
+  assert.equal(trackedExclude.includes(EXCLUDE_COMMENT), false);
+  assert.ok(trackedExclude.includes(TRANSIENT_EXCLUDE_COMMENT));
+  for (const line of TRANSIENT_EXCLUDE_LINES) {
+    assert.equal(
+      trackedExclude.split("\n").filter((l) => l === line).length,
+      1,
+      `expected single ${line} entry in .git/info/exclude`,
+    );
+  }
+  assert.equal(fs.readFileSync(path.join(dir, ".gitignore"), "utf8"), "build/\n");
+
+  // Switching back to local removes the transient block and restores .sim/ idempotently
+  const backLocal = configureVcs(dir, "local");
+  assert.ok(backLocal.some((m) => m.includes("added .sim/")));
+  assert.deepEqual(configureVcs(dir, "local"), []);
+  const localExclude = fs.readFileSync(excludePath, "utf8");
+  assert.ok(localExclude.split("\n").includes(EXCLUDE_LINE));
+  assert.equal(localExclude.includes(TRANSIENT_EXCLUDE_COMMENT), false);
+  for (const line of TRANSIENT_EXCLUDE_LINES) {
+    assert.equal(localExclude.includes(line), false);
+  }
+
+  // Monorepo subdir prefixes transient exclude paths relative to git toplevel
+  const sub = path.join(dir, "packages", "app");
+  fs.mkdirSync(sub, { recursive: true });
+  configureVcs(dir, "tracked");
+  const subMsgs = configureVcs(sub, "tracked");
+  assert.ok(subMsgs.some((m) => m.includes("packages/app/.sim/queue.json")));
+  assert.deepEqual(configureVcs(sub, "tracked"), []);
+  const monorepoExclude = fs.readFileSync(excludePath, "utf8");
+  assert.ok(monorepoExclude.split("\n").includes("packages/app/.sim/queue.json"));
+  assert.ok(monorepoExclude.split("\n").includes("packages/app/.sim/.lock"));
+  assert.ok(monorepoExclude.split("\n").includes(".sim/queue.json"));
+
+  // User-written .sim/ entry is left untouched in tracked mode without warning-free clobbering
+  fs.writeFileSync(excludePath, ".sim/\n", "utf8");
+  const userMsgs = configureVcs(dir, "tracked");
+  assert.ok(userMsgs.some((m) => m.includes("not added by sim-harness")));
+  assert.equal(fs.readFileSync(excludePath, "utf8"), ".sim/\n");
+});
+
+test("tracked mode keeps git status clean after sim queue while tracking .sim/config.json and .sim/ledger.json", (t) => {
+  if (!gitAvailable()) {
+    t.skip("git not installed");
+    return;
+  }
+  const dir = makeTempDir();
+  t.after(() => rmDir(dir));
+  copyToyProject(dir, true);
+
+  assertOk(runCliSync(dir, ["init"]));
+  const addRes = spawnSync("git", ["add", "-A"], { cwd: dir, encoding: "utf8" });
+  assert.equal(addRes.status, 0, addRes.stderr);
+  const commitRes = spawnSync("git", ["commit", "-m", "chore: init sim"], { cwd: dir, encoding: "utf8" });
+  assert.equal(commitRes.status, 0, commitRes.stderr);
+
+  // Confirm .sim/config.json and .sim/ledger.json are tracked, while .sim/.lock is excluded
+  const trackedFiles = spawnSync("git", ["ls-files", "--", ".sim"], { cwd: dir, encoding: "utf8" }).stdout.trim().split("\n");
+  assert.deepEqual(trackedFiles.sort(), [".sim/config.json", ".sim/ledger.json"]);
+
+  // Make a clean code commit and queue it via CLI; .sim/queue.json exists on disk but git status stays clean
+  fs.writeFileSync(path.join(dir, "app.txt"), "fixed\n", "utf8");
+  spawnSync("git", ["add", "app.txt"], { cwd: dir, encoding: "utf8" });
+  assert.equal(spawnSync("git", ["commit", "-m", "fix: app"], { cwd: dir, encoding: "utf8" }).status, 0);
+
+  assertOk(
+    runCliSync(dir, [
+      "queue",
+      "--name",
+      "Dirty queue regression",
+      "--what",
+      "Queued fix in tracked mode",
+      "--predicted",
+      "Working tree remains clean",
+    ]),
+  );
+
+  assert.equal(fs.existsSync(path.join(dir, ".sim", "queue.json")), true);
+  const status = spawnSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" });
+  assert.equal(status.status, 0, status.stderr);
+  assert.equal(status.stdout.trim(), "", `expected clean git status after sim queue, got:\n${status.stdout}`);
+
+  // Whereas tracked .sim/ledger.json still shows up in git status if edited
+  const ledgerFile = path.join(dir, ".sim", "ledger.json");
+  fs.writeFileSync(ledgerFile, fs.readFileSync(ledgerFile, "utf8") + "\n", "utf8");
+  const ledgerStatus = spawnSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" });
+  assert.equal(ledgerStatus.stdout.trim(), "M .sim/ledger.json");
 });
 
 // --------------------------------------------------------------------------- install-git-hook
