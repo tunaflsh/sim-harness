@@ -154,12 +154,11 @@
         "rules"
       ],
       "opened_at": "2026-12-09T03:27:16Z",
-      "updated_at": "2026-12-09T03:27:16Z",
+      "updated_at": "2026-12-09T03:50:18Z",
       "attempts": [
         {
           "attempt": 1,
           "what": "Added bundled conditional rule rules/subagents.md (trigger: model_decision) so the parent agent owns the SIM boundary for /teamwork and /boost and passes EnableMCPTools: true on define_subagent.",
-          "predicted": "When invoking /teamwork, /boost, or define_subagent in a SIM-enabled repo, the parent agent activates rules/subagents.md, calls summary and passes relevant P# context, requires clean linear commits, and queues/promotes qualifying outcomes afterward.",
           "observed": "Live agy /teamwork E2E in /tmp/sim-agy-e2e confirmed rules/subagents.md activated immediately, parent called summary+find(P1) and passed P1 + linear-commit constraint to /teamwork, and math.js was fixed cleanly (2/2 tests). However, /teamwork itself ran sim queue + sim promote via CLI (bypassing the worker boundary) to keep working tree clean after being told no uncommitted edits.",
           "verdict": "partial",
           "reverted": false,
@@ -170,7 +169,30 @@
           "evidence": [],
           "harness": "",
           "model": "",
-          "timestamp": "2026-12-09T03:27:16Z"
+          "timestamp": "2026-12-09T03:27:16Z",
+          "predicted": "When invoking /teamwork, /boost, or define_subagent in a SIM-enabled repo, the parent agent activates rules/subagents.md, calls summary and passes relevant P# context, requires clean linear commits, and queues/promotes qualifying outcomes afterward."
+        },
+        {
+          "attempt": 2,
+          "what": "Excluded transient .sim/queue.json and .sim/.lock in .git/info/exclude under tracked mode, clarified AGENTS.md to forbid subagents and internal coordinators from promoting, and aligned rules/subagents.md handoff and completion review.",
+          "predicted": "Subagents running sim queue in tracked repos keep git status clean (eliminating dirty-tree escalation to sim promote), while clarified AGENTS.md and rules/subagents.md prevent /teamwork or /boost internal coordinators from self-promoting.",
+          "observed": "Selected over rule-only Q1 and env-guard Q2: fixes the dirty git-status trigger (.sim/queue.json & .sim/.lock excluded in .git/info/exclude) and clarifies internal-coordinator limits in AGENTS.md + rules/subagents.md; 63/63 tests pass.",
+          "verdict": "fixed",
+          "reverted": false,
+          "files": [
+            "src/sync/vcs.ts",
+            "src/index.ts",
+            "src/ledger/render.ts",
+            "AGENTS.md",
+            "rules/subagents.md",
+            "tests/sync.test.ts",
+            "tests/ledger.test.ts",
+            "tests/packaging.test.ts"
+          ],
+          "evidence": [],
+          "harness": "",
+          "model": "",
+          "timestamp": "2026-12-09T03:50:18Z"
         }
       ]
     }
