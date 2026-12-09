@@ -1,6 +1,6 @@
 export declare const PROPOSALS_FILE = "proposals.json";
 export declare const PROPOSALS_VERSION = 1;
-export declare const PROPOSE_ACTIONS: readonly ["prepare", "status", "cleanup"];
+export declare const PROPOSE_ACTIONS: readonly ["prepare", "status", "select", "cleanup"];
 export type ProposeAction = (typeof PROPOSE_ACTIONS)[number];
 export declare const MIN_PROPOSE_COUNT = 2;
 export declare const MAX_PROPOSE_COUNT = 5;
@@ -15,6 +15,9 @@ export interface ProposalBatch {
     slug: string;
     base_commit: string;
     created_at: string;
+    goal?: string;
+    criteria?: string[];
+    baseline?: string;
     eval_cmd?: string;
     setup_cmd?: string;
     slots: ProposalSlot[];

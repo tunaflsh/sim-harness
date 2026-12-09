@@ -216,7 +216,7 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "propose",
     description:
-      "Manage parallel linked-worktree proposal batches: prepare isolated worktrees, inspect Selector readiness against pending Q# entries, or clean up orphaned worktrees and finished batches.",
+      "Manage parallel linked-worktree proposal batches: prepare isolated worktrees with locked acceptance criteria, inspect readiness against pending Q# entries, pull a deterministic slim Selector brief, or clean up orphaned worktrees and finished batches.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -225,7 +225,7 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         action: {
           type: "string",
           enum: [...PROPOSE_ACTIONS],
-          description: 'Lifecycle action: "prepare" (default), "status", or "cleanup".',
+          description: 'Lifecycle action: "prepare" (default), "status", "select", or "cleanup".',
         },
         count: {
           type: "integer",
@@ -239,6 +239,19 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           type: "string",
           description: "For prepare: parent directory outside the Git repository for created worktrees.",
         },
+        goal: {
+          type: "string",
+          description: "For prepare: problem statement or target goal locked on the batch for workers and Selector.",
+        },
+        criteria: {
+          type: "array",
+          items: { type: "string" },
+          description: "For prepare: locked acceptance criteria evaluated by the Selector without post-hoc drift.",
+        },
+        baseline: {
+          type: "string",
+          description: "For prepare: concise baseline failure observed on base_commit before branching.",
+        },
         eval_cmd: {
           type: "string",
           description: "For prepare: verification command recorded on the batch for workers and Selector.",
@@ -249,7 +262,7 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         },
         batch_id: {
           type: "string",
-          description: "For status or cleanup: target proposal batch ID such as B1.",
+          description: "For status, select, or cleanup: target proposal batch ID such as B1.",
         },
         force: {
           type: "boolean",

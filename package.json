@@ -20,6 +20,7 @@
   "files": [
     "dist",
     "skills",
+    "agents",
     "rules",
     "plugin.json",
     "mcp_config.json",

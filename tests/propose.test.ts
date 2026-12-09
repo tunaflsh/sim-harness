@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 
 import { executeSimTool } from "../src/mcp.js";
+import type { ProposeSelectBrief } from "../src/app/propose.js";
 import { proposalsPath, type ProposalBatch } from "../src/proposals.js";
 import type { ProposalBatchStatus } from "../src/git/propose.js";
 import {
@@ -352,4 +353,113 @@ test("end-to-end 3-worktree propose -> queue -> promote winner + dismiss loser -
   const statusAfter = await executeSimTool("propose", { cwd: repo, action: "status" });
   assert.equal(Boolean(statusAfter.isError), false);
   assert.ok(statusAfter.text.includes("No active proposal batches."));
+});
+
+test("propose select pulls locked goal/criteria/baseline, Q# metadata, diff_stat, and unqueued slots via MCP & CLI", async (t) => {
+  if (!gitAvailable()) {
+    t.skip("git not installed");
+    return;
+  }
+  const repo = setupInitializedGitRepo();
+  const baseDir = makeTempDir("sim-propose-select-");
+  t.after(() => {
+    rmDir(baseDir);
+    rmDir(repo);
+  });
+
+  // 1. No active batches fails cleanly
+  const emptySelect = await executeSimTool("propose", { cwd: repo, action: "select" });
+  assert.equal(emptySelect.isError, true);
+  assert.match(emptySelect.text, /no active proposal batches/);
+
+  // 2. Prepare batch via CLI with locked goal, repeatable criteria, baseline, and eval-cmd
+  const prepCli = assertOk(
+    runCliSync(repo, [
+      "propose",
+      "prepare",
+      "--count",
+      "2",
+      "--slug",
+      "sel",
+      "--base-dir",
+      baseDir,
+      "--goal",
+      "Fix cache eviction bug",
+      "--criteria",
+      "Evicts least-recently-used key on overflow",
+      "--criterion",
+      "Zero external runtime dependencies",
+      "--baseline",
+      "2/2 cache tests fail on HEAD",
+      "--eval-cmd",
+      "node --test",
+    ]),
+  );
+  assert.ok(prepCli.stdout.includes("- goal: Fix cache eviction bug"));
+  assert.ok(prepCli.stdout.includes("- baseline: 2/2 cache tests fail on HEAD"));
+  assert.ok(prepCli.stdout.includes("### Locked Acceptance Criteria"));
+  assert.ok(prepCli.stdout.includes("- Evicts least-recently-used key on overflow"));
+  assert.ok(prepCli.stdout.includes("- Zero external runtime dependencies"));
+
+  // 3. Before any worker queues, select rejects clearly and rejects prepare-only/force flags
+  const noCandRes = await executeSimTool("propose", { cwd: repo, action: "select" });
+  assert.equal(noCandRes.isError, true);
+  assert.match(noCandRes.text, /no queued candidates ready/);
+
+  const badFlagMcp = await executeSimTool("propose", { cwd: repo, action: "select", goal: "drift" });
+  assert.equal(badFlagMcp.isError, true);
+  assert.match(badFlagMcp.text, /cannot pass goal with action 'select'/);
+
+  const badForceCli = runCliSync(repo, ["propose", "select", "--force"]);
+  assert.equal(badForceCli.status, 2);
+  assert.match(badForceCli.stderr, /cannot pass --force/);
+
+  // 4. Worker 1 commits & queues; Worker 2 stays unqueued
+  const store = JSON.parse(fs.readFileSync(proposalsPath(repo), "utf8")) as { batches: ProposalBatch[] };
+  const [s1, s2] = store.batches[0].slots;
+  fs.writeFileSync(path.join(s1.worktree, "src", "app.py"), "print('lru-solution')\n", "utf8");
+  git(s1.worktree, ["add", "src/app.py"]);
+  git(s1.worktree, ["commit", "--no-gpg-sign", "-m", "fix: implement LRU cache"]);
+  const q1 = await executeSimTool("queue", {
+    cwd: s1.worktree,
+    name: "Cache eviction bug",
+    what: "Implemented Map insertion-order LRU in src/app.py",
+    predicted: "Passes all cache eviction tests",
+    files: ["src/app.py"],
+  });
+  assert.equal(Boolean(q1.isError), false, q1.text);
+
+  // 5. Selector pulls deterministic brief via MCP (JSON + Markdown) and CLI (implicit single batch)
+  const selectJson = await executeSimTool("propose", { cwd: repo, action: "select", json: true });
+  assert.equal(Boolean(selectJson.isError), false, selectJson.text);
+  const { brief } = JSON.parse(selectJson.text) as { brief: ProposeSelectBrief };
+  assert.equal(brief.batch_id, "B1");
+  assert.equal(brief.goal, "Fix cache eviction bug");
+  assert.deepEqual(brief.criteria, [
+    "Evicts least-recently-used key on overflow",
+    "Zero external runtime dependencies",
+  ]);
+  assert.equal(brief.baseline, "2/2 cache tests fail on HEAD");
+  assert.equal(brief.eval_cmd, "node --test");
+  assert.equal(brief.candidates.length, 1);
+  assert.equal(brief.candidates[0].id, "Q1");
+  assert.equal(brief.candidates[0].slot, 1);
+  assert.equal(brief.candidates[0].ready, true);
+  assert.ok(brief.candidates[0].diff_stat.includes("src/app.py"));
+  assert.equal(brief.unqueued_slots.length, 1);
+  assert.equal(brief.unqueued_slots[0].index, 2);
+  assert.equal(brief.unqueued_slots[0].branch, s2.branch);
+
+  const selectCli = assertOk(runCliSync(repo, ["propose", "select", "--batch", "B1"]));
+  assert.ok(selectCli.stdout.includes("## SIM Selector Brief (B1)"));
+  assert.ok(selectCli.stdout.includes("Fix cache eviction bug"));
+  assert.ok(selectCli.stdout.includes("Evicts least-recently-used key on overflow"));
+  assert.ok(selectCli.stdout.includes("Call `summary`"));
+  assert.ok(selectCli.stdout.includes("#### Q1 (slot 1 | ready)"));
+  assert.ok(selectCli.stdout.includes("src/app.py"));
+  assert.ok(selectCli.stdout.includes("### Unqueued Slots"));
+
+  // 6. Clean up forced so temp repo exits cleanly
+  const cleanRes = await executeSimTool("propose", { cwd: repo, action: "cleanup", batch_id: "B1", force: true });
+  assert.equal(Boolean(cleanRes.isError), false, cleanRes.text);
 });

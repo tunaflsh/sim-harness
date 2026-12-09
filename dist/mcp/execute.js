@@ -1,6 +1,6 @@
 import { executeInit } from "../app/init.js";
 import { executeArchive, executeConsolidate } from "../app/ledger-ops.js";
-import { executeProposeCleanup, executeProposePrepare, executeProposeStatus } from "../app/propose.js";
+import { executeProposeCleanup, executeProposePrepare, executeProposeSelect, executeProposeStatus } from "../app/propose.js";
 import { executeCheckTools, executeFind, executeSummary } from "../app/query.js";
 import { executeDismissSkill, executePromoteAccept, executePromoteContinue, executePromoteDismiss, executePromoteSkills, executeQueue, } from "../app/queue-promote.js";
 import { CONFIG_FILE, SIM_DIR, TOOL_GATE_MODES, VCS_MODES, } from "../config.js";
@@ -260,6 +260,9 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const count = optInt(rawArgs, "count");
                 const slug = optNonEmptyString(rawArgs, "slug");
                 const baseDir = optNonEmptyString(rawArgs, "base_dir");
+                const goal = optString(rawArgs, "goal");
+                const criteria = optStringArray(rawArgs, "criteria");
+                const baseline = optString(rawArgs, "baseline");
                 const evalCmd = optString(rawArgs, "eval_cmd");
                 const setupCmd = optString(rawArgs, "setup_cmd");
                 const batchId = optNonEmptyString(rawArgs, "batch_id");
@@ -278,6 +281,9 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                         count,
                         slug,
                         baseDir,
+                        goal,
+                        criteria,
+                        baseline,
                         evalCmd,
                         setupCmd,
                     });
@@ -287,6 +293,9 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                     count !== undefined ? "count" : null,
                     slug !== undefined ? "slug" : null,
                     baseDir !== undefined ? "base_dir" : null,
+                    goal !== undefined ? "goal" : null,
+                    criteria !== undefined ? "criteria" : null,
+                    baseline !== undefined ? "baseline" : null,
                     evalCmd !== undefined ? "eval_cmd" : null,
                     setupCmd !== undefined ? "setup_cmd" : null,
                 ].filter(Boolean);
@@ -298,6 +307,13 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                         throw new SimError("cannot pass 'force' with action 'status'");
                     }
                     const res = executeProposeStatus({ simRoot, batchId });
+                    return { text: asJson ? JSON.stringify(res.json, null, 2) : res.text.trimEnd() };
+                }
+                if (action === "select") {
+                    if (force !== undefined) {
+                        throw new SimError("cannot pass 'force' with action 'select'");
+                    }
+                    const res = executeProposeSelect({ simRoot, batchId });
                     return { text: asJson ? JSON.stringify(res.json, null, 2) : res.text.trimEnd() };
                 }
                 const res = await executeProposeCleanup({

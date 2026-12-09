@@ -7,7 +7,7 @@ import { COMMIT_SHA_RE } from "./core/git.js";
 import { isPlainObject, isStrictInt } from "./core/utils.js";
 export const PROPOSALS_FILE = "proposals.json";
 export const PROPOSALS_VERSION = 1;
-export const PROPOSE_ACTIONS = ["prepare", "status", "cleanup"];
+export const PROPOSE_ACTIONS = ["prepare", "status", "select", "cleanup"];
 export const MIN_PROPOSE_COUNT = 2;
 export const MAX_PROPOSE_COUNT = 5;
 export const DEFAULT_PROPOSE_COUNT = 3;
@@ -88,11 +88,17 @@ export function normalizeProposalStore(data) {
             }
             slots.push({ index: rawSlot.index, branch, worktree });
         }
+        const criteria = Array.isArray(raw.criteria)
+            ? raw.criteria.map((c) => String(c).trim()).filter(Boolean)
+            : [];
         const batch = {
             id,
             slug: sanitizeProposalSlug(typeof raw.slug === "string" ? raw.slug : undefined),
             base_commit: baseCommit.toLowerCase(),
             created_at: typeof raw.created_at === "string" ? raw.created_at : "",
+            ...(typeof raw.goal === "string" && raw.goal.trim() ? { goal: raw.goal.trim() } : {}),
+            ...(criteria.length > 0 ? { criteria } : {}),
+            ...(typeof raw.baseline === "string" && raw.baseline.trim() ? { baseline: raw.baseline.trim() } : {}),
             ...(typeof raw.eval_cmd === "string" && raw.eval_cmd.trim() ? { eval_cmd: raw.eval_cmd.trim() } : {}),
             ...(typeof raw.setup_cmd === "string" && raw.setup_cmd.trim() ? { setup_cmd: raw.setup_cmd.trim() } : {}),
             slots,

@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import { executeInit } from "../app/init.js";
 import { executeArchive, executeConsolidate } from "../app/ledger-ops.js";
-import { executeProposeCleanup, executeProposePrepare, executeProposeStatus } from "../app/propose.js";
+import { executeProposeCleanup, executeProposePrepare, executeProposeSelect, executeProposeStatus } from "../app/propose.js";
 import { executeCheckTools, executeFind, executeSummary } from "../app/query.js";
 import { executeDismissSkill, executePromoteAccept, executePromoteContinue, executePromoteDismiss, executePromoteSkills, executeQueue, } from "../app/queue-promote.js";
 import { CONFIG_FILE, resolveSimRoots, SIM_DIR, TOOL_GATE_MODES, VCS_MODES, VERSION, } from "../config.js";
@@ -498,8 +498,9 @@ async function cmdPromote(args, globalProject, io) {
 async function cmdPropose(args, globalProject, io) {
     const parsed = parseSubArgs(args, {
         booleans: new Set(["force", "json"]),
-        strings: new Set(["count", "slug", "base-dir", "eval-cmd", "setup-cmd", "batch"]),
-        aliases: { "--batch-id": "--batch" },
+        strings: new Set(["count", "slug", "base-dir", "goal", "baseline", "eval-cmd", "setup-cmd", "batch"]),
+        repeatableStrings: new Set(["criteria"]),
+        aliases: { "--batch-id": "--batch", "--criterion": "--criteria" },
     });
     if (parsed.help) {
         io.stdout(SUB_HELP.propose);
@@ -519,6 +520,9 @@ async function cmdPropose(args, globalProject, io) {
     const countRaw = parsed.flags.count;
     const slug = parsed.flags.slug;
     const baseDir = parsed.flags["base-dir"];
+    const goal = parsed.flags.goal;
+    const criteria = parsed.flags.criteria;
+    const baseline = parsed.flags.baseline;
     const evalCmd = parsed.flags["eval-cmd"];
     const setupCmd = parsed.flags["setup-cmd"];
     const { simRoot, worktreeRoot } = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
@@ -536,6 +540,9 @@ async function cmdPropose(args, globalProject, io) {
             count,
             slug,
             baseDir,
+            goal,
+            criteria,
+            baseline,
             evalCmd,
             setupCmd,
         });
@@ -551,6 +558,9 @@ async function cmdPropose(args, globalProject, io) {
         countRaw !== undefined ? "--count" : null,
         slug !== undefined ? "--slug" : null,
         baseDir !== undefined ? "--base-dir" : null,
+        goal !== undefined ? "--goal" : null,
+        criteria !== undefined ? "--criteria" : null,
+        baseline !== undefined ? "--baseline" : null,
         evalCmd !== undefined ? "--eval-cmd" : null,
         setupCmd !== undefined ? "--setup-cmd" : null,
     ].filter(Boolean);
@@ -562,6 +572,19 @@ async function cmdPropose(args, globalProject, io) {
             throw new UsageError("cannot pass --force with `sim propose status`");
         }
         const res = executeProposeStatus({ simRoot, batchId });
+        if (asJson) {
+            printLine(io, JSON.stringify(res.json, null, 2));
+        }
+        else {
+            io.stdout(res.text);
+        }
+        return 0;
+    }
+    if (action === "select") {
+        if (force) {
+            throw new UsageError("cannot pass --force with `sim propose select`");
+        }
+        const res = executeProposeSelect({ simRoot, batchId });
         if (asJson) {
             printLine(io, JSON.stringify(res.json, null, 2));
         }

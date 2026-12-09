@@ -8,6 +8,7 @@ import {
   findMatchingQueueItems,
   inspectProposalBatch,
   prepareProposalWorktrees,
+  readCandidateDiffStat,
   removeProposalSlot,
   requirePrimaryGitWorktree,
   type ProposalBatchStatus,
@@ -33,6 +34,9 @@ export interface ExecuteProposePrepareOptions {
   count?: number;
   slug?: string;
   baseDir?: string;
+  goal?: string;
+  criteria?: string[];
+  baseline?: string;
   evalCmd?: string;
   setupCmd?: string;
   now?: string;
@@ -53,6 +57,52 @@ export interface ProposeStatusResult {
   batches: ProposalBatchStatus[];
   text: string;
   json: { batches: ProposalBatchStatus[] };
+}
+
+export interface ExecuteProposeSelectOptions {
+  simRoot: string;
+  batchId?: string;
+}
+
+export interface ProposeSelectCandidate {
+  id: string;
+  slot: number;
+  branch: string;
+  worktree: string;
+  base_commit?: string;
+  tip_commit?: string;
+  what: string;
+  predicted?: string;
+  files: string[];
+  verdict?: string;
+  ready: boolean;
+  issues: string[];
+  diff_stat: string;
+}
+
+export interface ProposeSelectUnqueuedSlot {
+  index: number;
+  branch: string;
+  worktree: string;
+  issues: string[];
+}
+
+export interface ProposeSelectBrief {
+  batch_id: string;
+  slug: string;
+  base_commit: string;
+  goal?: string;
+  criteria?: string[];
+  baseline?: string;
+  eval_cmd?: string;
+  candidates: ProposeSelectCandidate[];
+  unqueued_slots: ProposeSelectUnqueuedSlot[];
+}
+
+export interface ProposeSelectResult {
+  brief: ProposeSelectBrief;
+  text: string;
+  json: { brief: ProposeSelectBrief };
 }
 
 export interface ExecuteProposeCleanupOptions {
@@ -81,11 +131,23 @@ export function renderProposalDispatchPlan(batch: ProposalBatch): string {
     `## Proposal Dispatch Plan (${batch.id})`,
     `- base_commit: ${batch.base_commit}`,
   ];
+  if (batch.goal) {
+    lines.push(`- goal: ${batch.goal}`);
+  }
   if (batch.eval_cmd) {
     lines.push(`- eval_cmd: ${batch.eval_cmd}`);
   }
+  if (batch.baseline) {
+    lines.push(`- baseline: ${batch.baseline}`);
+  }
   if (batch.setup_cmd) {
     lines.push(`- setup_cmd: ${batch.setup_cmd}`);
+  }
+  if (batch.criteria && batch.criteria.length > 0) {
+    lines.push("", "### Locked Acceptance Criteria");
+    for (const criterion of batch.criteria) {
+      lines.push(`- ${criterion}`);
+    }
   }
   lines.push("", "### Slots");
   for (const slot of batch.slots) {
@@ -95,11 +157,11 @@ export function renderProposalDispatchPlan(batch: ProposalBatch): string {
     "",
     "### Contract",
     "1. Verify a failing Mock E2E baseline on `base_commit` before dispatching workers.",
-    "2. Assign each worker one slot and a distinct approach; workers edit only their assigned worktree.",
+    "2. Assign each worker one slot, one distinct approach, and the locked acceptance criteria; workers edit only their assigned worktree.",
     "3. Keep dependencies isolated per worktree; never symlink `node_modules` across worktrees.",
     "4. Workers create linear non-merge commits, verify locally, and call `queue` omitting `observed` and `verdict`.",
     "5. Workers never call `promote`, `archive`, `consolidate`, or `propose`.",
-    '6. Selector checks readiness via `propose` with `action: "status"`, promotes the winner with self-contained `observed` (no transient `Q#` IDs), dismisses losers via `promote` with `dismiss: true`, and closes the batch via `propose` with `action: "cleanup"`.',
+    '6. Check readiness via `propose` with `action: "status"`, delegate unbiased selection via `/sim-select` to a fresh read-only Selector (which pulls `summary` and `propose` with `action: "select"` directly), land the winner via `promote` with self-contained `observed` (no transient `Q#` IDs), dismiss losers via `promote` with `dismiss: true`, and close the batch via `propose` with `action: "cleanup"`.',
   );
   return lines.join("\n") + "\n";
 }
@@ -147,12 +209,82 @@ export function renderProposalStatus(batches: ProposalBatchStatus[]): string {
   return sections.join("\n\n") + "\n";
 }
 
+export function renderProposalSelectBrief(brief: ProposeSelectBrief): string {
+  const lines: string[] = [
+    `## SIM Selector Brief (${brief.batch_id})`,
+    `- base_commit: ${brief.base_commit}`,
+  ];
+  if (brief.goal) {
+    lines.push(`- goal: ${brief.goal}`);
+  }
+  if (brief.eval_cmd) {
+    lines.push(`- eval_cmd: ${brief.eval_cmd}`);
+  }
+  if (brief.baseline) {
+    lines.push(`- baseline: ${brief.baseline}`);
+  }
+  if (brief.criteria && brief.criteria.length > 0) {
+    lines.push("", "### Locked Acceptance Criteria");
+    for (const criterion of brief.criteria) {
+      lines.push(`- ${criterion}`);
+    }
+  }
+  lines.push(
+    "",
+    "### Selector Protocol",
+    "1. Call `summary` and inspect relevant prior `P#` problems via `find` before judging candidates.",
+    "2. Inspect every candidate via `find` by `Q#`, review `git diff <base>..<tip>`, and verify against `eval_cmd` read-only.",
+    "3. Stay strictly read-only: never edit files, commit, or run `promote`, `archive`, `consolidate`, `queue`, or `propose` write actions.",
+    "4. Return a ranked comparison against the locked criteria, the winning `Q#` with final `verdict` and a 1–2 sentence self-contained `observed` outcome free of transient `Q#` IDs, and a `dismiss` or `falsified` disposition for each remaining candidate.",
+    "",
+    "### Candidates",
+  );
+  for (const cand of brief.candidates) {
+    const range =
+      cand.base_commit && cand.tip_commit
+        ? `${cand.base_commit.slice(0, 7)}..${cand.tip_commit.slice(0, 7)}`
+        : cand.tip_commit
+          ? cand.tip_commit.slice(0, 7)
+          : "-";
+    const readiness = cand.ready ? "ready" : `issues: ${cand.issues.join(", ")}`;
+    lines.push(
+      `#### ${cand.id} (slot ${cand.slot} | ${readiness})`,
+      `- branch: \`${cand.branch}\``,
+      `- commits: \`${range}\``,
+      `- worktree: \`${cand.worktree}\``,
+      `- what: ${cand.what}`,
+    );
+    if (cand.predicted) {
+      lines.push(`- predicted: ${cand.predicted}`);
+    }
+    if (cand.files.length > 0) {
+      lines.push(`- files: ${cand.files.join(", ")}`);
+    }
+    if (cand.diff_stat) {
+      lines.push("- diff_stat:", "```text", cand.diff_stat, "```");
+    }
+    lines.push("");
+  }
+  if (brief.unqueued_slots.length > 0) {
+    lines.push("### Unqueued Slots");
+    for (const slot of brief.unqueued_slots) {
+      const detail = slot.issues.length > 0 ? slot.issues.join(", ") : "not queued";
+      lines.push(`- slot ${slot.index} (\`${slot.branch}\`, \`${slot.worktree}\`): ${detail}`);
+    }
+    lines.push("");
+  }
+  return lines.join("\n").trimEnd() + "\n";
+}
+
 export async function executeProposePrepare(options: ExecuteProposePrepareOptions): Promise<ProposePrepareResult> {
   const count = options.count ?? DEFAULT_PROPOSE_COUNT;
   if (!isStrictInt(count) || count < MIN_PROPOSE_COUNT || count > MAX_PROPOSE_COUNT) {
     throw new SimError(`'count' must be an integer between ${MIN_PROPOSE_COUNT} and ${MAX_PROPOSE_COUNT}`);
   }
   const slug = sanitizeProposalSlug(options.slug);
+  const goal = options.goal?.trim() || undefined;
+  const criteria = (options.criteria ?? []).map((c) => c.trim()).filter(Boolean);
+  const baseline = options.baseline?.trim() || undefined;
   const evalCmd = options.evalCmd?.trim() || undefined;
   const setupCmd = options.setupCmd?.trim() || undefined;
 
@@ -176,6 +308,9 @@ export async function executeProposePrepare(options: ExecuteProposePrepareOption
       slug,
       base_commit: prep.baseCommit,
       created_at: options.now || nowIso(),
+      ...(goal ? { goal } : {}),
+      ...(criteria.length > 0 ? { criteria } : {}),
+      ...(baseline ? { baseline } : {}),
       ...(evalCmd ? { eval_cmd: evalCmd } : {}),
       ...(setupCmd ? { setup_cmd: setupCmd } : {}),
       slots: prep.slots,
@@ -210,6 +345,90 @@ export function executeProposeStatus(options: ExecuteProposeStatusOptions): Prop
     batches: statuses,
     text: renderProposalStatus(statuses),
     json: { batches: statuses },
+  };
+}
+
+export function executeProposeSelect(options: ExecuteProposeSelectOptions): ProposeSelectResult {
+  loadConfig(options.simRoot);
+  const store = loadProposalStore(options.simRoot);
+  const queue = loadQueue(options.simRoot);
+
+  let batch: ProposalBatch;
+  if (options.batchId) {
+    batch = getProposalBatch(store, options.batchId);
+  } else if (store.batches.length === 0) {
+    throw new SimError("no active proposal batches to select from");
+  } else if (store.batches.length === 1) {
+    batch = store.batches[0];
+  } else {
+    const ids = [...store.batches]
+      .sort((a, b) => batchIdNum(a.id) - batchIdNum(b.id))
+      .map((b) => b.id);
+    throw new SimError(`multiple active proposal batches (${ids.join(", ")}); pass 'batch_id'`);
+  }
+
+  const batchStatus = inspectProposalBatch(options.simRoot, batch, queue.items);
+  const statusByIndex = new Map(batchStatus.slots.map((s) => [s.index, s]));
+
+  const candidates: ProposeSelectCandidate[] = [];
+  const unqueuedSlots: ProposeSelectUnqueuedSlot[] = [];
+
+  for (const slot of batch.slots) {
+    const matched = findMatchingQueueItems(slot, queue.items);
+    const st = statusByIndex.get(slot.index);
+    if (matched.length === 0) {
+      unqueuedSlots.push({
+        index: slot.index,
+        branch: slot.branch,
+        worktree: slot.worktree,
+        issues: st?.issues ?? ["not queued"],
+      });
+      continue;
+    }
+    for (const item of matched) {
+      const baseCommit = item.base_commit ?? batch.base_commit;
+      const tipCommit = item.tip_commit ?? st?.head_commit;
+      const diffStat = readCandidateDiffStat(options.simRoot, baseCommit, tipCommit);
+      candidates.push({
+        id: item.id,
+        slot: slot.index,
+        branch: item.branch ?? slot.branch,
+        worktree: item.worktree ?? slot.worktree,
+        ...(baseCommit ? { base_commit: baseCommit } : {}),
+        ...(tipCommit ? { tip_commit: tipCommit } : {}),
+        what: item.what,
+        ...(item.predicted ? { predicted: item.predicted } : {}),
+        files: item.files,
+        ...(item.verdict ? { verdict: item.verdict } : {}),
+        ready: st?.ready ?? false,
+        issues: st?.issues ?? [],
+        diff_stat: diffStat,
+      });
+    }
+  }
+
+  if (candidates.length === 0) {
+    throw new SimError(
+      `batch ${batch.id} has no queued candidates ready for selection; wait for workers to call 'queue' or inspect with 'propose' status`,
+    );
+  }
+
+  const brief: ProposeSelectBrief = {
+    batch_id: batch.id,
+    slug: batch.slug,
+    base_commit: batch.base_commit,
+    ...(batch.goal ? { goal: batch.goal } : {}),
+    ...(batch.criteria && batch.criteria.length > 0 ? { criteria: batch.criteria } : {}),
+    ...(batch.baseline ? { baseline: batch.baseline } : {}),
+    ...(batch.eval_cmd ? { eval_cmd: batch.eval_cmd } : {}),
+    candidates,
+    unqueued_slots: unqueuedSlots,
+  };
+
+  return {
+    brief,
+    text: renderProposalSelectBrief(brief),
+    json: { brief },
   };
 }
 

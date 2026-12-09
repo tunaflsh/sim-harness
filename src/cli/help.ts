@@ -51,8 +51,10 @@ export const SUB_HELP: Record<string, string> = {
        sim promote --skill <stem> [--dismiss] [--strict] [--json]
 `,
   propose: `Usage: sim propose [prepare] [--count N] [--slug S] [--base-dir DIR]
+                   [--goal TEXT] [--criteria TEXT]... [--baseline TEXT]
                    [--eval-cmd CMD] [--setup-cmd CMD] [--json]
        sim propose status [--batch B#] [--json]
+       sim propose select [--batch B#] [--json]
        sim propose cleanup [--batch B#] [--force] [--json]
 `,
   archive: `Usage: sim archive <P#> [--unarchive]

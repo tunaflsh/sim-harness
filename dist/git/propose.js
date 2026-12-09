@@ -39,6 +39,13 @@ export function hasSymlinkedNodeModules(worktreeDir, simRelPrefix = "") {
     }
     return false;
 }
+export function readCandidateDiffStat(repoDir, baseCommit, tipCommit) {
+    if (!baseCommit || !tipCommit) {
+        return "";
+    }
+    const res = runGitReadOnly(repoDir, ["diff", "--stat", `${baseCommit}..${tipCommit}`]);
+    return res.ok ? res.stdout.trim() : "";
+}
 export function findMatchingQueueItems(slot, queueItems) {
     const slotCanon = realpathSafe(slot.worktree);
     return queueItems

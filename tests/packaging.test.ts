@@ -64,7 +64,23 @@ test("root package.json has zero runtime deps, sim bin, mcp_config.json in files
 
   const files = pkg.files as string[] | undefined;
   assert.ok(Array.isArray(files) && files.includes("mcp_config.json"), 'package.json "files" must include mcp_config.json');
+  assert.ok(Array.isArray(files) && files.includes("agents"), 'package.json "files" must include agents');
   assert.ok(Array.isArray(files) && files.includes("rules"), 'package.json "files" must include rules');
+  const agentPath = path.join(REPO, "agents", "sim-selector.md");
+  assert.ok(fs.existsSync(agentPath), "agents/sim-selector.md must exist");
+  const agentText = fs.readFileSync(agentPath, "utf8");
+  assert.match(agentText, /^name:\s*sim-selector$/m);
+  assert.match(agentText, /^description:\s*.+$/m);
+  assert.match(agentText, /^mainAgent:\s*false$/m);
+  assert.match(agentText, /^subagent:\s*true$/m);
+  assert.match(agentText, /^inheritMcp:\s*true$/m);
+  assert.match(agentText, /^inheritCustomizations:\s*true$/m);
+  assert.ok(
+    agentText.includes("`summary`") &&
+      agentText.includes('action: "select"') &&
+      agentText.includes("read-only") &&
+      agentText.includes("self-contained"),
+  );
   const rulePath = path.join(REPO, "rules", "subagents.md");
   assert.ok(fs.existsSync(rulePath), "rules/subagents.md must exist");
   const ruleText = fs.readFileSync(rulePath, "utf8");
@@ -149,12 +165,29 @@ test("skills/sim-propose/SKILL.md validates and stays harness-agnostic", () => {
 
   const body = fs.readFileSync(skillPath, "utf8");
   assert.ok(body.includes("# /sim-propose"));
-  assert.ok(body.includes("`propose`") && body.includes('action: "prepare"') && body.includes('action: "status"') && body.includes('action: "cleanup"'));
-  assert.ok(body.includes("`queue`") && body.includes("`promote`") && body.includes("`dismiss: true`"));
+  assert.ok(body.includes("`propose`") && body.includes('action: "prepare"') && body.includes('action: "status"') && body.includes('action: "select"') && body.includes('action: "cleanup"'));
+  assert.ok(body.includes("`/sim-select`") && body.includes("`queue`") && body.includes("`promote`") && body.includes("`dismiss: true`"));
   assert.ok(body.includes("node_modules") && body.includes("self-contained"));
 
   for (const harnessLeak of ["define_subagent", "/teamwork", "/boost", "EnableMCPTools", "sim_propose", "Antigravity", "Claude"]) {
     assert.equal(body.includes(harnessLeak), false, `sim-propose SKILL.md must stay harness-agnostic (found '${harnessLeak}')`);
+  }
+});
+
+test("skills/sim-select/SKILL.md validates and stays harness-agnostic", () => {
+  const skillPath = path.join(REPO, "skills", "sim-select", "SKILL.md");
+  const res = validateSkill(skillPath, "sim-select");
+  assert.equal(res.ok, true, res.problem);
+  assert.ok(res.description.length <= 1024);
+
+  const body = fs.readFileSync(skillPath, "utf8");
+  assert.ok(body.includes("# /sim-select"));
+  assert.ok(body.includes("sim-selector") && body.includes('action: "status"') && body.includes('action: "select"') && body.includes('action: "cleanup"'));
+  assert.ok(body.includes("summary") && body.includes("`promote`") && body.includes("`dismiss: true`"));
+  assert.ok(body.includes("self-contained") && body.includes("conversation history"));
+
+  for (const harnessLeak of ["define_subagent", "invoke_subagent", "/teamwork", "/boost", "EnableMCPTools", "sim_propose", "Antigravity", "Claude"]) {
+    assert.equal(body.includes(harnessLeak), false, `sim-select SKILL.md must stay harness-agnostic (found '${harnessLeak}')`);
   }
 });
 
@@ -182,12 +215,13 @@ function assertBooleanAdditionalProperties(node: unknown, schemaPath: string): v
   }
 }
 
-test("Cordis/DSH apply() registers SkillProvider (2 skills) and 9 native sim_* tools without shadowing /sim", async (t) => {
+test("Cordis/DSH apply() registers SkillProvider (3 skills) and 9 native sim_* tools without shadowing /sim", async (t) => {
   assert.equal(pluginName, "sim-harness");
   assert.deepEqual([...inject], ["skills", "tools"]);
   assert.equal(BUNDLED_SKILL_RANK, 600);
   assert.ok(fs.existsSync(path.join(skillsRoot(), "sim", "SKILL.md")));
   assert.ok(fs.existsSync(path.join(skillsRoot(), "sim-propose", "SKILL.md")));
+  assert.ok(fs.existsSync(path.join(skillsRoot(), "sim-select", "SKILL.md")));
   assert.equal(mcpServerPath(), MCP_DIST);
 
   const dir = makeTempDir();
@@ -232,10 +266,10 @@ test("Cordis/DSH apply() registers SkillProvider (2 skills) and 9 native sim_* t
   const provider = registeredProviders[0];
   assert.equal(provider.name, "sim-harness");
   const candidates = await provider.list();
-  assert.equal(candidates.length, 2);
+  assert.equal(candidates.length, 3);
   assert.deepEqual(
     candidates.map((c) => c.name),
-    ["sim", "sim-propose"],
+    ["sim", "sim-propose", "sim-select"],
   );
   for (const cand of candidates) {
     assert.equal(cand.rank, 600);
@@ -308,7 +342,7 @@ test("Cordis/DSH apply() registers SkillProvider (2 skills) and 9 native sim_* t
   apply(undefined); // safe no-op
 });
 
-test("agy plugin validate . passes with zero errors (skills 2, rules 1, mcpServers 1)", (t) => {
+test("agy plugin validate . passes with zero errors (agents 1, skills 3, rules 1, mcpServers 1)", (t) => {
   const probe = spawnSync("agy", ["--version"], { encoding: "utf8" });
   if (probe.error || probe.status !== 0) {
     t.skip("agy CLI not installed");
@@ -320,8 +354,11 @@ test("agy plugin validate . passes with zero errors (skills 2, rules 1, mcpServe
     timeout: 15_000,
   });
   assert.equal(res.status, 0, `agy plugin validate failed:\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
-  const parsed = JSON.parse(res.stdout) as { components?: { skills?: number; rules?: number; mcpServers?: number } };
-  assert.equal(parsed.components?.skills, 2);
+  const parsed = JSON.parse(res.stdout) as {
+    components?: { agents?: number; skills?: number; rules?: number; mcpServers?: number };
+  };
+  assert.equal(parsed.components?.agents, 1);
+  assert.equal(parsed.components?.skills, 3);
   assert.equal(parsed.components?.rules, 1);
   assert.equal(parsed.components?.mcpServers, 1);
 });

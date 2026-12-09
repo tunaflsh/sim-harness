@@ -49,6 +49,7 @@ export declare function requirePrimaryGitWorktree(callingDir: string, actionLabe
     primaryBranch?: string;
 };
 export declare function hasSymlinkedNodeModules(worktreeDir: string, simRelPrefix?: string): boolean;
+export declare function readCandidateDiffStat(repoDir: string, baseCommit?: string, tipCommit?: string): string;
 export declare function findMatchingQueueItems(slot: ProposalSlot, queueItems: QueueItem[]): QueueItem[];
 export declare function prepareProposalWorktrees(options: PrepareProposalWorktreesOptions): PrepareProposalWorktreesResult;
 export declare function inspectProposalBatch(simRoot: string, batch: ProposalBatch, queueItems: QueueItem[]): ProposalBatchStatus;
