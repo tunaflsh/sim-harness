@@ -1,13 +1,12 @@
 import { type ProposalBatchStatus } from "../git/propose.js";
 import { type ProposalBatch } from "../proposals.js";
+import { type PromoteMessageStyle, type PromoteQueueResult } from "./queue-promote.js";
 export interface ExecuteProposePrepareOptions {
     simRoot: string;
     callingDir: string;
+    goal: string;
     count?: number;
-    slug?: string;
     baseDir?: string;
-    goal?: string;
-    criteria?: string[];
     baseline?: string;
     evalCmd?: string;
     setupCmd?: string;
@@ -31,77 +30,42 @@ export interface ProposeStatusResult {
         batches: ProposalBatchStatus[];
     };
 }
-export interface ExecuteProposeSelectOptions {
-    simRoot: string;
-    batchId?: string;
-}
-export interface ProposeSelectCandidate {
+export interface SelectFalsifiedEntry {
     id: string;
-    slot: number;
-    branch: string;
-    worktree: string;
-    base_commit?: string;
-    tip_commit?: string;
-    what: string;
-    predicted?: string;
-    files: string[];
-    verdict?: string;
-    ready: boolean;
-    issues: string[];
-    diff_stat: string;
+    observed: string;
 }
-export interface ProposeSelectUnqueuedSlot {
-    index: number;
-    branch: string;
-    worktree: string;
-    issues: string[];
-}
-export interface ProposeSelectBrief {
-    batch_id: string;
-    slug: string;
-    base_commit: string;
-    goal?: string;
-    criteria?: string[];
-    baseline?: string;
-    eval_cmd?: string;
-    candidates: ProposeSelectCandidate[];
-    unqueued_slots: ProposeSelectUnqueuedSlot[];
-}
-export interface ProposeSelectResult {
-    brief: ProposeSelectBrief;
-    text: string;
-    json: {
-        brief: ProposeSelectBrief;
-    };
-}
-export interface ExecuteProposeCleanupOptions {
+export interface ExecuteSelectOptions {
     simRoot: string;
     callingDir: string;
     batchId?: string;
-    force?: boolean;
+    winner?: string;
+    verdict?: string;
+    observed?: string;
+    dismissAll?: boolean;
+    falsified?: SelectFalsifiedEntry[];
+    env?: NodeJS.ProcessEnv;
+    style?: PromoteMessageStyle;
 }
-export interface ProposeCleanupBatchSummary {
+export interface SelectResult {
     batch_id: string;
-    removed_batch: boolean;
-    cleaned_slots: number[];
-    refused_slots: Array<{
-        index: number;
-        branch: string;
-        queue_ids: string[];
-    }>;
+    promoted?: PromoteQueueResult;
+    falsified: PromoteQueueResult[];
+    dismissed: PromoteQueueResult[];
+    cleaned_orphan_slots: number[];
     notes: string[];
-}
-export interface ProposeCleanupResult {
-    batches: ProposeCleanupBatchSummary[];
     text: string;
     json: {
-        batches: ProposeCleanupBatchSummary[];
+        batch_id: string;
+        winner?: string;
+        promoted_problem_id?: string;
+        falsified: string[];
+        dismissed: string[];
+        cleaned_orphan_slots: number[];
+        notes: string[];
     };
 }
 export declare function renderProposalDispatchPlan(batch: ProposalBatch): string;
 export declare function renderProposalStatus(batches: ProposalBatchStatus[]): string;
-export declare function renderProposalSelectBrief(brief: ProposeSelectBrief): string;
 export declare function executeProposePrepare(options: ExecuteProposePrepareOptions): Promise<ProposePrepareResult>;
 export declare function executeProposeStatus(options: ExecuteProposeStatusOptions): ProposeStatusResult;
-export declare function executeProposeSelect(options: ExecuteProposeSelectOptions): ProposeSelectResult;
-export declare function executeProposeCleanup(options: ExecuteProposeCleanupOptions): Promise<ProposeCleanupResult>;
+export declare function executeSelect(options: ExecuteSelectOptions): Promise<SelectResult>;

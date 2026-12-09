@@ -77,8 +77,9 @@ test("root package.json has zero runtime deps, sim bin, mcp_config.json in files
   assert.match(agentText, /^inheritCustomizations:\s*true$/m);
   assert.ok(
     agentText.includes("`summary`") &&
-      agentText.includes('action: "select"') &&
-      agentText.includes("read-only") &&
+      agentText.includes('action: "status"') &&
+      agentText.includes("`select`") &&
+      agentText.includes("`dismiss_all: true`") &&
       agentText.includes("self-contained"),
   );
   const rulePath = path.join(REPO, "rules", "subagents.md");
@@ -165,9 +166,9 @@ test("skills/sim-propose/SKILL.md validates and stays harness-agnostic", () => {
 
   const body = fs.readFileSync(skillPath, "utf8");
   assert.ok(body.includes("# /sim-propose"));
-  assert.ok(body.includes("`propose`") && body.includes('action: "prepare"') && body.includes('action: "status"') && body.includes('action: "select"') && body.includes('action: "cleanup"'));
-  assert.ok(body.includes("`/sim-select`") && body.includes("`queue`") && body.includes("`promote`") && body.includes("`dismiss: true`"));
-  assert.ok(body.includes("node_modules") && body.includes("self-contained"));
+  assert.ok(body.includes("`propose`") && body.includes('action: "prepare"') && body.includes("`select`") && body.includes("`goal`"));
+  assert.ok(body.includes("`/sim-select`") && body.includes("`queue`") && body.includes("`promote`"));
+  assert.ok(body.includes("node_modules"));
 
   for (const harnessLeak of ["define_subagent", "/teamwork", "/boost", "EnableMCPTools", "sim_propose", "Antigravity", "Claude"]) {
     assert.equal(body.includes(harnessLeak), false, `sim-propose SKILL.md must stay harness-agnostic (found '${harnessLeak}')`);
@@ -182,9 +183,8 @@ test("skills/sim-select/SKILL.md validates and stays harness-agnostic", () => {
 
   const body = fs.readFileSync(skillPath, "utf8");
   assert.ok(body.includes("# /sim-select"));
-  assert.ok(body.includes("sim-selector") && body.includes('action: "status"') && body.includes('action: "select"') && body.includes('action: "cleanup"'));
-  assert.ok(body.includes("summary") && body.includes("`promote`") && body.includes("`dismiss: true`"));
-  assert.ok(body.includes("self-contained") && body.includes("conversation history"));
+  assert.ok(body.includes("sim-selector") && body.includes('action: "status"') && body.includes("select"));
+  assert.ok(body.includes("summary") && body.includes("dismiss_all: true") && body.includes("conversation history"));
 
   for (const harnessLeak of ["define_subagent", "invoke_subagent", "/teamwork", "/boost", "EnableMCPTools", "sim_propose", "Antigravity", "Claude"]) {
     assert.equal(body.includes(harnessLeak), false, `sim-select SKILL.md must stay harness-agnostic (found '${harnessLeak}')`);
@@ -215,7 +215,7 @@ function assertBooleanAdditionalProperties(node: unknown, schemaPath: string): v
   }
 }
 
-test("Cordis/DSH apply() registers SkillProvider (3 skills) and 9 native sim_* tools without shadowing /sim", async (t) => {
+test("Cordis/DSH apply() registers SkillProvider (3 skills) and 10 native sim_* tools without shadowing /sim", async (t) => {
   assert.equal(pluginName, "sim-harness");
   assert.deepEqual([...inject], ["skills", "tools"]);
   assert.equal(BUNDLED_SKILL_RANK, 600);
@@ -259,7 +259,7 @@ test("Cordis/DSH apply() registers SkillProvider (3 skills) and 9 native sim_* t
   } as Parameters<typeof apply>[0]);
 
   assert.equal(registeredProviders.length, 1);
-  assert.equal(registeredTools.length, 9);
+  assert.equal(registeredTools.length, 10);
   // Never register on ctx.commands so `/sim` always invokes the `/sim` skill.
   assert.equal(registeredCommands.length, 0);
 
@@ -297,6 +297,7 @@ test("Cordis/DSH apply() registers SkillProvider (3 skills) and 9 native sim_* t
       "sim_queue",
       "sim_promote",
       "sim_propose",
+      "sim_select",
       "sim_archive",
       "sim_consolidate",
       "sim_init",

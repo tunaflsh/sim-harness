@@ -5,9 +5,8 @@ import * as path from "node:path";
 import { test } from "node:test";
 
 import { executeSimTool } from "../src/mcp.js";
-import type { ProposeSelectBrief } from "../src/app/propose.js";
-import { proposalsPath, type ProposalBatch } from "../src/proposals.js";
 import type { ProposalBatchStatus } from "../src/git/propose.js";
+import { proposalsPath, type ProposalBatch } from "../src/proposals.js";
 import {
   assertOk,
   copyToyProject,
@@ -32,7 +31,7 @@ function setupInitializedGitRepo(): string {
   return dir;
 }
 
-test("propose prepare enforces guardrails (anti-recursion, dirty tree, count bounds, base_dir outside repo) via CLI & MCP", async (t) => {
+test("propose prepare enforces guardrails (required goal, anti-recursion, dirty tree, count bounds, base_dir outside repo) via CLI & MCP", async (t) => {
   if (!gitAvailable()) {
     t.skip("git not installed");
     return;
@@ -44,51 +43,68 @@ test("propose prepare enforces guardrails (anti-recursion, dirty tree, count bou
     rmDir(repo);
   });
 
-  // 1. Invalid count rejected via MCP and CLI
-  const badCountMcp = await executeSimTool("propose", { cwd: repo, count: 1 });
+  // 1. Missing goal rejected via MCP and CLI
+  const noGoalMcp = await executeSimTool("propose", { cwd: repo });
+  assert.equal(noGoalMcp.isError, true);
+  assert.match(noGoalMcp.text, /'goal' is required/);
+
+  const noGoalCli = runCliSync(repo, ["propose", "prepare"]);
+  assert.equal(noGoalCli.status, 2);
+  assert.match(noGoalCli.stderr, /--goal is required/);
+
+  // 2. Invalid count rejected via MCP and CLI
+  const badCountMcp = await executeSimTool("propose", { cwd: repo, goal: "Fix cache", count: 1 });
   assert.equal(badCountMcp.isError, true);
   assert.match(badCountMcp.text, /between 2 and 5/);
 
-  const badCountCli = runCliSync(repo, ["propose", "prepare", "--count", "6"]);
+  const badCountCli = runCliSync(repo, ["propose", "prepare", "--goal", "Fix cache", "--count", "6"]);
   assert.equal(badCountCli.status, 2);
   assert.match(badCountCli.stderr, /between 2 and 5/);
 
-  // 2. base_dir inside the Git repo is rejected
-  const insideBase = await executeSimTool("propose", { cwd: repo, base_dir: path.join(repo, "nested-wt") });
+  // 3. base_dir inside the Git repo is rejected
+  const insideBase = await executeSimTool("propose", {
+    cwd: repo,
+    goal: "Fix cache",
+    base_dir: path.join(repo, "nested-wt"),
+  });
   assert.equal(insideBase.isError, true);
   assert.match(insideBase.text, /must be outside the Git repository/);
 
-  // 3. Dirty tracked primary worktree is rejected
+  // 4. Dirty tracked primary worktree is rejected
   const appFile = path.join(repo, "src", "app.py");
   const originalApp = fs.readFileSync(appFile, "utf8");
   fs.writeFileSync(appFile, originalApp + "# dirty\n", "utf8");
-  const dirtyRes = await executeSimTool("propose", { cwd: repo, base_dir: baseDir });
+  const dirtyRes = await executeSimTool("propose", { cwd: repo, goal: "Fix cache", base_dir: baseDir });
   assert.equal(dirtyRes.isError, true);
   assert.match(dirtyRes.text, /uncommitted tracked changes/);
   fs.writeFileSync(appFile, originalApp, "utf8");
 
-  // 4. Clean prepare succeeds via CLI and keeps primary git status clean
+  // 5. Clean prepare succeeds via CLI and keeps primary git status clean
   const prepCli = assertOk(
     runCliSync(repo, [
       "propose",
       "prepare",
+      "--goal",
+      "Fix cache eviction with zero deps",
       "--count",
       "2",
-      "--slug",
-      "Cache Fix!",
       "--base-dir",
       baseDir,
       "--eval-cmd",
       "python3 -m unittest",
+      "--baseline",
+      "2/2 cache tests fail on HEAD",
       "--setup-cmd",
       "echo setup",
     ]),
   );
   assert.ok(prepCli.stdout.includes("## Proposal Dispatch Plan (B1)"));
-  assert.ok(prepCli.stdout.includes("sim/propose-b1-cache-fix-1"));
-  assert.ok(prepCli.stdout.includes("sim/propose-b1-cache-fix-2"));
-  assert.ok(prepCli.stdout.includes("eval_cmd: python3 -m unittest"));
-  assert.ok(prepCli.stdout.includes("setup_cmd: echo setup"));
+  assert.ok(prepCli.stdout.includes("- goal: Fix cache eviction with zero deps"));
+  assert.ok(prepCli.stdout.includes("- eval_cmd: python3 -m unittest"));
+  assert.ok(prepCli.stdout.includes("- baseline: 2/2 cache tests fail on HEAD"));
+  assert.ok(prepCli.stdout.includes("- setup_cmd: echo setup"));
+  assert.ok(prepCli.stdout.includes("sim/propose-b1-1"));
+  assert.ok(prepCli.stdout.includes("sim/propose-b1-2"));
   assert.ok(prepCli.stdout.includes("never symlink `node_modules`"));
   assert.ok(fs.existsSync(proposalsPath(repo)));
 
@@ -100,27 +116,28 @@ test("propose prepare enforces guardrails (anti-recursion, dirty tree, count bou
   const slot1 = store.batches[0].slots[0];
   assert.ok(fs.existsSync(slot1.worktree));
 
-  // 5. Anti-recursion guard: calling propose prepare or cleanup from inside a linked worktree is rejected
-  const nestedMcp = await executeSimTool("propose", { cwd: slot1.worktree, action: "prepare" });
+  // 6. Anti-recursion guard: calling propose prepare or select from inside a linked worktree is rejected
+  const nestedMcp = await executeSimTool("propose", { cwd: slot1.worktree, action: "prepare", goal: "Nested" });
   assert.equal(nestedMcp.isError, true);
   assert.match(nestedMcp.text, /linked Git worktree/);
 
-  const nestedCli = runCliSync(slot1.worktree, ["propose", "prepare"]);
+  const nestedCli = runCliSync(slot1.worktree, ["propose", "prepare", "--goal", "Nested"]);
   assert.equal(nestedCli.status, 2);
   assert.match(nestedCli.stderr, /linked Git worktree/);
 
-  const nestedCleanup = await executeSimTool("propose", { cwd: slot1.worktree, action: "cleanup" });
-  assert.equal(nestedCleanup.isError, true);
-  assert.match(nestedCleanup.text, /linked Git worktree/);
+  const nestedSelect = await executeSimTool("select", { cwd: slot1.worktree, dismiss_all: true });
+  assert.equal(nestedSelect.isError, true);
+  assert.match(nestedSelect.text, /linked Git worktree/);
 
-  // 6. Cleanup removes unqueued slots and deletes .sim/proposals.json
-  const cleanRes = assertOk(runCliSync(repo, ["propose", "cleanup", "--batch", "B1"]));
-  assert.ok(cleanRes.stdout.includes("B1: cleaned"));
+  // 7. select --dismiss-all cleanly removes all unqueued/crashed slots and deletes .sim/proposals.json
+  const dismissAllRes = assertOk(runCliSync(repo, ["select", "--batch", "B1", "--dismiss-all"]));
+  assert.ok(dismissAllRes.stdout.includes("Dismissed all candidates in B1"));
   assert.equal(fs.existsSync(slot1.worktree), false);
   assert.equal(fs.existsSync(proposalsPath(repo)), false);
+  assert.equal(git(repo, ["status", "--porcelain"]), "");
 });
 
-test("propose status joins Q# items and detects dirty trees, merge commits, and symlinked node_modules", async (t) => {
+test("propose status joins Q# metadata, diff_stat, and detects dirty trees, merge commits, and symlinked node_modules", async (t) => {
   if (!gitAvailable()) {
     t.skip("git not installed");
     return;
@@ -137,10 +154,11 @@ test("propose status joins Q# items and detects dirty trees, merge commits, and 
   const prep = await executeSimTool("propose", {
     cwd: repo,
     action: "prepare",
+    goal: "Fix cache eviction with O(1) get/set",
     count: 3,
-    slug: "check",
     base_dir: baseDir,
     eval_cmd: "npm test",
+    baseline: "eviction test fails on HEAD",
     json: true,
   });
   assert.equal(Boolean(prep.isError), false, prep.text);
@@ -158,6 +176,7 @@ test("propose status joins Q# items and detects dirty trees, merge commits, and 
     cwd: s1.worktree,
     name: "Cache eviction strategy",
     what: "Implemented option 1 in src/app.py",
+    predicted: "Passes all eviction tests",
     files: ["src/app.py"],
   });
   assert.equal(Boolean(q1.isError), false, q1.text);
@@ -193,6 +212,8 @@ test("propose status joins Q# items and detects dirty trees, merge commits, and 
   assert.equal(Boolean(statusJsonRes.isError), false, statusJsonRes.text);
   const { batches } = JSON.parse(statusJsonRes.text) as { batches: ProposalBatchStatus[] };
   assert.equal(batches.length, 1);
+  assert.equal(batches[0].goal, "Fix cache eviction with O(1) get/set");
+  assert.equal(batches[0].baseline, "eviction test fails on HEAD");
   const [st1, st2, st3] = batches[0].slots;
 
   assert.equal(st1.ready, true);
@@ -201,6 +222,9 @@ test("propose status joins Q# items and detects dirty trees, merge commits, and 
   assert.equal(st1.has_merges, false);
   assert.equal(st1.symlinked_node_modules, false);
   assert.deepEqual(st1.queue_ids, ["Q1"]);
+  assert.equal(st1.candidates.length, 1);
+  assert.equal(st1.candidates[0].id, "Q1");
+  assert.ok(st1.candidates[0].diff_stat.includes("src/app.py"));
 
   assert.equal(st2.ready, false);
   assert.equal(st2.clean, false);
@@ -215,28 +239,30 @@ test("propose status joins Q# items and detects dirty trees, merge commits, and 
   assert.ok(st3.issues.includes("merge commits"));
   assert.ok(st3.issues.includes("not queued"));
 
-  // Inspect Markdown table via CLI
+  // Inspect Markdown status via CLI (includes goal, table, and candidate diff_stat)
   const statusCli = assertOk(runCliSync(repo, ["propose", "status", "--batch", "B1"]));
   assert.ok(statusCli.stdout.includes("## Proposal Batch B1"));
+  assert.ok(statusCli.stdout.includes("- goal: Fix cache eviction with O(1) get/set"));
   assert.ok(statusCli.stdout.includes("Q1 (awaiting feedback)"));
+  assert.ok(statusCli.stdout.includes("### Candidates"));
+  assert.ok(statusCli.stdout.includes("#### Q1 (slot 1 | ready)"));
   assert.ok(statusCli.stdout.includes("symlinked node_modules"));
   assert.ok(statusCli.stdout.includes("merge commits"));
 
-  // Forced cleanup clears everything even with pending Q1
-  const forceClean = await executeSimTool("propose", {
+  // Dismiss all clears everything (queued Q1 + dirty/merged unqueued slots) and removes .sim/proposals.json
+  const dismissAll = await executeSimTool("select", {
     cwd: repo,
-    action: "cleanup",
     batch_id: "B1",
-    force: true,
+    dismiss_all: true,
   });
-  assert.equal(Boolean(forceClean.isError), false, forceClean.text);
+  assert.equal(Boolean(dismissAll.isError), false, dismissAll.text);
   assert.equal(fs.existsSync(s1.worktree), false);
   assert.equal(fs.existsSync(s2.worktree), false);
   assert.equal(fs.existsSync(s3.worktree), false);
   assert.equal(fs.existsSync(proposalsPath(repo)), false);
 });
 
-test("end-to-end 3-worktree propose -> queue -> promote winner + dismiss loser -> cleanup crashed worker", async (t) => {
+test("end-to-end propose -> parallel queue -> select winner + falsified + dismiss loser + auto-cleanup crashed worker", async (t) => {
   if (!gitAvailable()) {
     t.skip("git not installed");
     return;
@@ -248,19 +274,20 @@ test("end-to-end 3-worktree propose -> queue -> promote winner + dismiss loser -
     rmDir(repo);
   });
 
-  // 1. Prepare 3 worktrees via MCP
+  // 1. Prepare 4 worktrees via MCP with locked goal
   const prep = await executeSimTool("propose", {
     cwd: repo,
     action: "prepare",
-    count: 3,
-    slug: "lru",
+    goal: "Fix bounded cache eviction to respect get() recency",
+    count: 4,
     base_dir: baseDir,
     eval_cmd: "node --test",
+    baseline: "2/2 cache tests fail on HEAD",
     json: true,
   });
   assert.equal(Boolean(prep.isError), false, prep.text);
   const { batch } = JSON.parse(prep.text) as { batch: ProposalBatch };
-  const [s1, s2, s3] = batch.slots;
+  const [s1, s2, s3, s4] = batch.slots;
 
   // 2. Worker 1 implements winning approach and queues omitting observed/verdict
   fs.writeFileSync(path.join(s1.worktree, "src", "app.py"), "print('winner-lru')\n", "utf8");
@@ -274,192 +301,148 @@ test("end-to-end 3-worktree propose -> queue -> promote winner + dismiss loser -
     tags: ["cache"],
   });
   assert.equal(Boolean(q1.isError), false, q1.text);
-  assert.ok(q1.text.includes("Queued Q1"));
 
-  // 3. Worker 2 implements losing approach and queues omitting observed/verdict
-  fs.writeFileSync(path.join(s2.worktree, "src", "app.py"), "print('loser-fifo')\n", "utf8");
+  // 3. Worker 2 implements instructive failing approach (to be recorded as falsified)
+  fs.writeFileSync(path.join(s2.worktree, "src", "app.py"), "print('falsified-fifo')\n", "utf8");
   git(s2.worktree, ["add", "src/app.py"]);
   git(s2.worktree, ["commit", "--no-gpg-sign", "-m", "fix: fifo eviction"]);
   const q2 = await executeSimTool("queue", {
     cwd: s2.worktree,
     name: "Bounded cache eviction bug",
-    what: "Implemented FIFO queue eviction in src/app.py",
+    what: "Implemented FIFO eviction in src/app.py",
     files: ["src/app.py"],
     tags: ["cache"],
   });
   assert.equal(Boolean(q2.isError), false, q2.text);
-  assert.ok(q2.text.includes("Queued Q2"));
 
-  // 4. Worker 3 crashes mid-flight without calling queue
-  fs.writeFileSync(path.join(s3.worktree, "crash.log"), "OOM\n", "utf8");
-
-  // 5. Selector promotes winner Q1 (self-contained observed, no Q# IDs) and dismisses loser Q2
-  const promoWin = await executeSimTool("promote", {
-    cwd: repo,
-    id: "Q1",
-    verdict: "fixed",
-    observed: "Map insertion-order LRU passes all cache tests with minimal complexity and clean diff.",
+  // 4. Worker 3 implements redundant approach (to be silently dismissed)
+  fs.writeFileSync(path.join(s3.worktree, "src", "app.py"), "print('dismissed-extra')\n", "utf8");
+  git(s3.worktree, ["add", "src/app.py"]);
+  git(s3.worktree, ["commit", "--no-gpg-sign", "-m", "fix: array scan LRU"]);
+  const q3 = await executeSimTool("queue", {
+    cwd: s3.worktree,
+    name: "Bounded cache eviction bug",
+    what: "Implemented linear-scan LRU array in src/app.py",
+    files: ["src/app.py"],
+    tags: ["cache"],
   });
-  assert.equal(Boolean(promoWin.isError), false, promoWin.text);
-  assert.ok(promoWin.text.includes("Promoted Q1 -> Created P1: attempt 1 fixed"));
+  assert.equal(Boolean(q3.isError), false, q3.text);
+
+  // 5. Worker 4 crashes mid-flight without calling queue
+  fs.writeFileSync(path.join(s4.worktree, "crash.log"), "OOM\n", "utf8");
+
+  // Validation guards on select before mutating
+  const badBoth = await executeSimTool("select", { cwd: repo, winner: "Q1", dismiss_all: true });
+  assert.equal(badBoth.isError, true);
+  assert.match(badBoth.text, /not both/);
+
+  const badWinner = await executeSimTool("select", {
+    cwd: repo,
+    winner: "Q99",
+    verdict: "fixed",
+    observed: "nope",
+  });
+  assert.equal(badWinner.isError, true);
+  assert.match(badWinner.text, /does not belong to pending candidates/);
+
+  // 6. Selector calls select once: promotes Q1, records Q2 as falsified, dismisses Q3, cleans crashed s4, closes B1
+  const selRes = await executeSimTool("select", {
+    cwd: repo,
+    winner: "Q1",
+    verdict: "fixed",
+    observed: "Map insertion-order LRU passes all cache eviction tests with O(1) operations.",
+    falsified: [{ id: "Q2", observed: "FIFO eviction failed get() recency test because reads did not refresh age." }],
+    json: true,
+  });
+  assert.equal(Boolean(selRes.isError), false, selRes.text);
+  const parsed = JSON.parse(selRes.text) as {
+    batch_id: string;
+    winner: string;
+    promoted_problem_id: string;
+    falsified: string[];
+    dismissed: string[];
+    cleaned_orphan_slots: number[];
+  };
+  assert.equal(parsed.batch_id, "B1");
+  assert.equal(parsed.winner, "Q1");
+  assert.equal(parsed.promoted_problem_id, "P1");
+  assert.deepEqual(parsed.falsified, ["Q2"]);
+  assert.deepEqual(parsed.dismissed, ["Q3"]);
+  assert.deepEqual(parsed.cleaned_orphan_slots, [4]);
+
+  // Winner code landed on primary, all 4 worktrees & proposals.json gone, primary git status completely clean
   assert.equal(fs.readFileSync(path.join(repo, "src", "app.py"), "utf8"), "print('winner-lru')\n");
   assert.equal(fs.existsSync(s1.worktree), false);
-
-  // Before dismissing Q2, cleanup --batch B1 cleans orphaned s3 while refusing to remove queued s2
-  const partialClean = await executeSimTool("propose", {
-    cwd: repo,
-    action: "cleanup",
-    batch_id: "B1",
-  });
-  assert.equal(Boolean(partialClean.isError), false, partialClean.text);
-  assert.ok(partialClean.text.includes("partially cleaned"));
-  assert.ok(partialClean.text.includes("Q2"));
-  assert.ok(partialClean.text.includes("dismiss: true"));
-  assert.equal(fs.existsSync(s3.worktree), false, "crashed-worker orphan worktree s3 must be cleaned");
-  assert.equal(fs.existsSync(s2.worktree), true, "queued worktree s2 must NOT be removed without force");
-  assert.equal(fs.existsSync(proposalsPath(repo)), true, "B1 stays tracked while s2/Q2 remain");
-
-  // Calling cleanup --batch B1 again when ONLY queued s2 remains refuses with an error
-  const refusedClean = await executeSimTool("propose", {
-    cwd: repo,
-    action: "cleanup",
-    batch_id: "B1",
-  });
-  assert.equal(refusedClean.isError, true);
-  assert.match(refusedClean.text, /Q2/);
-  assert.match(refusedClean.text, /dismiss: true/);
-  assert.equal(fs.existsSync(s2.worktree), true);
-
-  // Now Selector dismisses Q2 via promote (dismiss: true)
-  const dismissLose = await executeSimTool("promote", {
-    cwd: repo,
-    id: "Q2",
-    dismiss: true,
-  });
-  assert.equal(Boolean(dismissLose.isError), false, dismissLose.text);
   assert.equal(fs.existsSync(s2.worktree), false);
-
-  // 6. Final propose cleanup (no batch_id) closes finished batch B1 and removes .sim/proposals.json
-  const finalClean = await executeSimTool("propose", {
-    cwd: repo,
-    action: "cleanup",
-  });
-  assert.equal(Boolean(finalClean.isError), false, finalClean.text);
-  assert.ok(finalClean.text.includes("B1: cleaned"));
+  assert.equal(fs.existsSync(s3.worktree), false);
+  assert.equal(fs.existsSync(s4.worktree), false);
   assert.equal(fs.existsSync(proposalsPath(repo)), false);
-
-  // Primary repo is completely clean, with winner landed and P1 recorded in ledger
   assert.equal(git(repo, ["status", "--porcelain"]), "");
+
+  // Ledger recorded both P1A1 (fixed) and P1A2 (falsified), and pending queue is empty
+  const summary = await executeSimTool("summary", { cwd: repo, include_queue: true });
+  assert.equal(Boolean(summary.isError), false, summary.text);
+  assert.ok(summary.text.includes("1 falsified, 1 fixed"));
+  assert.equal(summary.text.includes("### Pending Queue"), false);
+
   const statusAfter = await executeSimTool("propose", { cwd: repo, action: "status" });
   assert.equal(Boolean(statusAfter.isError), false);
   assert.ok(statusAfter.text.includes("No active proposal batches."));
 });
 
-test("propose select pulls locked goal/criteria/baseline, Q# metadata, diff_stat, and unqueued slots via MCP & CLI", async (t) => {
+test("CLI sim select supports --winner and --falsified flags cleanly", (t) => {
   if (!gitAvailable()) {
     t.skip("git not installed");
     return;
   }
   const repo = setupInitializedGitRepo();
-  const baseDir = makeTempDir("sim-propose-select-");
+  const baseDir = makeTempDir("sim-select-cli-");
   t.after(() => {
     rmDir(baseDir);
     rmDir(repo);
   });
 
-  // 1. No active batches fails cleanly
-  const emptySelect = await executeSimTool("propose", { cwd: repo, action: "select" });
-  assert.equal(emptySelect.isError, true);
-  assert.match(emptySelect.text, /no active proposal batches/);
-
-  // 2. Prepare batch via CLI with locked goal, repeatable criteria, baseline, and eval-cmd
-  const prepCli = assertOk(
+  assertOk(
     runCliSync(repo, [
       "propose",
       "prepare",
+      "--goal",
+      "Fix CLI selection",
       "--count",
       "2",
-      "--slug",
-      "sel",
       "--base-dir",
       baseDir,
-      "--goal",
-      "Fix cache eviction bug",
-      "--criteria",
-      "Evicts least-recently-used key on overflow",
-      "--criterion",
-      "Zero external runtime dependencies",
-      "--baseline",
-      "2/2 cache tests fail on HEAD",
-      "--eval-cmd",
-      "node --test",
     ]),
   );
-  assert.ok(prepCli.stdout.includes("- goal: Fix cache eviction bug"));
-  assert.ok(prepCli.stdout.includes("- baseline: 2/2 cache tests fail on HEAD"));
-  assert.ok(prepCli.stdout.includes("### Locked Acceptance Criteria"));
-  assert.ok(prepCli.stdout.includes("- Evicts least-recently-used key on overflow"));
-  assert.ok(prepCli.stdout.includes("- Zero external runtime dependencies"));
-
-  // 3. Before any worker queues, select rejects clearly and rejects prepare-only/force flags
-  const noCandRes = await executeSimTool("propose", { cwd: repo, action: "select" });
-  assert.equal(noCandRes.isError, true);
-  assert.match(noCandRes.text, /no queued candidates ready/);
-
-  const badFlagMcp = await executeSimTool("propose", { cwd: repo, action: "select", goal: "drift" });
-  assert.equal(badFlagMcp.isError, true);
-  assert.match(badFlagMcp.text, /cannot pass goal with action 'select'/);
-
-  const badForceCli = runCliSync(repo, ["propose", "select", "--force"]);
-  assert.equal(badForceCli.status, 2);
-  assert.match(badForceCli.stderr, /cannot pass --force/);
-
-  // 4. Worker 1 commits & queues; Worker 2 stays unqueued
   const store = JSON.parse(fs.readFileSync(proposalsPath(repo), "utf8")) as { batches: ProposalBatch[] };
   const [s1, s2] = store.batches[0].slots;
-  fs.writeFileSync(path.join(s1.worktree, "src", "app.py"), "print('lru-solution')\n", "utf8");
+
+  fs.writeFileSync(path.join(s1.worktree, "src", "app.py"), "print('cli-win')\n", "utf8");
   git(s1.worktree, ["add", "src/app.py"]);
-  git(s1.worktree, ["commit", "--no-gpg-sign", "-m", "fix: implement LRU cache"]);
-  const q1 = await executeSimTool("queue", {
-    cwd: s1.worktree,
-    name: "Cache eviction bug",
-    what: "Implemented Map insertion-order LRU in src/app.py",
-    predicted: "Passes all cache eviction tests",
-    files: ["src/app.py"],
-  });
-  assert.equal(Boolean(q1.isError), false, q1.text);
+  git(s1.worktree, ["commit", "--no-gpg-sign", "-m", "fix: cli winner"]);
+  assertOk(runCliSync(s1.worktree, ["queue", "--name", "CLI bug", "--what", "Fixed CLI bug cleanly"]));
 
-  // 5. Selector pulls deterministic brief via MCP (JSON + Markdown) and CLI (implicit single batch)
-  const selectJson = await executeSimTool("propose", { cwd: repo, action: "select", json: true });
-  assert.equal(Boolean(selectJson.isError), false, selectJson.text);
-  const { brief } = JSON.parse(selectJson.text) as { brief: ProposeSelectBrief };
-  assert.equal(brief.batch_id, "B1");
-  assert.equal(brief.goal, "Fix cache eviction bug");
-  assert.deepEqual(brief.criteria, [
-    "Evicts least-recently-used key on overflow",
-    "Zero external runtime dependencies",
-  ]);
-  assert.equal(brief.baseline, "2/2 cache tests fail on HEAD");
-  assert.equal(brief.eval_cmd, "node --test");
-  assert.equal(brief.candidates.length, 1);
-  assert.equal(brief.candidates[0].id, "Q1");
-  assert.equal(brief.candidates[0].slot, 1);
-  assert.equal(brief.candidates[0].ready, true);
-  assert.ok(brief.candidates[0].diff_stat.includes("src/app.py"));
-  assert.equal(brief.unqueued_slots.length, 1);
-  assert.equal(brief.unqueued_slots[0].index, 2);
-  assert.equal(brief.unqueued_slots[0].branch, s2.branch);
+  fs.writeFileSync(path.join(s2.worktree, "src", "app.py"), "print('cli-fail')\n", "utf8");
+  git(s2.worktree, ["add", "src/app.py"]);
+  git(s2.worktree, ["commit", "--no-gpg-sign", "-m", "fix: cli fail"]);
+  assertOk(runCliSync(s2.worktree, ["queue", "--name", "CLI bug", "--what", "Alternative broken patch"]));
 
-  const selectCli = assertOk(runCliSync(repo, ["propose", "select", "--batch", "B1"]));
-  assert.ok(selectCli.stdout.includes("## SIM Selector Brief (B1)"));
-  assert.ok(selectCli.stdout.includes("Fix cache eviction bug"));
-  assert.ok(selectCli.stdout.includes("Evicts least-recently-used key on overflow"));
-  assert.ok(selectCli.stdout.includes("Call `summary`"));
-  assert.ok(selectCli.stdout.includes("#### Q1 (slot 1 | ready)"));
-  assert.ok(selectCli.stdout.includes("src/app.py"));
-  assert.ok(selectCli.stdout.includes("### Unqueued Slots"));
-
-  // 6. Clean up forced so temp repo exits cleanly
-  const cleanRes = await executeSimTool("propose", { cwd: repo, action: "cleanup", batch_id: "B1", force: true });
-  assert.equal(Boolean(cleanRes.isError), false, cleanRes.text);
+  const selCli = assertOk(
+    runCliSync(repo, [
+      "select",
+      "--winner",
+      "Q1",
+      "--verdict",
+      "fixed",
+      "--observed",
+      "Winner passes all CLI tests.",
+      "--falsified",
+      "Q2:Broke exit code handling.",
+    ]),
+  );
+  assert.ok(selCli.stdout.includes("Selected Q1 from B1"));
+  assert.ok(selCli.stdout.includes("falsified: Promoted Q2"));
+  assert.equal(fs.readFileSync(path.join(repo, "src", "app.py"), "utf8"), "print('cli-win')\n");
+  assert.equal(fs.existsSync(proposalsPath(repo)), false);
+  assert.equal(git(repo, ["status", "--porcelain"]), "");
 });

@@ -4,7 +4,6 @@ export interface PrepareProposalWorktreesOptions {
     simRoot: string;
     callingDir: string;
     batchId: string;
-    slug: string;
     count: number;
     baseDir?: string;
     projectName: string;
@@ -13,6 +12,16 @@ export interface PrepareProposalWorktreesResult {
     baseCommit: string;
     parentDir: string;
     slots: ProposalSlot[];
+}
+export interface ProposalSlotCandidate {
+    id: string;
+    what: string;
+    predicted?: string;
+    files: string[];
+    verdict?: string;
+    base_commit?: string;
+    tip_commit?: string;
+    diff_stat: string;
 }
 export interface ProposalSlotStatus {
     index: number;
@@ -27,14 +36,16 @@ export interface ProposalSlotStatus {
     head_commit?: string;
     queue_ids: string[];
     queue_states: string[];
+    candidates: ProposalSlotCandidate[];
     ready: boolean;
     issues: string[];
 }
 export interface ProposalBatchStatus {
     id: string;
-    slug: string;
     base_commit: string;
     created_at: string;
+    goal: string;
+    baseline?: string;
     eval_cmd?: string;
     setup_cmd?: string;
     slots: ProposalSlotStatus[];

@@ -9,7 +9,7 @@ import { isPlainObject, isStrictInt } from "./core/utils.js";
 
 export const PROPOSALS_FILE = "proposals.json";
 export const PROPOSALS_VERSION = 1;
-export const PROPOSE_ACTIONS = ["prepare", "status", "select", "cleanup"] as const;
+export const PROPOSE_ACTIONS = ["prepare", "status"] as const;
 export type ProposeAction = (typeof PROPOSE_ACTIONS)[number];
 
 export const MIN_PROPOSE_COUNT = 2;
@@ -26,11 +26,9 @@ export interface ProposalSlot {
 
 export interface ProposalBatch {
   id: string;
-  slug: string;
   base_commit: string;
   created_at: string;
-  goal?: string;
-  criteria?: string[];
+  goal: string;
   baseline?: string;
   eval_cmd?: string;
   setup_cmd?: string;
@@ -67,7 +65,7 @@ export function batchIdNum(bid: string): number {
   return m ? Number(m[1]) : 0;
 }
 
-export function sanitizeProposalSlug(raw?: string, fallback = "opt"): string {
+export function sanitizeDirSegment(raw?: string, fallback = "repo"): string {
   const cleaned = (raw ?? "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -129,16 +127,12 @@ export function normalizeProposalStore(data: unknown): ProposalStore {
       slots.push({ index: rawSlot.index, branch, worktree });
     }
 
-    const criteria = Array.isArray(raw.criteria)
-      ? raw.criteria.map((c) => String(c).trim()).filter(Boolean)
-      : [];
+    const goal = typeof raw.goal === "string" ? raw.goal.trim() : "";
     const batch: ProposalBatch = {
       id,
-      slug: sanitizeProposalSlug(typeof raw.slug === "string" ? raw.slug : undefined),
       base_commit: baseCommit.toLowerCase(),
       created_at: typeof raw.created_at === "string" ? raw.created_at : "",
-      ...(typeof raw.goal === "string" && raw.goal.trim() ? { goal: raw.goal.trim() } : {}),
-      ...(criteria.length > 0 ? { criteria } : {}),
+      goal,
       ...(typeof raw.baseline === "string" && raw.baseline.trim() ? { baseline: raw.baseline.trim() } : {}),
       ...(typeof raw.eval_cmd === "string" && raw.eval_cmd.trim() ? { eval_cmd: raw.eval_cmd.trim() } : {}),
       ...(typeof raw.setup_cmd === "string" && raw.setup_cmd.trim() ? { setup_cmd: raw.setup_cmd.trim() } : {}),
@@ -190,6 +184,20 @@ export function getProposalBatch(store: ProposalStore, bid: unknown): ProposalBa
     throw new SimError(`unknown proposal batch ${id}`);
   }
   return found;
+}
+
+export function resolveProposalBatch(store: ProposalStore, bid?: unknown): ProposalBatch {
+  if (bid !== undefined && String(bid).trim() !== "") {
+    return getProposalBatch(store, bid);
+  }
+  if (store.batches.length === 0) {
+    throw new SimError("no active proposal batches");
+  }
+  if (store.batches.length === 1) {
+    return store.batches[0];
+  }
+  const ids = [...store.batches].sort((a, b) => batchIdNum(a.id) - batchIdNum(b.id)).map((b) => b.id);
+  throw new SimError(`multiple active proposal batches (${ids.join(", ")}); pass 'batch_id'`);
 }
 
 export function removeProposalBatch(store: ProposalStore, bid: unknown): ProposalBatch {

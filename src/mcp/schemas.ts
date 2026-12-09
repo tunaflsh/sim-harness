@@ -11,6 +11,7 @@ export const SIM_TOOL_NAMES = [
   "queue",
   "promote",
   "propose",
+  "select",
   "archive",
   "consolidate",
   "init",
@@ -216,7 +217,7 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "propose",
     description:
-      "Manage parallel linked-worktree proposal batches: prepare isolated worktrees with locked acceptance criteria, inspect readiness against pending Q# entries, pull a deterministic slim Selector brief, or clean up orphaned worktrees and finished batches.",
+      "Prepare isolated linked-worktree proposal batches with a locked goal, or inspect batch readiness, pending Q# metadata, and diff stats for coordinator and Selector review.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -225,48 +226,89 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         action: {
           type: "string",
           enum: [...PROPOSE_ACTIONS],
-          description: 'Lifecycle action: "prepare" (default), "status", "select", or "cleanup".',
+          description: 'Action: "prepare" (default) or "status".',
+        },
+        goal: {
+          type: "string",
+          description: "Required for prepare: problem statement and constraints locked on the batch for workers and Selector.",
         },
         count: {
           type: "integer",
           description: "For prepare: number of linked worktrees to create (2..5, default 3).",
         },
-        slug: {
-          type: "string",
-          description: 'For prepare: short branch and directory label (default "opt").',
-        },
         base_dir: {
           type: "string",
           description: "For prepare: parent directory outside the Git repository for created worktrees.",
         },
-        goal: {
+        eval_cmd: {
           type: "string",
-          description: "For prepare: problem statement or target goal locked on the batch for workers and Selector.",
-        },
-        criteria: {
-          type: "array",
-          items: { type: "string" },
-          description: "For prepare: locked acceptance criteria evaluated by the Selector without post-hoc drift.",
+          description: "For prepare: verification or Mock E2E command recorded on the batch.",
         },
         baseline: {
           type: "string",
-          description: "For prepare: concise baseline failure observed on base_commit before branching.",
-        },
-        eval_cmd: {
-          type: "string",
-          description: "For prepare: verification command recorded on the batch for workers and Selector.",
+          description: "For prepare: observed failure when running eval_cmd on base_commit before branching.",
         },
         setup_cmd: {
           type: "string",
-          description: "For prepare: optional per-worktree dependency setup command recorded on the batch.",
+          description: "For prepare: optional per-worktree dependency setup command.",
         },
         batch_id: {
           type: "string",
-          description: "For status, select, or cleanup: target proposal batch ID such as B1.",
+          description: "For status: target proposal batch ID such as B1.",
         },
-        force: {
+        json: {
           type: "boolean",
-          description: "For cleanup: remove worktrees and branches even if still referenced by pending Q# entries.",
+          description: "Return JSON output.",
+        },
+      },
+      required: ["cwd"],
+    },
+  },
+  {
+    name: "select",
+    description:
+      "Pick one winning Q# candidate from a proposal batch or dismiss all candidates. Automatically promotes the winner, records optional falsified entries, dismisses remaining candidates, and cleans up all batch worktrees and branches.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        cwd: CWD_PROP,
+        batch_id: {
+          type: "string",
+          description: "Target proposal batch ID such as B1; optional when only one batch is active.",
+        },
+        winner: {
+          type: "string",
+          description: "Winning Q# ID from the batch to promote onto the primary branch; mutually exclusive with dismiss_all.",
+        },
+        verdict: {
+          type: "string",
+          enum: [...VERDICTS],
+          description: "Final evaluated verdict for winner.",
+        },
+        observed: {
+          type: "string",
+          description: "Self-contained observed outcome for winner without transient Q# references.",
+        },
+        dismiss_all: {
+          type: "boolean",
+          description: "Dismiss every candidate in the batch and clean up all worktrees; mutually exclusive with winner.",
+        },
+        falsified: {
+          type: "array",
+          description: "Optional non-winning Q# entries in the batch to record as falsified instead of silently dismissing.",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              id: { type: "string", description: "Non-winning Q# ID from the batch." },
+              observed: {
+                type: "string",
+                description: "Self-contained observed failure reason without transient Q# references.",
+              },
+            },
+            required: ["id", "observed"],
+          },
         },
         json: {
           type: "boolean",

@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { SimError } from "../core/errors.js";
 import { realpathSafe } from "../core/fs.js";
 import { COMMIT_HASH_RE, detectGitWorktree, runGit, runGitReadOnly } from "../core/git.js";
-import { sanitizeProposalSlug } from "../proposals.js";
+import { sanitizeDirSegment } from "../proposals.js";
 import { queueIdNum } from "../queue.js";
 import { dirtyNonSimFiles } from "./worktree-helpers.js";
 export function requirePrimaryGitWorktree(callingDir, actionLabel) {
@@ -94,23 +94,23 @@ export function prepareProposalWorktrees(options) {
         throw new SimError(`primary worktree (${primaryTop}) has uncommitted tracked changes (${preview}); commit or stash them before running 'propose prepare'`);
     }
     const batchLower = options.batchId.toLowerCase();
-    const projectSlug = sanitizeProposalSlug(options.projectName || path.basename(primaryTop), "repo");
+    const projectSeg = sanitizeDirSegment(options.projectName || path.basename(primaryTop), "repo");
     const rawParentDir = options.baseDir
         ? path.resolve(options.callingDir, options.baseDir)
-        : path.join(os.tmpdir(), `sim-propose-${projectSlug}-${batchLower}`);
+        : path.join(os.tmpdir(), `sim-propose-${projectSeg}-${batchLower}`);
     const canonParentCheck = realpathSafe(rawParentDir);
     if (canonParentCheck === primaryTop || canonParentCheck.startsWith(primaryTop + path.sep)) {
         throw new SimError(`base_dir (${rawParentDir}) must be outside the Git repository (${primaryTop})`);
     }
     const planned = [];
     for (let i = 1; i <= options.count; i += 1) {
-        const branch = `sim/propose-${batchLower}-${options.slug}-${i}`;
-        const rawPath = path.join(rawParentDir, `${options.slug}-${i}`);
+        const branch = `sim/propose-${batchLower}-${i}`;
+        const rawPath = path.join(rawParentDir, `${batchLower}-${i}`);
         if (runGitReadOnly(primaryTop, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).ok) {
-            throw new SimError(`branch ${branch} already exists; clean up or choose a different slug`);
+            throw new SimError(`branch ${branch} already exists; clean up or choose a different batch`);
         }
         if (fs.existsSync(rawPath)) {
-            throw new SimError(`worktree path ${rawPath} already exists; clean up or choose a different base_dir/slug`);
+            throw new SimError(`worktree path ${rawPath} already exists; clean up or choose a different base_dir`);
         }
         planned.push({ index: i, branch, rawPath });
     }
@@ -120,7 +120,7 @@ export function prepareProposalWorktrees(options) {
     const created = [];
     try {
         for (const plan of planned) {
-            const slotPath = path.join(resolvedParentDir, `${options.slug}-${plan.index}`);
+            const slotPath = path.join(resolvedParentDir, `${batchLower}-${plan.index}`);
             const addRes = runGit(primaryTop, ["worktree", "add", "-b", plan.branch, slotPath, baseCommit]);
             if (!addRes.ok) {
                 throw new SimError(`failed to create worktree ${slotPath} on branch ${plan.branch}: ${addRes.stderr || addRes.stdout || "unknown error"}`);
@@ -186,6 +186,21 @@ export function inspectProposalBatch(simRoot, batch, queueItems) {
             const mergesRes = runGitReadOnly(slot.worktree, ["rev-list", "--merges", `${batch.base_commit}..HEAD`]);
             hasMerges = Boolean(mergesRes.ok && mergesRes.stdout);
         }
+        const candidates = matched.map((item) => {
+            const baseCommit = item.base_commit ?? batch.base_commit;
+            const tipCommit = item.tip_commit ?? headCommit;
+            const diffStat = primaryTop ? readCandidateDiffStat(primaryTop, baseCommit, tipCommit) : "";
+            return {
+                id: item.id,
+                what: item.what,
+                ...(item.predicted ? { predicted: item.predicted } : {}),
+                files: item.files,
+                ...(item.verdict ? { verdict: item.verdict } : {}),
+                ...(baseCommit ? { base_commit: baseCommit } : {}),
+                ...(tipCommit ? { tip_commit: tipCommit } : {}),
+                diff_stat: diffStat,
+            };
+        });
         const issues = [];
         if (!exists) {
             if (branchExists || queueIds.length > 0) {
@@ -218,15 +233,17 @@ export function inspectProposalBatch(simRoot, batch, queueItems) {
             ...(headCommit ? { head_commit: headCommit } : {}),
             queue_ids: queueIds,
             queue_states: queueStates,
+            candidates,
             ready,
             issues,
         };
     });
     return {
         id: batch.id,
-        slug: batch.slug,
         base_commit: batch.base_commit,
         created_at: batch.created_at,
+        goal: batch.goal,
+        ...(batch.baseline ? { baseline: batch.baseline } : {}),
         ...(batch.eval_cmd ? { eval_cmd: batch.eval_cmd } : {}),
         ...(batch.setup_cmd ? { setup_cmd: batch.setup_cmd } : {}),
         slots,

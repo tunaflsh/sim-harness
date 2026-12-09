@@ -6,7 +6,7 @@ import { SimError } from "../core/errors.js";
 import { realpathSafe } from "../core/fs.js";
 import { COMMIT_HASH_RE, detectGitWorktree, runGit, runGitReadOnly } from "../core/git.js";
 import type { ProposalBatch, ProposalSlot } from "../proposals.js";
-import { sanitizeProposalSlug } from "../proposals.js";
+import { sanitizeDirSegment } from "../proposals.js";
 import { queueIdNum, type QueueItem } from "../queue.js";
 import { dirtyNonSimFiles } from "./worktree-helpers.js";
 
@@ -14,7 +14,6 @@ export interface PrepareProposalWorktreesOptions {
   simRoot: string;
   callingDir: string;
   batchId: string;
-  slug: string;
   count: number;
   baseDir?: string;
   projectName: string;
@@ -24,6 +23,17 @@ export interface PrepareProposalWorktreesResult {
   baseCommit: string;
   parentDir: string;
   slots: ProposalSlot[];
+}
+
+export interface ProposalSlotCandidate {
+  id: string;
+  what: string;
+  predicted?: string;
+  files: string[];
+  verdict?: string;
+  base_commit?: string;
+  tip_commit?: string;
+  diff_stat: string;
 }
 
 export interface ProposalSlotStatus {
@@ -39,15 +49,17 @@ export interface ProposalSlotStatus {
   head_commit?: string;
   queue_ids: string[];
   queue_states: string[];
+  candidates: ProposalSlotCandidate[];
   ready: boolean;
   issues: string[];
 }
 
 export interface ProposalBatchStatus {
   id: string;
-  slug: string;
   base_commit: string;
   created_at: string;
+  goal: string;
+  baseline?: string;
   eval_cmd?: string;
   setup_cmd?: string;
   slots: ProposalSlotStatus[];
@@ -164,10 +176,10 @@ export function prepareProposalWorktrees(
   }
 
   const batchLower = options.batchId.toLowerCase();
-  const projectSlug = sanitizeProposalSlug(options.projectName || path.basename(primaryTop), "repo");
+  const projectSeg = sanitizeDirSegment(options.projectName || path.basename(primaryTop), "repo");
   const rawParentDir = options.baseDir
     ? path.resolve(options.callingDir, options.baseDir)
-    : path.join(os.tmpdir(), `sim-propose-${projectSlug}-${batchLower}`);
+    : path.join(os.tmpdir(), `sim-propose-${projectSeg}-${batchLower}`);
   const canonParentCheck = realpathSafe(rawParentDir);
   if (canonParentCheck === primaryTop || canonParentCheck.startsWith(primaryTop + path.sep)) {
     throw new SimError(`base_dir (${rawParentDir}) must be outside the Git repository (${primaryTop})`);
@@ -175,13 +187,13 @@ export function prepareProposalWorktrees(
 
   const planned: Array<{ index: number; branch: string; rawPath: string }> = [];
   for (let i = 1; i <= options.count; i += 1) {
-    const branch = `sim/propose-${batchLower}-${options.slug}-${i}`;
-    const rawPath = path.join(rawParentDir, `${options.slug}-${i}`);
+    const branch = `sim/propose-${batchLower}-${i}`;
+    const rawPath = path.join(rawParentDir, `${batchLower}-${i}`);
     if (runGitReadOnly(primaryTop, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).ok) {
-      throw new SimError(`branch ${branch} already exists; clean up or choose a different slug`);
+      throw new SimError(`branch ${branch} already exists; clean up or choose a different batch`);
     }
     if (fs.existsSync(rawPath)) {
-      throw new SimError(`worktree path ${rawPath} already exists; clean up or choose a different base_dir/slug`);
+      throw new SimError(`worktree path ${rawPath} already exists; clean up or choose a different base_dir`);
     }
     planned.push({ index: i, branch, rawPath });
   }
@@ -193,7 +205,7 @@ export function prepareProposalWorktrees(
   const created: ProposalSlot[] = [];
   try {
     for (const plan of planned) {
-      const slotPath = path.join(resolvedParentDir, `${options.slug}-${plan.index}`);
+      const slotPath = path.join(resolvedParentDir, `${batchLower}-${plan.index}`);
       const addRes = runGit(primaryTop, ["worktree", "add", "-b", plan.branch, slotPath, baseCommit]);
       if (!addRes.ok) {
         throw new SimError(
@@ -269,6 +281,22 @@ export function inspectProposalBatch(
       hasMerges = Boolean(mergesRes.ok && mergesRes.stdout);
     }
 
+    const candidates: ProposalSlotCandidate[] = matched.map((item) => {
+      const baseCommit = item.base_commit ?? batch.base_commit;
+      const tipCommit = item.tip_commit ?? headCommit;
+      const diffStat = primaryTop ? readCandidateDiffStat(primaryTop, baseCommit, tipCommit) : "";
+      return {
+        id: item.id,
+        what: item.what,
+        ...(item.predicted ? { predicted: item.predicted } : {}),
+        files: item.files,
+        ...(item.verdict ? { verdict: item.verdict } : {}),
+        ...(baseCommit ? { base_commit: baseCommit } : {}),
+        ...(tipCommit ? { tip_commit: tipCommit } : {}),
+        diff_stat: diffStat,
+      };
+    });
+
     const issues: string[] = [];
     if (!exists) {
       if (branchExists || queueIds.length > 0) {
@@ -296,6 +324,7 @@ export function inspectProposalBatch(
       ...(headCommit ? { head_commit: headCommit } : {}),
       queue_ids: queueIds,
       queue_states: queueStates,
+      candidates,
       ready,
       issues,
     };
@@ -303,9 +332,10 @@ export function inspectProposalBatch(
 
   return {
     id: batch.id,
-    slug: batch.slug,
     base_commit: batch.base_commit,
     created_at: batch.created_at,
+    goal: batch.goal,
+    ...(batch.baseline ? { baseline: batch.baseline } : {}),
     ...(batch.eval_cmd ? { eval_cmd: batch.eval_cmd } : {}),
     ...(batch.setup_cmd ? { setup_cmd: batch.setup_cmd } : {}),
     slots,

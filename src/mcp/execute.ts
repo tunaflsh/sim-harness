@@ -1,6 +1,11 @@
 import { executeInit } from "../app/init.js";
 import { executeArchive, executeConsolidate } from "../app/ledger-ops.js";
-import { executeProposeCleanup, executeProposePrepare, executeProposeSelect, executeProposeStatus } from "../app/propose.js";
+import {
+  executeProposePrepare,
+  executeProposeStatus,
+  executeSelect,
+  type SelectFalsifiedEntry,
+} from "../app/propose.js";
 import { executeCheckTools, executeFind, executeSummary } from "../app/query.js";
 import {
   executeDismissSkill,
@@ -315,33 +320,28 @@ export async function executeSimTool(
           throw new SimError(`'action' must be one of ${PROPOSE_ACTIONS.join(", ")}`);
         }
         const action = actionRaw as ProposeAction;
-        const count = optInt(rawArgs, "count");
-        const slug = optNonEmptyString(rawArgs, "slug");
-        const baseDir = optNonEmptyString(rawArgs, "base_dir");
         const goal = optString(rawArgs, "goal");
-        const criteria = optStringArray(rawArgs, "criteria");
+        const count = optInt(rawArgs, "count");
+        const baseDir = optNonEmptyString(rawArgs, "base_dir");
         const baseline = optString(rawArgs, "baseline");
         const evalCmd = optString(rawArgs, "eval_cmd");
         const setupCmd = optString(rawArgs, "setup_cmd");
         const batchId = optNonEmptyString(rawArgs, "batch_id");
-        const force = optBool(rawArgs, "force");
         const asJson = optBool(rawArgs, "json") ?? false;
 
         if (action === "prepare") {
           if (batchId !== undefined) {
             throw new SimError("cannot pass 'batch_id' with action 'prepare'");
           }
-          if (force !== undefined) {
-            throw new SimError("cannot pass 'force' with action 'prepare'");
+          if (!goal || !goal.trim()) {
+            throw new SimError("'goal' is required for action 'prepare'");
           }
           const res = await executeProposePrepare({
             simRoot,
             callingDir: worktreeRoot,
-            count,
-            slug,
-            baseDir,
             goal,
-            criteria,
+            count,
+            baseDir,
             baseline,
             evalCmd,
             setupCmd,
@@ -350,11 +350,9 @@ export async function executeSimTool(
         }
 
         const prepareOnly = [
-          count !== undefined ? "count" : null,
-          slug !== undefined ? "slug" : null,
-          baseDir !== undefined ? "base_dir" : null,
           goal !== undefined ? "goal" : null,
-          criteria !== undefined ? "criteria" : null,
+          count !== undefined ? "count" : null,
+          baseDir !== undefined ? "base_dir" : null,
           baseline !== undefined ? "baseline" : null,
           evalCmd !== undefined ? "eval_cmd" : null,
           setupCmd !== undefined ? "setup_cmd" : null,
@@ -363,27 +361,54 @@ export async function executeSimTool(
           throw new SimError(`cannot pass ${prepareOnly.join(", ")} with action '${action}'`);
         }
 
-        if (action === "status") {
-          if (force !== undefined) {
-            throw new SimError("cannot pass 'force' with action 'status'");
+        const res = executeProposeStatus({ simRoot, batchId });
+        return { text: asJson ? JSON.stringify(res.json, null, 2) : res.text.trimEnd() };
+      }
+
+      case "select": {
+        const { simRoot, worktreeRoot } = requireProjectRoots(cwd);
+        const batchId = optNonEmptyString(rawArgs, "batch_id");
+        const winner = optNonEmptyString(rawArgs, "winner");
+        const verdict = optString(rawArgs, "verdict");
+        const observed = optString(rawArgs, "observed");
+        const dismissAll = optBool(rawArgs, "dismiss_all") ?? false;
+        const asJson = optBool(rawArgs, "json") ?? false;
+
+        let falsified: SelectFalsifiedEntry[] | undefined;
+        if (rawArgs.falsified !== undefined) {
+          if (!Array.isArray(rawArgs.falsified)) {
+            throw new SimError("'falsified' must be a list of { id, observed } objects");
           }
-          const res = executeProposeStatus({ simRoot, batchId });
-          return { text: asJson ? JSON.stringify(res.json, null, 2) : res.text.trimEnd() };
+          falsified = rawArgs.falsified.map((entry, idx) => {
+            if (!isPlainObject(entry)) {
+              throw new SimError(`'falsified[${idx}]' must be an object with 'id' and 'observed'`);
+            }
+            for (const key of Object.keys(entry)) {
+              if (key !== "id" && key !== "observed") {
+                throw new SimError(`unexpected key '${key}' in 'falsified[${idx}]'`);
+              }
+            }
+            if (typeof entry.id !== "string" || !entry.id.trim()) {
+              throw new SimError(`'falsified[${idx}].id' must be a non-empty Q# string`);
+            }
+            if (typeof entry.observed !== "string" || !entry.observed.trim()) {
+              throw new SimError(`'falsified[${idx}].observed' must be a non-empty string`);
+            }
+            return { id: entry.id, observed: entry.observed };
+          });
         }
 
-        if (action === "select") {
-          if (force !== undefined) {
-            throw new SimError("cannot pass 'force' with action 'select'");
-          }
-          const res = executeProposeSelect({ simRoot, batchId });
-          return { text: asJson ? JSON.stringify(res.json, null, 2) : res.text.trimEnd() };
-        }
-
-        const res = await executeProposeCleanup({
+        const res = await executeSelect({
           simRoot,
           callingDir: worktreeRoot,
           batchId,
-          force: Boolean(force),
+          winner,
+          verdict,
+          observed,
+          dismissAll,
+          falsified,
+          env,
+          style: MCP_PROMOTE_STYLE,
         });
         return { text: asJson ? JSON.stringify(res.json, null, 2) : res.text.trimEnd() };
       }
