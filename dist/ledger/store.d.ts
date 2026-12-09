@@ -8,7 +8,7 @@ export declare function ledgerPath(root: string): string;
 export declare function normalizeName(name: string): string;
 export declare function canonicalId(text: unknown): string;
 export declare function idNum(pid: string): number;
-export declare function newLedger(project?: string): Ledger;
+export declare function newLedger(): Ledger;
 export declare function normalizeLedger(data: unknown): Ledger;
 export declare function loadLedger(root: string): Ledger;
 export declare function saveLedger(root: string, ledger: Ledger): void;

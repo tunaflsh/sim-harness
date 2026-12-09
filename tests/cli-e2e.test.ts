@@ -154,7 +154,7 @@ test("sync preserves bytes and mtime across CRLF AGENTS.md, peer GEMINI.md, and 
   assertAllUntouched("sim init");
 });
 
-test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -> tools -> archive/reopen -> re-init", (t) => {
+test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -> tools -> archive/unarchive -> re-init", (t) => {
   const p = makeTempDir();
   t.after(() => rmDir(p));
   copyToyProject(p);
@@ -181,10 +181,6 @@ test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -
       "--tags",
       "vulkan",
       "reflections",
-      "--harness",
-      "dsh",
-      "--model",
-      "deepseek-v4.1-flash-1017",
     ],
   });
   assert.ok(firstPromo.stdout.includes("Promoted Q1 -> Created P1: attempt 1 falsified (reverted)"));
@@ -221,7 +217,7 @@ test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -
   assert.ok(show.includes("#1 falsified (reverted)"));
   assert.ok(show.includes("#2 falsified —"));
   assert.ok(show.includes("predicted: Reflections match reference orientation"));
-  assert.ok(show.includes("harness=dsh model=deepseek-v4.1-flash-1017"));
+  assert.ok(show.includes("files: src/app.py"));
   assert.ok(show.includes("evidence: captures/p1_a1_diff.png"));
 
   // Combining --id with search filters fails cleanly
@@ -292,7 +288,7 @@ test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -
   assert.equal(summaryWithTool.includes("tools/capture-frame.py"), false);
   assert.equal(summaryWithTool.includes("UNDOCUMENTED"), false);
 
-  // Archive -> hidden from briefing, promote fails without --reopen, succeeds with --reopen
+  // Archive -> hidden from briefing, promote fails until explicitly unarchived
   assertOk(runCliSync(p, ["archive", "P1"]));
   assert.equal(summaryOf(p).includes("**P1**"), false);
   assert.equal(runCliSync(p, ["find", "reflection"]).status, 1);
@@ -303,15 +299,11 @@ test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -
   assertOk(runCliSync(p, queueArgs({ pid: "P1", verdict: "regressed", i: 99 })));
   const blocked = runCliSync(p, ["promote", "Q1"]);
   assert.equal(blocked.status, 2);
-  assert.match(blocked.stderr, /P1 is archived.*--reopen/);
+  assert.match(blocked.stderr, /P1 is archived.*unarchive/);
 
-  const reopened = assertOk(runCliSync(p, ["promote", "Q1", "--reopen"]));
-  assert.ok(reopened.stdout.includes("Promoted Q1 -> Updated P1 (reopened): attempt 3 regressed"));
-  assert.ok(summaryOf(p).includes("**P1**"));
-
-  // Re-archive and explicitly unarchive
-  assertOk(runCliSync(p, ["archive", "P1"]));
   assertOk(runCliSync(p, ["archive", "P1", "--unarchive"]));
+  const unarchivedPromo = assertOk(runCliSync(p, ["promote", "Q1"]));
+  assert.ok(unarchivedPromo.stdout.includes("Promoted Q1 -> Updated P1: attempt 3 regressed"));
   assert.ok(summaryOf(p).includes("**P1**"));
 
   // Prose survived and re-init sync is idempotent
@@ -321,7 +313,7 @@ test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -
   assert.deepEqual(fs.readFileSync(path.join(p, "AGENTS.md")), before);
 });
 
-test("consolidate, lineage pointers, env provenance, repeatable list flags, and subdirectory discovery", (t) => {
+test("consolidate, lineage pointers, repeatable list flags, and subdirectory discovery", (t) => {
   const p = makeTempDir();
   t.after(() => rmDir(p));
   copyToyProject(p);
@@ -348,7 +340,7 @@ test("consolidate, lineage pointers, env provenance, repeatable list flags, and 
         "t2,t3",
       ],
     },
-    { cwd: path.join(p, "src"), env: { SIM_HARNESS: "dsh", SIM_MODEL: "m-9" } },
+    { cwd: path.join(p, "src") },
   );
   recordAttempt(p, { name: "Crash in loader on start", i: 2 });
   const consolidated = assertOk(
@@ -392,8 +384,8 @@ test("consolidate, lineage pointers, env provenance, repeatable list flags, and 
   const a1 = p1.attempts[0];
   assert.deepEqual(a1.files, ["a.py", "b.py", "c.py"]);
   assert.deepEqual(a1.evidence, ["e1.png", "e2.png"]);
-  assert.equal(a1.harness, "dsh");
-  assert.equal(a1.model, "m-9");
+  assert.equal("harness" in a1, false);
+  assert.equal("model" in a1, false);
   assert.deepEqual(p3.tags, ["t1", "t2", "t3", "startup"]);
 });
 

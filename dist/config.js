@@ -14,7 +14,6 @@ export const VCS_MODES = ["tracked", "local"];
 export const DEFAULT_SYNC_TARGETS = ["AGENTS.md"];
 export const DEFAULT_CONFIG = {
     version: CONFIG_VERSION,
-    project: "",
     tools_dir: "tools",
     skills_dir: ".agents/skills",
     tool_gate_mode: "enforce",
@@ -36,10 +35,9 @@ export function lockPath(root) {
 export function isInitialized(root) {
     return isExistingFile(configPath(root));
 }
-export function defaultConfig(project = "") {
+export function defaultConfig() {
     return {
         ...DEFAULT_CONFIG,
-        project,
         tools_ignore: [...DEFAULT_CONFIG.tools_ignore],
         sync_targets: [...DEFAULT_CONFIG.sync_targets],
     };
@@ -118,9 +116,6 @@ export function validateConfig(cfg) {
     if (!isStrictInt(version) || version < 1 || version > CONFIG_VERSION) {
         throw new SimError(`config.version ${JSON.stringify(version)} is unsupported (expected 1..${CONFIG_VERSION})`);
     }
-    if (typeof raw.project !== "string") {
-        throw new SimError("config.project must be a string");
-    }
     const toolsDir = normDir(raw.tools_dir, "tools_dir");
     const skillsDir = normDir(raw.skills_dir, "skills_dir");
     if (!skillsDir) {
@@ -174,7 +169,6 @@ export function validateConfig(cfg) {
     }
     return {
         version,
-        project: raw.project,
         tools_dir: toolsDir,
         skills_dir: skillsDir,
         tool_gate_mode: raw.tool_gate_mode,
@@ -190,11 +184,7 @@ export function loadConfig(root) {
     if (!isInitialized(root)) {
         throw new SimError(`${root} is not a sim-harness project (missing ${SIM_DIR}/${CONFIG_FILE}); run \`sim init\``);
     }
-    const cfg = validateConfig(readJson(p));
-    if (!cfg.project) {
-        cfg.project = path.basename(path.resolve(root));
-    }
-    return cfg;
+    return validateConfig(readJson(p));
 }
 export function writeConfig(root, cfg) {
     const validated = validateConfig(cfg);

@@ -94,7 +94,7 @@ export function prepareProposalWorktrees(options) {
         throw new SimError(`primary worktree (${primaryTop}) has uncommitted tracked changes (${preview}); commit or stash them before running 'propose prepare'`);
     }
     const batchLower = options.batchId.toLowerCase();
-    const projectSeg = sanitizeDirSegment(options.projectName || path.basename(primaryTop), "repo");
+    const projectSeg = sanitizeDirSegment(path.basename(primaryTop), "repo");
     const rawParentDir = options.baseDir
         ? path.resolve(options.callingDir, options.baseDir)
         : path.join(os.tmpdir(), `sim-propose-${projectSeg}`);

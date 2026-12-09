@@ -21,37 +21,20 @@ function extractPromoteOverrides(rawArgs) {
     if (overridePid && overrideName) {
         throw new SimError("pass either 'problem_id' or 'name', not both");
     }
-    const what = optString(rawArgs, "what");
-    const predicted = optString(rawArgs, "predicted");
     const observed = optString(rawArgs, "observed");
     const verdict = optString(rawArgs, "verdict");
     const reverted = optBool(rawArgs, "reverted");
-    const reopen = optBool(rawArgs, "reopen");
-    const files = optStringArray(rawArgs, "files");
-    const evidence = optStringArray(rawArgs, "evidence");
     const tags = optStringArray(rawArgs, "tags");
-    const harness = optString(rawArgs, "harness");
-    const model = optString(rawArgs, "model");
-    const timestamp = optString(rawArgs, "timestamp");
     return {
         ...(overridePid !== undefined ? { problem_id: overridePid } : {}),
         ...(overrideName !== undefined ? { name: overrideName } : {}),
-        ...(what !== undefined ? { what } : {}),
-        ...(predicted !== undefined ? { predicted } : {}),
         ...(observed !== undefined ? { observed } : {}),
         ...(verdict !== undefined ? { verdict } : {}),
         ...(reverted !== undefined ? { reverted } : {}),
-        ...(reopen !== undefined ? { reopen } : {}),
-        ...(files !== undefined ? { files } : {}),
-        ...(evidence !== undefined ? { evidence } : {}),
         ...(tags !== undefined ? { tags } : {}),
-        ...(harness !== undefined ? { harness } : {}),
-        ...(model !== undefined ? { model } : {}),
-        ...(timestamp !== undefined ? { timestamp } : {}),
     };
 }
 export async function executeSimTool(toolName, rawArgs, opts = {}) {
-    const env = opts.env ?? process.env;
     try {
         const toolDef = TOOL_BY_NAME.get(toolName);
         if (!toolDef) {
@@ -64,9 +47,7 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
         const cwd = resolveStartCwd(rawArgs, opts.defaultCwd);
         switch (toolDef.name) {
             case "init": {
-                const force = optBool(rawArgs, "force") ?? false;
                 const shouldInstallHook = optBool(rawArgs, "install_git_hook") ?? false;
-                const projectName = optString(rawArgs, "project_name");
                 const toolsDir = optString(rawArgs, "tools_dir");
                 const skillsDir = optString(rawArgs, "skills_dir");
                 const toolGateMode = optString(rawArgs, "tool_gate_mode");
@@ -83,14 +64,11 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 }
                 const outcome = await executeInit({
                     root: cwd,
-                    force,
                     installGitHook: shouldInstallHook,
                     createDir: true,
                     validateExistingLedger: false,
-                    defaultProjectNameFallback: "project",
                     worktreeLabel: "'init'",
                     patch: {
-                        ...(projectName !== undefined ? { projectName } : {}),
                         ...(toolsDir !== undefined ? { toolsDir } : {}),
                         ...(skillsDir !== undefined ? { skillsDir } : {}),
                         ...(toolGateMode !== undefined ? { toolGateMode: toolGateMode } : {}),
@@ -128,9 +106,8 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
             case "summary": {
                 const root = requireProjectRoot(cwd);
                 const tags = optStringArray(rawArgs, "tags") ?? [];
-                const budget = optInt(rawArgs, "budget");
                 const includeQueue = optBool(rawArgs, "include_queue") ?? false;
-                const res = executeSummary({ simRoot: root, tags, budget, includeQueue });
+                const res = executeSummary({ simRoot: root, tags, includeQueue });
                 return { text: res.text.trimEnd() };
             }
             case "queue": {
@@ -142,12 +119,9 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const observed = optString(rawArgs, "observed");
                 const verdict = optString(rawArgs, "verdict");
                 const reverted = optBool(rawArgs, "reverted");
-                const reopen = optBool(rawArgs, "reopen") ?? false;
                 const files = optStringArray(rawArgs, "files") ?? [];
                 const evidence = optStringArray(rawArgs, "evidence") ?? [];
                 const tags = optStringArray(rawArgs, "tags") ?? [];
-                const harness = optString(rawArgs, "harness") ?? env.SIM_HARNESS ?? "";
-                const model = optString(rawArgs, "model") ?? env.SIM_MODEL ?? "";
                 const timestamp = optString(rawArgs, "timestamp");
                 const baseCommit = optString(rawArgs, "base_commit");
                 const tipCommit = optString(rawArgs, "tip_commit");
@@ -162,17 +136,13 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                     observed,
                     verdict,
                     reverted,
-                    reopen,
                     files,
                     evidence,
                     tags,
-                    harness,
-                    model,
                     timestamp,
                     baseCommit,
                     tipCommit,
                     backfill,
-                    env,
                 });
                 const lines = [res.summaryLine, ...res.warnings.map((w) => `warning: ${w}`)];
                 return { text: lines.join("\n") };
@@ -214,7 +184,6 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                             qid,
                             dismiss,
                             overrides: explicitOverrides,
-                            env,
                             style: MCP_PROMOTE_STYLE,
                         })
                         : dismiss
@@ -224,7 +193,6 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                                 qid,
                                 onPushed,
                                 overrides: explicitOverrides,
-                                env,
                                 style: MCP_PROMOTE_STYLE,
                             });
                     const lines = [
@@ -242,10 +210,9 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                     return { text: res.summaryLine };
                 }
                 const strict = optBool(rawArgs, "strict") ?? false;
-                const asJson = optBool(rawArgs, "json") ?? false;
                 const res = await executePromoteSkills({ simRoot, worktreeRoot, skill, strict });
                 return {
-                    text: asJson ? JSON.stringify(res.json, null, 2) : res.text,
+                    text: res.text,
                     isError: res.failed,
                 };
             }
@@ -253,10 +220,9 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const { simRoot, worktreeRoot } = requireProjectRoots(cwd);
                 const statusOnly = optBool(rawArgs, "status") ?? false;
                 const batchId = optNonEmptyString(rawArgs, "batch_id");
-                const asJson = optBool(rawArgs, "json") ?? false;
                 if (statusOnly) {
                     const res = executeProposeStatus({ simRoot, batchId });
-                    return { text: asJson ? JSON.stringify(res.json, null, 2) : res.text.trimEnd() };
+                    return { text: res.text.trimEnd() };
                 }
                 if (batchId !== undefined) {
                     throw new SimError("'batch_id' is status-only; pass 'status: true'");
@@ -280,7 +246,7 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                     evalCmd,
                     setupCmd,
                 });
-                return { text: asJson ? JSON.stringify(res.json, null, 2) : res.text.trimEnd() };
+                return { text: res.text.trimEnd() };
             }
             case "select": {
                 const { simRoot, worktreeRoot } = requireProjectRoots(cwd);
@@ -289,7 +255,6 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const verdict = optString(rawArgs, "verdict");
                 const observed = optString(rawArgs, "observed");
                 const dismissAll = optBool(rawArgs, "dismiss_all") ?? false;
-                const asJson = optBool(rawArgs, "json") ?? false;
                 let falsified;
                 if (rawArgs.falsified !== undefined) {
                     if (!Array.isArray(rawArgs.falsified)) {
@@ -322,10 +287,9 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                     observed,
                     dismissAll,
                     falsified,
-                    env,
                     style: MCP_PROMOTE_STYLE,
                 });
-                return { text: asJson ? JSON.stringify(res.json, null, 2) : res.text.trimEnd() };
+                return { text: res.text.trimEnd() };
             }
             case "find": {
                 const root = requireProjectRoot(cwd);
@@ -334,21 +298,14 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const tags = optStringArray(rawArgs, "tags") ?? [];
                 const verdicts = [...(optStringArray(rawArgs, "verdicts") ?? [])];
                 const includeArchived = optBool(rawArgs, "include_archived") ?? false;
-                const asJson = optBool(rawArgs, "json") ?? false;
                 if (rawId !== undefined) {
                     if (query.trim() || tags.length > 0 || verdicts.length > 0) {
                         throw new SimError("cannot combine 'id' lookup with 'query', 'tags', or 'verdicts'");
                     }
                     const res = executeFind({ simRoot: root, ids: [rawId] });
-                    if (asJson) {
-                        return { text: JSON.stringify(res.json, null, 2) };
-                    }
                     return { text: res.text.trimEnd() };
                 }
                 const res = executeFind({ simRoot: root, query, tags, verdicts, includeArchived });
-                if (asJson) {
-                    return { text: JSON.stringify(res.json, null, 2) };
-                }
                 return { text: res.text.trimEnd() };
             }
             case "archive": {
@@ -374,12 +331,10 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
             }
             case "check_tools": {
                 const { simRoot, worktreeRoot } = requireProjectRoots(cwd);
-                const staged = optBool(rawArgs, "staged") ?? false;
                 const strict = optBool(rawArgs, "strict") ?? false;
-                const asJson = optBool(rawArgs, "json") ?? false;
-                const res = executeCheckTools({ simRoot, worktreeRoot, staged, strict });
+                const res = executeCheckTools({ simRoot, worktreeRoot, staged: false, strict });
                 return {
-                    text: asJson ? JSON.stringify(res.json, null, 2) : res.text,
+                    text: res.text,
                     isError: res.failed,
                 };
             }

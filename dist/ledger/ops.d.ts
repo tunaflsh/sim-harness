@@ -3,7 +3,7 @@ export declare const REQUIRED_TEXT_FIELDS: readonly ["what", "observed"];
 export declare function collectFieldLengthWarnings(fields: Array<[string, string]>): string[];
 /**
  * Record one *evaluated* attempt. Problems are created only here (never unattempted).
- * Logging against an archived problem fails with a clear hint unless `reopen: true`.
+ * Logging against an archived problem fails with a clear hint to unarchive it first.
  */
 export declare function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult;
 export declare function setArchived(ledger: Ledger, pid: string, archived: boolean, now?: string): {

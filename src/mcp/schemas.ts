@@ -58,7 +58,6 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           items: { type: "string" },
           description: "Filter to problems carrying all specified tags, case-insensitive.",
         },
-        budget: { type: "integer", description: "Char budget override before switching to a 1-line index." },
         include_queue: {
           type: "boolean",
           description: "Coordinator option: include pending Q# entries awaiting review or feedback.",
@@ -93,7 +92,6 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           description: "Filter to attempts matching any of these verdicts.",
         },
         include_archived: { type: "boolean", description: "Include archived problems in search results." },
-        json: { type: "boolean", description: "Return JSON output." },
       },
       required: ["cwd"],
     },
@@ -108,9 +106,7 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       additionalProperties: false,
       properties: {
         cwd: CWD_PROP,
-        staged: { type: "boolean", description: "Inspect only staged files under tools_dir." },
         strict: { type: "boolean", description: "Fail on undocumented tools even in warn or off mode." },
-        json: { type: "boolean", description: "Return JSON output." },
       },
       required: ["cwd"],
     },
@@ -132,7 +128,6 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         observed: { type: "string", description: "Observed outcome if already tested locally." },
         verdict: { type: "string", enum: [...VERDICTS], description: "Suggested verdict if already tested locally." },
         reverted: { type: "boolean", description: "Whether changes were reverted." },
-        reopen: { type: "boolean", description: "Request reopening an archived problem on promotion." },
         files: { type: "array", items: { type: "string" }, description: "Repo-relative modified or inspected file paths." },
         evidence: {
           type: "array",
@@ -140,8 +135,6 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           description: "Repo-relative paths to logs, diffs, or captures.",
         },
         tags: { type: "array", items: { type: "string" }, description: "Tags to attach on promotion." },
-        harness: { type: "string", description: "Harness audit tag; defaults to SIM_HARNESS." },
-        model: { type: "string", description: "Model audit tag; defaults to SIM_MODEL." },
         timestamp: { type: "string", description: "ISO-8601 timestamp." },
         base_commit: {
           type: "string",
@@ -188,8 +181,6 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         },
         problem_id: { type: "string", description: "Override target P# problem ID." },
         name: { type: "string", description: "Override problem title." },
-        what: { type: "string", description: "Override what was tried." },
-        predicted: { type: "string", description: "Override predicted outcome." },
         observed: {
           type: "string",
           description: "Self-contained observed outcome without transient Q# references; required when promoting an awaiting-feedback Q#.",
@@ -200,15 +191,8 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           description: "Final evaluated verdict; required when promoting an awaiting-feedback Q#.",
         },
         reverted: { type: "boolean", description: "Override reverted flag." },
-        reopen: { type: "boolean", description: "Unarchive an archived target problem on promotion." },
-        files: { type: "array", items: { type: "string" }, description: "Override or append file paths." },
-        evidence: { type: "array", items: { type: "string" }, description: "Override or append evidence paths." },
         tags: { type: "array", items: { type: "string" }, description: "Extra tags to append." },
-        harness: { type: "string", description: "Override harness tag." },
-        model: { type: "string", description: "Override model tag." },
-        timestamp: { type: "string", description: "Override ISO-8601 timestamp." },
         strict: { type: "boolean", description: "For skill promotion: fail if undocumented tools remain even in warn or off mode." },
-        json: { type: "boolean", description: "For skill promotion: return JSON output." },
       },
       required: ["cwd"],
     },
@@ -225,7 +209,7 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         status: {
           type: "boolean",
           description:
-            "Return batch status, pending Q# metadata, and diff stats instead of preparing worktrees. Ignores all other parameters except batch_id and json.",
+            "Return batch status, pending Q# metadata, and diff stats instead of preparing worktrees. Ignores all other parameters except batch_id.",
         },
         goal: {
           type: "string",
@@ -255,10 +239,6 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         batch_id: {
           type: "string",
           description: "Status-only: target proposal batch ID such as B1.",
-        },
-        json: {
-          type: "boolean",
-          description: "Return JSON output.",
         },
       },
       required: ["cwd"],
@@ -309,10 +289,6 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
             },
             required: ["id", "observed"],
           },
-        },
-        json: {
-          type: "boolean",
-          description: "Return JSON output.",
         },
       },
       required: ["cwd"],
@@ -365,7 +341,6 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       additionalProperties: false,
       properties: {
         cwd: CWD_PROP,
-        project_name: { type: "string", description: "Project name in .sim/config.json; defaults to directory basename." },
         tools_dir: { type: "string", description: 'Helper scripts directory; defaults to "tools". Pass "" to disable tool checks.' },
         skills_dir: { type: "string", description: 'Tool skills directory; defaults to ".agents/skills".' },
         tool_gate_mode: { type: "string", enum: [...TOOL_GATE_MODES], description: 'Tool check mode; defaults to "enforce".' },
@@ -393,7 +368,6 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           type: "boolean",
           description: "Insert the staged pre-commit tool check into .git/hooks/pre-commit. Preserves POSIX shell hooks and rejects non-shell hooks.",
         },
-        force: { type: "boolean", description: "Reset config to defaults plus passed options instead of merging; never overwrites the ledger." },
       },
       required: ["cwd"],
     },

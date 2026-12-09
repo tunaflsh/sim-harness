@@ -16,7 +16,6 @@ export interface PrepareProposalWorktreesOptions {
   batchId: string;
   count: number;
   baseDir?: string;
-  projectName: string;
 }
 
 export interface PrepareProposalWorktreesResult {
@@ -176,7 +175,7 @@ export function prepareProposalWorktrees(
   }
 
   const batchLower = options.batchId.toLowerCase();
-  const projectSeg = sanitizeDirSegment(options.projectName || path.basename(primaryTop), "repo");
+  const projectSeg = sanitizeDirSegment(path.basename(primaryTop), "repo");
   const rawParentDir = options.baseDir
     ? path.resolve(options.callingDir, options.baseDir)
     : path.join(os.tmpdir(), `sim-propose-${projectSeg}`);

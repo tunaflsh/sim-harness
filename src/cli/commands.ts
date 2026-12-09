@@ -103,7 +103,6 @@ async function cmdInit(args: string[], globalProject: string | undefined, io: Cl
   const parsed = parseSubArgs(args, {
     booleans: new Set(["interactive", "force", "install-git-hook"]),
     strings: new Set([
-      "project-name",
       "tools-dir",
       "skills-dir",
       "tool-gate-mode",
@@ -124,9 +123,6 @@ async function cmdInit(args: string[], globalProject: string | undefined, io: Cl
 
   const root = resolveCwd(io, (parsed.flags.project as string | undefined) ?? globalProject);
   const patch: InitPatch = {};
-  if (parsed.flags["project-name"] !== undefined) {
-    patch.projectName = parsed.flags["project-name"] as string;
-  }
   if (parsed.flags["tools-dir"] !== undefined) {
     patch.toolsDir = parsed.flags["tools-dir"] as string;
   }
@@ -171,7 +167,6 @@ async function cmdInit(args: string[], globalProject: string | undefined, io: Cl
     patch,
     createDir: false,
     validateExistingLedger: true,
-    defaultProjectNameFallback: "",
     worktreeLabel: "`sim init`",
     preValidate: !interactive,
     ...(interactive
@@ -364,7 +359,7 @@ async function cmdCheckTools(args: string[], globalProject: string | undefined, 
 
 async function cmdQueue(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
   const parsed = parseSubArgs(args, {
-    booleans: new Set(["reverted", "no-reverted", "reopen", "backfill"]),
+    booleans: new Set(["reverted", "no-reverted", "backfill"]),
     strings: new Set([
       "id",
       "name",
@@ -374,8 +369,6 @@ async function cmdQueue(args: string[], globalProject: string | undefined, io: C
       "verdict",
       "base-commit",
       "tip-commit",
-      "harness",
-      "model",
       "timestamp",
     ]),
     multi: new Set(["files", "evidence", "tags"]),
@@ -419,18 +412,14 @@ async function cmdQueue(args: string[], globalProject: string | undefined, io: C
     predicted: parsed.flags.predicted as string | undefined,
     observed: parsed.flags.observed as string | undefined,
     verdict,
-    reopen: Boolean(parsed.flags.reopen),
     reverted,
     files: (parsed.flags.files as string[] | undefined) ?? [],
     evidence: (parsed.flags.evidence as string[] | undefined) ?? [],
     tags: splitCsv((parsed.flags.tags as string[] | undefined) ?? []),
-    harness: parsed.flags.harness as string | undefined,
-    model: parsed.flags.model as string | undefined,
     timestamp: parsed.flags.timestamp as string | undefined,
     baseCommit: parsed.flags["base-commit"] as string | undefined,
     tipCommit: parsed.flags["tip-commit"] as string | undefined,
     backfill: Boolean(parsed.flags.backfill),
-    env: io.env,
   });
 
   for (const w of res.warnings) {
@@ -442,21 +431,16 @@ async function cmdQueue(args: string[], globalProject: string | undefined, io: C
 
 async function cmdPromote(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
   const parsed = parseSubArgs(args, {
-    booleans: new Set(["skills", "dismiss", "continue", "json", "strict", "reverted", "no-reverted", "reopen"]),
+    booleans: new Set(["skills", "dismiss", "continue", "json", "strict", "reverted", "no-reverted"]),
     strings: new Set([
       "skill",
       "on-pushed",
       "problem-id",
       "name",
-      "what",
-      "predicted",
       "observed",
       "verdict",
-      "harness",
-      "model",
-      "timestamp",
     ]),
-    multi: new Set(["files", "evidence", "tags"]),
+    multi: new Set(["tags"]),
   });
   if (parsed.help) {
     io.stdout(SUB_HELP.promote);
@@ -516,18 +500,10 @@ async function cmdPromote(args: string[], globalProject: string | undefined, io:
     const explicitOverrides: PendingPromoteOverrides = {
       ...(overridePid !== undefined ? { problem_id: overridePid } : {}),
       ...(overrideName !== undefined ? { name: overrideName } : {}),
-      ...(parsed.flags.what !== undefined ? { what: parsed.flags.what as string } : {}),
-      ...(parsed.flags.predicted !== undefined ? { predicted: parsed.flags.predicted as string } : {}),
       ...(parsed.flags.observed !== undefined ? { observed: parsed.flags.observed as string } : {}),
       ...(overrideVerdict !== undefined ? { verdict: overrideVerdict } : {}),
       ...(overrideReverted !== undefined ? { reverted: overrideReverted } : {}),
-      ...(parsed.flags.reopen ? { reopen: true } : {}),
-      ...(parsed.flags.files !== undefined ? { files: parsed.flags.files as string[] } : {}),
-      ...(parsed.flags.evidence !== undefined ? { evidence: parsed.flags.evidence as string[] } : {}),
       ...(parsed.flags.tags !== undefined ? { tags: splitCsv(parsed.flags.tags as string[]) } : {}),
-      ...(parsed.flags.harness !== undefined ? { harness: parsed.flags.harness as string } : {}),
-      ...(parsed.flags.model !== undefined ? { model: parsed.flags.model as string } : {}),
-      ...(parsed.flags.timestamp !== undefined ? { timestamp: parsed.flags.timestamp as string } : {}),
     };
 
     const res = continueOp
@@ -536,7 +512,6 @@ async function cmdPromote(args: string[], globalProject: string | undefined, io:
           qid,
           dismiss,
           overrides: explicitOverrides,
-          env: io.env,
           style: CLI_PROMOTE_STYLE,
         })
       : dismiss
@@ -546,7 +521,6 @@ async function cmdPromote(args: string[], globalProject: string | undefined, io:
             qid,
             onPushed,
             overrides: explicitOverrides,
-            env: io.env,
             style: CLI_PROMOTE_STYLE,
           });
 
@@ -680,7 +654,6 @@ async function cmdSelect(args: string[], globalProject: string | undefined, io: 
     observed: parsed.flags.observed as string | undefined,
     dismissAll: Boolean(parsed.flags["dismiss-all"]),
     falsified: parseCliFalsifiedEntries(parsed.flags.falsified as string[] | undefined),
-    env: io.env,
     style: CLI_PROMOTE_STYLE,
   });
   if (parsed.flags.json) {

@@ -74,7 +74,6 @@ export interface ExecuteSelectOptions {
   observed?: string;
   dismissAll?: boolean;
   falsified?: SelectFalsifiedEntry[];
-  env?: NodeJS.ProcessEnv;
   style?: PromoteMessageStyle;
 }
 
@@ -229,7 +228,6 @@ export async function executeProposePrepare(options: ExecuteProposePrepareOption
       batchId,
       count,
       baseDir: options.baseDir,
-      projectName: cfg.project,
     });
 
     const batch: ProposalBatch = {
@@ -357,7 +355,6 @@ export async function executeSelect(options: ExecuteSelectOptions): Promise<Sele
       simRoot: options.simRoot,
       qid: winnerId,
       overrides: { verdict: winnerVerdict, observed: winnerObserved },
-      env: options.env,
       style: options.style,
     });
   }
@@ -368,7 +365,6 @@ export async function executeSelect(options: ExecuteSelectOptions): Promise<Sele
       simRoot: options.simRoot,
       qid: entry.id,
       overrides: { verdict: "falsified", observed: entry.observed },
-      env: options.env,
       style: options.style,
     });
     falsifiedResults.push(res);

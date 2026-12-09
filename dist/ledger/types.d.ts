@@ -13,8 +13,6 @@ export interface Attempt {
     reverted: boolean;
     files: string[];
     evidence: string[];
-    harness: string;
-    model: string;
     timestamp: string;
     origin?: string;
 }
@@ -23,7 +21,6 @@ export interface Problem {
     name: string;
     archived: boolean;
     tags: string[];
-    opened_at: string;
     updated_at: string;
     attempts: Attempt[];
     aka?: string[];
@@ -32,7 +29,6 @@ export interface Problem {
 }
 export interface Ledger {
     version: number;
-    project: string;
     next_id: number;
     problems: Problem[];
 }
@@ -43,13 +39,10 @@ export interface LogAttemptInput {
     predicted?: string;
     pid?: string;
     name?: string;
-    reopen?: boolean;
     reverted?: boolean;
     files?: string[];
     evidence?: string[];
     tags?: string[];
-    harness?: string;
-    model?: string;
     timestamp?: string;
     now?: string;
 }
@@ -57,7 +50,6 @@ export interface LogResult {
     problem: Problem;
     attempt: Attempt;
     created: boolean;
-    reopened: boolean;
     warnings: string[];
 }
 export interface ConsolidateInput {

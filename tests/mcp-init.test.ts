@@ -30,7 +30,6 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
   // All flat init options applied accurately
   const initAll = await executeSimTool("init", {
     cwd: project,
-    project_name: "custom-proj",
     tools_dir: "scripts",
     skills_dir: "docs/skills",
     tool_gate_mode: "warn",
@@ -38,12 +37,11 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
     summary_budget_chars: 8192,
     vcs_mode: "local",
     sync_targets: ["AGENTS.md", "CLAUDE.md"],
-    queue_rule: "Queue failed builds and regressions via `queue` (`sim queue`).",
-    force: false,
+    queue_rule: "Queue failed builds and regressions via `queue`.",
   });
   assert.equal(Boolean(initAll.isError), false, initAll.text);
   const cfg1 = JSON.parse(fs.readFileSync(path.join(project, ".sim", "config.json"), "utf8"));
-  assert.equal(cfg1.project, "custom-proj");
+  assert.equal("project" in cfg1, false);
   assert.equal(cfg1.tools_dir, "scripts");
   assert.equal(cfg1.skills_dir, "docs/skills");
   assert.equal(cfg1.tool_gate_mode, "warn");
@@ -51,33 +49,39 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
   assert.equal(cfg1.summary_budget_chars, 8192);
   assert.equal(cfg1.vcs_mode, "local");
   assert.deepEqual(cfg1.sync_targets, ["AGENTS.md", "CLAUDE.md"]);
-  assert.equal(cfg1.queue_rule, "Queue failed builds and regressions via `queue` (`sim queue`).");
+  assert.equal(cfg1.queue_rule, "Queue failed builds and regressions via `queue`.");
   assert.ok(
-    fs.readFileSync(path.join(project, "AGENTS.md"), "utf8").includes("2. Queue failed builds and regressions via `queue` (`sim queue`)."),
+    fs.readFileSync(path.join(project, "AGENTS.md"), "utf8").includes("2. Queue failed builds and regressions via `queue`."),
   );
 
-  // Record an entry, then re-init with force: true resets config to defaults while keeping ledger
+  // Record an entry, then re-init preserves existing ledger and merges updated options
   await recordDirect({
     cwd: project,
-    name: "Survives force reinit",
-    what: "Tested reset",
+    name: "Survives reinit",
+    what: "Tested merge",
     observed: "Kept ledger",
     verdict: "fixed",
   });
-  const forced = await executeSimTool("init", {
+  const merged = await executeSimTool("init", {
     cwd: project,
-    force: true,
-    project_name: "reset-proj",
+    tools_dir: "tools",
+    queue_rule: "",
   });
-  assert.equal(Boolean(forced.isError), false, forced.text);
-  assert.ok(forced.text.includes("kept existing"));
+  assert.equal(Boolean(merged.isError), false, merged.text);
+  assert.ok(merged.text.includes("kept existing"));
   const cfg2 = JSON.parse(fs.readFileSync(path.join(project, ".sim", "config.json"), "utf8"));
-  assert.equal(cfg2.project, "reset-proj");
   assert.equal(cfg2.tools_dir, "tools");
-  assert.deepEqual(cfg2.tools_ignore, []);
-  assert.equal(cfg2.summary_budget_chars, 16000);
-  assert.equal(cfg2.vcs_mode, "tracked");
+  assert.equal(cfg2.summary_budget_chars, 8192);
+  assert.equal(cfg2.vcs_mode, "local");
   assert.equal(cfg2.queue_rule, "");
+
+  // Removed params like project_name and force are rejected cleanly on MCP init
+  const badProjectName = await executeSimTool("init", { cwd: project, project_name: "legacy" });
+  assert.equal(badProjectName.isError, true);
+  assert.match(badProjectName.text, /unknown argument\(s\) for tool 'init': project_name/);
+  const badForce = await executeSimTool("init", { cwd: project, force: true });
+  assert.equal(badForce.isError, true);
+  assert.match(badForce.text, /unknown argument\(s\) for tool 'init': force/);
 
   // Unknown arguments rejected on every tool
   const unknownCheck = await executeSimTool("check_tools", { cwd: project, bogus: true });

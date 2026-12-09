@@ -12,12 +12,9 @@ export interface QueueItem {
     observed?: string;
     verdict?: Verdict;
     reverted?: boolean;
-    reopen?: boolean;
     files: string[];
     evidence: string[];
     tags: string[];
-    harness: string;
-    model: string;
     timestamp: string;
     worktree?: string;
     branch?: string;
@@ -38,12 +35,9 @@ export interface EnqueueInput {
     observed?: string;
     verdict?: string;
     reverted?: boolean;
-    reopen?: boolean;
     files?: string[];
     evidence?: string[];
     tags?: string[];
-    harness?: string;
-    model?: string;
     timestamp?: string;
     now?: string;
     worktree?: string;

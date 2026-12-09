@@ -24,7 +24,7 @@ import { type Ledger, type LogAttemptInput, type LogResult, type Verdict } from 
 import { makeTempDir, rmDir, ts } from "./helpers.js";
 
 function makeCfg(): SimConfig {
-  const c = defaultConfig("demo");
+  const c = defaultConfig();
   c.tools_dir = "";
   return c;
 }
@@ -45,13 +45,10 @@ function log(
     predicted: opts.predicted,
     observed: opts.observed ?? `observed ${n}`,
     now: opts.now ?? ts(n),
-    reopen: opts.reopen,
     reverted: opts.reverted,
     files: opts.files,
     evidence: opts.evidence,
     tags: opts.tags,
-    harness: opts.harness,
-    model: opts.model,
     timestamp: opts.timestamp,
   });
 }
@@ -84,25 +81,22 @@ function bigLedger(nFalsified = 35, nFixed = 5, attempts = 3): Ledger {
 // --------------------------------------------------------------------------- creation, verdicts & archive protection
 
 test("newLedger is empty and default config uses 16000 budget and AGENTS.md", () => {
-  const ledger = newLedger("demo");
-  assert.deepEqual(ledger, { version: 1, project: "demo", next_id: 1, problems: [] });
+  const ledger = newLedger();
+  assert.deepEqual(ledger, { version: 1, next_id: 1, problems: [] });
   assert.equal(DEFAULT_CONFIG.summary_budget_chars, 16000);
   assert.deepEqual(DEFAULT_CONFIG.sync_targets, ["AGENTS.md"]);
 });
 
 test("logAttempt creates problem with required fields, optional predicted, and ergonomic reverted defaults", () => {
-  const ledger = newLedger("demo");
+  const ledger = newLedger();
   // falsified defaults reverted: true even when reverted is omitted; predicted is optional
   const res = log(ledger, "falsified", 0, {
     name: "Reflection pass dark",
     files: ["a.cpp"],
     evidence: ["cap.png"],
     tags: ["vulkan", "reflections"],
-    harness: "dsh",
-    model: "m1",
   });
   assert.equal(res.created, true);
-  assert.equal(res.reopened, false);
   const p = res.problem;
   assert.equal(p.id, "P1");
   assert.equal(ledger.next_id, 2);
@@ -115,10 +109,7 @@ test("logAttempt creates problem with required fields, optional predicted, and e
   assert.equal("predicted" in a1, false);
   assert.deepEqual(a1.files, ["a.cpp"]);
   assert.deepEqual(a1.evidence, ["cap.png"]);
-  assert.equal(a1.harness, "dsh");
-  assert.equal(a1.model, "m1");
   assert.equal(a1.timestamp, ts(0));
-  assert.equal(p.opened_at, ts(0));
   assert.equal(p.updated_at, ts(0));
 
   // falsified with explicit reverted: false keeps diagnostic change
@@ -137,11 +128,11 @@ test("logAttempt creates problem with required fields, optional predicted, and e
   assert.equal(log(ledger, "regressed", 5, { pid: "P1", reverted: true }).attempt.reverted, true);
 });
 
-test("verdicts accumulate without mutating archived flag; harness/model omitted from briefing and shown in show", () => {
+test("verdicts accumulate without mutating archived flag; predicted shown in renderShow when present", () => {
   const ledger = newLedger();
-  log(ledger, "falsified", 0, { name: "Cache race", what: "Tried atomic flag", harness: "dsh", model: "model-x" });
+  log(ledger, "falsified", 0, { name: "Cache race", what: "Tried atomic flag" });
   log(ledger, "falsified", 1, { pid: "P1", predicted: "No race", reverted: false });
-  log(ledger, "fixed", 2, { pid: "P1", harness: "codex", model: "model-y" });
+  log(ledger, "fixed", 2, { pid: "P1" });
   const p = ledger.problems[0];
   assert.equal(p.archived, false);
   assert.equal(verdictCounts(p), "2 falsified, 1 fixed");
@@ -150,19 +141,15 @@ test("verdicts accumulate without mutating archived flag; harness/model omitted 
   assert.match(summary, /- \*\*P1\*\* \[2 falsified, 1 fixed\]: Cache race/);
   assert.ok(summary.includes("A1 ✗ falsified (reverted): Tried atomic flag | observed: observed 0"));
   assert.ok(summary.includes("A2 ✗ falsified: tried approach 1 | observed: observed 1"));
-  assert.equal(summary.includes("model-x"), false);
-  assert.equal(summary.includes("harness="), false);
 
   const shown = renderShow(ledger, p);
-  assert.match(shown, /harness=dsh model=model-x/);
-  assert.match(shown, /harness=codex model=model-y/);
   assert.ok(shown.includes("what: Tried atomic flag"));
   assert.ok(shown.includes("predicted: No race"));
   // A1 had no predicted, so only 1 predicted line should appear
   assert.equal(shown.split("predicted:").length - 1, 1);
 });
 
-test("logging against an archived or superseded problem fails with clear hint unless --reopen is passed", () => {
+test("logging against an archived or superseded problem fails with clear hint until unarchived", () => {
   const ledger = newLedger();
   log(ledger, "fixed", 0, { name: "Old shader bug" });
   log(ledger, "falsified", 1, { name: "Shader dup" });
@@ -181,31 +168,25 @@ test("logging against an archived or superseded problem fails with clear hint un
     (err: unknown) =>
       err instanceof SimError &&
       err.message.includes("P1 is archived (superseded by P3)") &&
-      err.message.includes("--reopen"),
+      err.message.includes("unarchive"),
   );
   // Logging by old name matches active P3 via aka (instead of hitting archived P1)
   const viaOldName = log(ledger, "partial", 6, { name: "  OLD shader BUG!! " });
   assert.equal(viaOldName.problem.id, "P3");
   assert.equal(viaOldName.created, false);
 
-  // Archiving P3 directly and trying to log by id or name fails without --reopen
+  // Archiving P3 directly and trying to log by id or name fails until unarchived
   const { changed } = archiveProblem(ledger, "P3", ts(7));
   assert.equal(changed, true);
   assert.equal(archiveProblem(ledger, "P3", ts(8)).changed, false);
   assert.throws(
     () => log(ledger, "regressed", 9, { pid: "P3" }),
-    (err: unknown) => err instanceof SimError && err.message.includes("P3 is archived") && err.message.includes("--reopen"),
+    (err: unknown) => err instanceof SimError && err.message.includes("P3 is archived") && err.message.includes("unarchive"),
   );
   assert.throws(
     () => log(ledger, "regressed", 10, { name: "unified SHADER bug" }),
-    (err: unknown) => err instanceof SimError && err.message.includes("P3 is archived") && err.message.includes("--reopen"),
+    (err: unknown) => err instanceof SimError && err.message.includes("P3 is archived") && err.message.includes("unarchive"),
   );
-
-  // Passing reopen: true unarchives cleanly (and clears superseded_by if reopening a source)
-  const reopenedP1 = log(ledger, "regressed", 11, { pid: "P1", reopen: true });
-  assert.equal(reopenedP1.reopened, true);
-  assert.equal(reopenedP1.problem.archived, false);
-  assert.equal(reopenedP1.problem.superseded_by, undefined);
 });
 
 test("logAttempt rejects unevaluated attempts, bad verdict, bad targets, and warns on long fields", () => {
@@ -233,14 +214,13 @@ test("logAttempt rejects unevaluated attempts, bad verdict, bad targets, and war
   const res2 = log(ledger, "partial", 1, { observed: "y".repeat(280) });
   assert.deepEqual(res2.warnings, []);
 
-  // Optional backdated timestamp validates ISO strings and preserves earliest opened_at / latest updated_at
+  // Optional backdated timestamp validates ISO strings and preserves latest updated_at
   assert.throws(() => log(ledger, "falsified", 2, { timestamp: "not-a-date" }), /ISO timestamp/);
   const backdated = log(ledger, "falsified", 3, {
     pid: res2.problem.id,
     timestamp: "2025-01-15T10:00:00Z",
   });
   assert.equal(backdated.attempt.timestamp, "2025-01-15T10:00:00Z");
-  assert.equal(backdated.problem.opened_at, "2025-01-15T10:00:00Z");
   assert.equal(backdated.problem.updated_at, ts(1));
 });
 
@@ -274,7 +254,6 @@ test("normalized name dedup, canonicalId, and non-destructive consolidate preser
   assert.deepEqual(consolidated.supersedes, ["P1", "P2"]);
   assert.deepEqual(consolidated.tags, ["vulkan", "gpu", "render"]);
   assert.deepEqual(consolidated.aka, ["Reflection pass output inverted", "Shadow seams"]);
-  assert.equal(consolidated.opened_at, ts(0));
   assert.deepEqual(
     consolidated.attempts.map((x) => x.timestamp),
     [ts(0), ts(1), ts(2)],
@@ -544,13 +523,27 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
 
 // --------------------------------------------------------------------------- persistence & normalization
 
-test("save/load roundtrip and normalizeLedger validation", (t) => {
+test("save/load roundtrip omits empty/default fields and normalizeLedger strips legacy keys", (t) => {
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
 
-  const ledger = newLedger("demo");
-  log(ledger, "partial", 0, { name: "Persist me" });
+  const ledger = newLedger();
+  log(ledger, "partial", 0, { name: "Persist me", predicted: "Should persist predicted" });
   saveLedger(dir, ledger);
+  const rawSaved = JSON.parse(fs.readFileSync(path.join(dir, ".sim", "ledger.json"), "utf8")) as {
+    project?: unknown;
+    problems: Array<Record<string, unknown> & { attempts: Array<Record<string, unknown>> }>;
+  };
+  assert.equal("project" in rawSaved, false);
+  assert.equal("archived" in rawSaved.problems[0], false);
+  assert.equal("tags" in rawSaved.problems[0], false);
+  assert.equal("opened_at" in rawSaved.problems[0], false);
+  assert.equal("reverted" in rawSaved.problems[0].attempts[0], false);
+  assert.equal("files" in rawSaved.problems[0].attempts[0], false);
+  assert.equal("evidence" in rawSaved.problems[0].attempts[0], false);
+  assert.equal("harness" in rawSaved.problems[0].attempts[0], false);
+  assert.equal("model" in rawSaved.problems[0].attempts[0], false);
+  assert.equal(rawSaved.problems[0].attempts[0].predicted, "Should persist predicted");
   assert.deepEqual(loadLedger(dir), ledger);
 
   // Unknown extra keys on problems/attempts/top-level are stripped cleanly and next_id advances past max problem ID

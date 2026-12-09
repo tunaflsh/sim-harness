@@ -115,7 +115,6 @@ export async function executeProposePrepare(options) {
             batchId,
             count,
             baseDir: options.baseDir,
-            projectName: cfg.project,
         });
         const batch = {
             id: batchId,
@@ -229,7 +228,6 @@ export async function executeSelect(options) {
             simRoot: options.simRoot,
             qid: winnerId,
             overrides: { verdict: winnerVerdict, observed: winnerObserved },
-            env: options.env,
             style: options.style,
         });
     }
@@ -239,7 +237,6 @@ export async function executeSelect(options) {
             simRoot: options.simRoot,
             qid: entry.id,
             overrides: { verdict: "falsified", observed: entry.observed },
-            env: options.env,
             style: options.style,
         });
         falsifiedResults.push(res);

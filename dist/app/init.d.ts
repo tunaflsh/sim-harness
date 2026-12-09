@@ -1,6 +1,5 @@
 import { type SimConfig, type ToolGateMode, type VcsMode } from "../config.js";
 export interface InitPatch {
-    projectName?: string;
     toolsDir?: string;
     skillsDir?: string;
     toolGateMode?: ToolGateMode;
@@ -19,8 +18,6 @@ export interface ExecuteInitOptions {
     createDir?: boolean;
     /** Validate existing `ledger.json` with `loadLedger` before writing config (CLI). Default: false. */
     validateExistingLedger?: boolean;
-    /** Fallback project name when `path.basename(root)` is empty (e.g. `"project"` in MCP). Default: `""`. */
-    defaultProjectNameFallback?: string;
     /** Command label in linked-worktree error message (e.g. ``"`sim init`"`` or `"'init'"`). Default: `"'init'"`. */
     worktreeLabel?: string;
     /** Pre-validate config before acquiring the lock so invalid values never create `.sim/.lock`. Default: false. */

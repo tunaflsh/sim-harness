@@ -70,14 +70,11 @@ export function recordAttempt(
     predicted?: string;
     observed?: string;
     more?: string[];
-    reopen?: boolean;
   } = {},
   runOpts: { cwd?: string; env?: Record<string, string | undefined> } = {},
 ) {
   const queued = assertOk(runCliSync(project, queueArgs(opts), runOpts));
   const match = queued.stdout.match(/Queued (Q\d+)/);
   assert.ok(match, `expected Queued Q# in output, got: ${queued.stdout}`);
-  const promoteArgs = ["promote", match[1]];
-  if (opts.reopen) promoteArgs.push("--reopen");
-  return assertOk(runCliSync(project, promoteArgs, runOpts));
+  return assertOk(runCliSync(project, ["promote", match[1]], runOpts));
 }

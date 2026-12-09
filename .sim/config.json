@@ -1,6 +1,5 @@
 {
   "version": 1,
-  "project": "sim-harness",
   "tools_dir": "",
   "skills_dir": ".agents/skills",
   "tool_gate_mode": "enforce",

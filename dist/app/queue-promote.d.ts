@@ -13,17 +13,13 @@ export interface ExecuteQueueOptions {
     observed?: string;
     verdict?: string;
     reverted?: boolean;
-    reopen?: boolean;
     files?: string[];
     evidence?: string[];
     tags?: string[];
-    harness?: string;
-    model?: string;
     timestamp?: string;
     baseCommit?: string;
     tipCommit?: string;
     backfill?: boolean;
-    env?: NodeJS.ProcessEnv;
 }
 export interface QueueResult {
     item: QueueItem;
@@ -36,7 +32,7 @@ export interface PromoteMessageStyle {
     verdictLabel?: string;
     rerunPromoteHint?: (qid: string) => string;
 }
-export declare function buildLogInputFromQueueItem(item: QueueItem, overrides: PendingPromoteOverrides, env?: NodeJS.ProcessEnv, style?: PromoteMessageStyle): LogAttemptInput;
+export declare function buildLogInputFromQueueItem(item: QueueItem, overrides: PendingPromoteOverrides, style?: PromoteMessageStyle): LogAttemptInput;
 export interface PromoteQueueResult {
     dismissed: boolean;
     qid: string;
@@ -50,7 +46,6 @@ export interface ExecutePromoteContinueOptions {
     qid: string;
     dismiss?: boolean;
     overrides?: PendingPromoteOverrides;
-    env?: NodeJS.ProcessEnv;
     style?: PromoteMessageStyle;
 }
 export declare function executePromoteContinue(options: ExecutePromoteContinueOptions): Promise<PromoteQueueResult>;
@@ -65,7 +60,6 @@ export interface ExecutePromoteAcceptOptions {
     qid: string;
     onPushed?: OnPushedMode;
     overrides?: PendingPromoteOverrides;
-    env?: NodeJS.ProcessEnv;
     style?: PromoteMessageStyle;
 }
 export declare function executePromoteAccept(options: ExecutePromoteAcceptOptions): Promise<PromoteQueueResult>;

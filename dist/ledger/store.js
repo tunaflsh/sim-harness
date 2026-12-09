@@ -33,10 +33,9 @@ export function idNum(pid) {
     const m = ID_RE.exec(pid);
     return m ? Number(m[1]) : 0;
 }
-export function newLedger(project = "") {
+export function newLedger() {
     return {
         version: LEDGER_VERSION,
-        project,
         next_id: 1,
         problems: [],
     };
@@ -50,11 +49,9 @@ function normalizeAttempt(raw, fallbackNum) {
         what,
         observed: typeof a.observed === "string" ? a.observed : "",
         verdict,
-        reverted: typeof a.reverted === "boolean" ? a.reverted : verdict === "falsified",
+        reverted: typeof a.reverted === "boolean" ? a.reverted : false,
         files: Array.isArray(a.files) ? a.files.map((f) => String(f)) : [],
         evidence: Array.isArray(a.evidence) ? a.evidence.map((e) => String(e)) : [],
-        harness: typeof a.harness === "string" ? a.harness : "",
-        model: typeof a.model === "string" ? a.model : "",
         timestamp: typeof a.timestamp === "string" ? a.timestamp : "",
     };
     if (typeof a.predicted === "string" && a.predicted.trim()) {
@@ -69,7 +66,7 @@ export function normalizeLedger(data) {
     if (!isPlainObject(data)) {
         throw new SimError("ledger.json must contain a JSON object");
     }
-    const led = newLedger(typeof data.project === "string" ? data.project : String(data.project ?? ""));
+    const led = newLedger();
     const version = data.version === undefined ? LEDGER_VERSION : data.version;
     if (!isStrictInt(version) || version < 1 || version > LEDGER_VERSION) {
         throw new SimError(`ledger.json version ${JSON.stringify(version)} is unsupported (expected 1..${LEDGER_VERSION})`);
@@ -99,14 +96,16 @@ export function normalizeLedger(data) {
         if (!Array.isArray(attempts)) {
             throw new SimError(`${id}: 'attempts' must be a list`);
         }
-        const openedAt = typeof raw.opened_at === "string" ? raw.opened_at : "";
-        const updatedAt = typeof raw.updated_at === "string" ? raw.updated_at : openedAt;
+        const updatedAt = typeof raw.updated_at === "string"
+            ? raw.updated_at
+            : typeof raw.opened_at === "string"
+                ? raw.opened_at
+                : "";
         const prob = {
             id,
             name: typeof raw.name === "string" ? raw.name : id,
             archived,
             tags: tags.map((t) => String(t)),
-            opened_at: openedAt,
             updated_at: updatedAt,
             attempts: attempts.map((a, idx) => normalizeAttempt(a, idx + 1)),
         };
@@ -135,12 +134,43 @@ export function normalizeLedger(data) {
 export function loadLedger(root) {
     const lp = ledgerPath(root);
     if (!fs.existsSync(lp)) {
-        return newLedger(path.basename(path.resolve(root)));
+        return newLedger();
     }
     return normalizeLedger(readJson(lp));
 }
+function serializeAttempt(a) {
+    return {
+        attempt: a.attempt,
+        what: a.what,
+        ...(a.predicted ? { predicted: a.predicted } : {}),
+        observed: a.observed,
+        verdict: a.verdict,
+        ...(a.reverted ? { reverted: true } : {}),
+        ...(a.files.length > 0 ? { files: a.files } : {}),
+        ...(a.evidence.length > 0 ? { evidence: a.evidence } : {}),
+        timestamp: a.timestamp,
+        ...(a.origin ? { origin: a.origin } : {}),
+    };
+}
+function serializeProblem(p) {
+    return {
+        id: p.id,
+        name: p.name,
+        ...(p.archived ? { archived: true } : {}),
+        ...(p.tags.length > 0 ? { tags: p.tags } : {}),
+        updated_at: p.updated_at,
+        attempts: p.attempts.map(serializeAttempt),
+        ...(p.aka && p.aka.length > 0 ? { aka: p.aka } : {}),
+        ...(p.supersedes && p.supersedes.length > 0 ? { supersedes: p.supersedes } : {}),
+        ...(p.superseded_by ? { superseded_by: p.superseded_by } : {}),
+    };
+}
 export function saveLedger(root, ledger) {
-    writeJson(ledgerPath(root), ledger);
+    writeJson(ledgerPath(root), {
+        version: ledger.version,
+        next_id: ledger.next_id,
+        problems: ledger.problems.map(serializeProblem),
+    });
 }
 export function resolveId(ledger, pid) {
     const asked = canonicalId(pid);

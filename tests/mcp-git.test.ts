@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 
 import { executeSimTool } from "../src/mcp.js";
+import { loadQueue } from "../src/queue.js";
 import { copyToyProject, gitAvailable, makeTempDir, makeTool, rmDir } from "./helpers.js";
 import { recordDirect } from "./mcp-helpers.js";
 
@@ -148,7 +149,7 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   assert.ok(q1Detail.text.includes(`git: branch=feat/wt base=${forkBase} tip=${wtCommit2}`), q1Detail.text);
   assert.ok(q1Detail.text.includes(`worktree: ${wt}`), q1Detail.text);
 
-  const q1Json = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q1", json: true })).text);
+  const q1Json = loadQueue(primary).items.find((x) => x.id === "Q1")!;
   assert.equal(q1Json.branch, "feat/wt");
   assert.equal(q1Json.worktree, wt);
   assert.equal(q1Json.base_commit, forkBase);
@@ -424,7 +425,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   assert.equal(fs.existsSync(path.join(wt5, "part1.txt")), false);
   assert.equal(fs.existsSync(path.join(wt5, "part2.txt")), true);
 
-  const q2AfterRemap = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q2", json: true })).text);
+  const q2AfterRemap = loadQueue(primary).items.find((x) => x.id === "Q2")!;
   const wt5NewHead = git(wt5, "rev-parse", "HEAD");
   assert.equal(q2AfterRemap.base_commit, wt5Base);
   assert.equal(q2AfterRemap.tip_commit, wt5NewHead);
@@ -464,8 +465,9 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   });
 
   // Verify Q2 auto-chained base_commit = oooC1 (from Q1's tip_commit) and tip_commit = oooC2!
-  const oooQ1 = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q1", json: true })).text);
-  const oooQ2 = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q2", json: true })).text);
+  const oooItems = loadQueue(primary).items;
+  const oooQ1 = oooItems.find((x) => x.id === "Q1")!;
+  const oooQ2 = oooItems.find((x) => x.id === "Q2")!;
   assert.equal(oooQ1.base_commit, oooBase);
   assert.equal(oooQ1.tip_commit, oooC1);
   assert.equal(oooQ2.base_commit, oooC1);
@@ -538,8 +540,9 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   assert.equal(fs.readFileSync(path.join(primary, ".sim", "ledger.json"), "utf8"), ledgerBeforeRebase);
   assert.equal(git(primary, "status", "--porcelain", "--", ".sim/ledger.json"), "");
 
-  const q2Stack = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q2", json: true })).text);
-  const q3Stack = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q3", json: true })).text);
+  const stackItems = loadQueue(primary).items;
+  const q2Stack = stackItems.find((x) => x.id === "Q2")!;
+  const q3Stack = stackItems.find((x) => x.id === "Q3")!;
   assert.equal(q2Stack.base_commit, stackBase);
   assert.equal(q3Stack.base_commit, q2Stack.tip_commit);
   assert.equal(q3Stack.tip_commit, git(primary, "rev-parse", "HEAD"));
@@ -547,7 +550,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   // Dismiss Q3 (now at HEAD): resets cleanly back to Q2's tip commit!
   const dropStack3 = await executeSimTool("promote", { cwd: primary, id: "Q3", dismiss: true });
   assert.equal(Boolean(dropStack3.isError), false, dropStack3.text);
-  assert.ok(dropStack3.text.includes(`reset to ${q2Stack.tip_commit.slice(0, 7)}`), dropStack3.text);
+  assert.ok(dropStack3.text.includes(`reset to ${q2Stack.tip_commit!.slice(0, 7)}`), dropStack3.text);
   assert.equal(git(primary, "rev-parse", "HEAD"), q2Stack.tip_commit);
   assert.equal(fs.existsSync(path.join(primary, "stack-3.txt")), false);
   assert.equal(fs.existsSync(path.join(primary, "stack-2.txt")), true);
@@ -621,8 +624,9 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   assert.ok(finishContinue.text.includes("remapped Q2, Q3"), finishContinue.text);
   assert.ok(finishContinue.text.includes("git: committed .sim/ledger.json"), finishContinue.text);
 
-  const q2Remapped = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q2", json: true })).text);
-  const q3Remapped = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q3", json: true })).text);
+  const remappedItems = loadQueue(primary).items;
+  const q2Remapped = remappedItems.find((x) => x.id === "Q2")!;
+  const q3Remapped = remappedItems.find((x) => x.id === "Q3")!;
   assert.equal(q2Remapped.base_commit, confBase);
   assert.equal(q3Remapped.base_commit, q2Remapped.tip_commit);
   assert.equal(q3Remapped.tip_commit, git(primary, "rev-parse", "HEAD~1"));

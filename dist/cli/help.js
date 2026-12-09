@@ -22,7 +22,6 @@ Global options:
 `;
 export const SUB_HELP = {
     init: `Usage: sim init [options]
-  --project-name NAME
   --tools-dir DIR             Tools directory ('' disables the tool gate)
   --skills-dir DIR            Skills directory (default: .agents/skills)
   --tool-gate-mode MODE       enforce | warn | off
@@ -37,15 +36,13 @@ export const SUB_HELP = {
 `,
     queue: `Usage: sim queue (--id P# | --name "...") --what "..." [--predicted "..."]
                  [--observed "..."] [--verdict falsified|partial|fixed|regressed]
-                 [--reopen] [--reverted | --no-reverted] [--files ...] [--evidence ...]
+                 [--reverted | --no-reverted] [--files ...] [--evidence ...]
                  [--tags ...] [--backfill | --base-commit REV --tip-commit REV]
-                 [--harness NAME] [--model NAME] [--timestamp ISO]
+                 [--timestamp ISO]
 `,
     promote: `Usage: sim promote <Q#> [--dismiss] [--continue] [--on-pushed revert|rewrite]
                    [--observed "..."] [--verdict V] [--problem-id P# | --name "..."]
-                   [--what "..."] [--predicted "..."] [--reopen] [--reverted | --no-reverted]
-                   [--files ...] [--evidence ...] [--tags ...]
-                   [--harness NAME] [--model NAME] [--timestamp ISO]
+                   [--reverted | --no-reverted] [--tags ...]
        sim promote --skills [--strict] [--json]
        sim promote --skill <stem> [--dismiss] [--strict] [--json]
 `,

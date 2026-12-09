@@ -10,18 +10,10 @@ export interface QueueGitProvenance {
 export interface PendingPromoteOverrides {
     problem_id?: string;
     name?: string;
-    what?: string;
-    predicted?: string;
     observed?: string;
     verdict?: string;
     reverted?: boolean;
-    reopen?: boolean;
-    files?: string[];
-    evidence?: string[];
     tags?: string[];
-    harness?: string;
-    model?: string;
-    timestamp?: string;
 }
 export interface PendingGitOp {
     kind: "cherry-pick" | "rebase" | "revert";

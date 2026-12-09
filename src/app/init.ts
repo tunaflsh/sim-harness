@@ -21,7 +21,6 @@ import { configureVcs } from "../sync/vcs.js";
 import { checkTools } from "../tool-gate/drafts.js";
 
 export interface InitPatch {
-  projectName?: string;
   toolsDir?: string;
   skillsDir?: string;
   toolGateMode?: ToolGateMode;
@@ -41,8 +40,6 @@ export interface ExecuteInitOptions {
   createDir?: boolean;
   /** Validate existing `ledger.json` with `loadLedger` before writing config (CLI). Default: false. */
   validateExistingLedger?: boolean;
-  /** Fallback project name when `path.basename(root)` is empty (e.g. `"project"` in MCP). Default: `""`. */
-  defaultProjectNameFallback?: string;
   /** Command label in linked-worktree error message (e.g. ``"`sim init`"`` or `"'init'"`). Default: `"'init'"`. */
   worktreeLabel?: string;
   /** Pre-validate config before acquiring the lock so invalid values never create `.sim/.lock`. Default: false. */
@@ -71,7 +68,6 @@ export function applyInitPatch(base: SimConfig, patch: InitPatch = {}): SimConfi
     tools_ignore: [...base.tools_ignore],
     sync_targets: [...base.sync_targets],
   };
-  if (patch.projectName !== undefined) cfg.project = patch.projectName;
   if (patch.toolsDir !== undefined) cfg.tools_dir = patch.toolsDir;
   if (patch.skillsDir !== undefined) cfg.skills_dir = patch.skillsDir;
   if (patch.toolGateMode !== undefined) cfg.tool_gate_mode = patch.toolGateMode;
@@ -101,18 +97,17 @@ export async function executeInit(options: ExecuteInitOptions): Promise<InitResu
 
   const force = Boolean(options.force);
   const patch = options.patch ?? {};
-  const defaultProjectName = path.basename(root) || options.defaultProjectNameFallback || "";
 
   let prepared: { config: SimConfig; existing: boolean } | null = null;
   if (options.prepareConfig) {
     options.beforePrepare?.();
     const existing = isInitialized(root) && !force;
-    const base = existing ? loadConfig(root) : defaultConfig(defaultProjectName);
+    const base = existing ? loadConfig(root) : defaultConfig();
     const transformed = await options.prepareConfig(applyInitPatch(base, patch), existing);
     prepared = { config: validateConfig(transformed), existing };
   } else if (options.preValidate) {
     const previewExisting = isInitialized(root) && !force;
-    const previewBase = previewExisting ? loadConfig(root) : defaultConfig(defaultProjectName);
+    const previewBase = previewExisting ? loadConfig(root) : defaultConfig();
     validateConfig(applyInitPatch(previewBase, patch));
   }
 
@@ -121,7 +116,7 @@ export async function executeInit(options: ExecuteInitOptions): Promise<InitResu
     const cfg =
       prepared !== null
         ? prepared.config
-        : validateConfig(applyInitPatch(existing ? loadConfig(root) : defaultConfig(defaultProjectName), patch));
+        : validateConfig(applyInitPatch(existing ? loadConfig(root) : defaultConfig(), patch));
 
     const lpath = ledgerPath(root);
     const ledgerCreated = !fs.existsSync(lpath);
@@ -131,7 +126,7 @@ export async function executeInit(options: ExecuteInitOptions): Promise<InitResu
 
     const savedCfg = writeConfig(root, cfg);
     if (ledgerCreated) {
-      saveLedger(root, newLedger(savedCfg.project));
+      saveLedger(root, newLedger());
     }
 
     const vcsMessages = configureVcs(root, savedCfg.vcs_mode);

@@ -10,7 +10,6 @@ export type ToolGateMode = (typeof TOOL_GATE_MODES)[number];
 export type VcsMode = (typeof VCS_MODES)[number];
 export interface SimConfig {
     version: number;
-    project: string;
     tools_dir: string;
     skills_dir: string;
     tool_gate_mode: ToolGateMode;
@@ -26,7 +25,7 @@ export declare function simDir(root: string): string;
 export declare function configPath(root: string): string;
 export declare function lockPath(root: string): string;
 export declare function isInitialized(root: string): boolean;
-export declare function defaultConfig(project?: string): SimConfig;
+export declare function defaultConfig(): SimConfig;
 export interface SimRoots {
     /** Canonical project root owning `.sim/` (resolved to primary worktree when inside a linked worktree). */
     simRoot: string;

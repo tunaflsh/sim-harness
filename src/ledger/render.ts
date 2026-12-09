@@ -27,7 +27,7 @@ export const DEFAULT_QUEUE_RULE =
 export const SUMMARY_RULES = [
   "How to use these entries:",
   "1. Treat entries as prior experience, not rigid rules.",
-  "2. Check an entry's files, evidence, harness, and model via `find` by ID before relying on or overriding it, and verify they still hold after major refactors or environment changes.",
+  "2. Check an entry's files and evidence via `find` by ID before relying on or overriding it, and verify they still hold after major refactors or environment changes.",
   "3. Start from an existing problem when it explains the current failure; open a new problem only when existing entries do not.",
   "4. Revisit a `falsified` approach only when new evidence, code changes, or context justify it.",
   "5. Revise, replace, or override a `fixed` solution when new evidence warrants it, and record the new outcome.",
@@ -221,17 +221,13 @@ export function renderShow(_ledger: Ledger, problem: Problem): string {
   if (problem.tags.length > 0) {
     lines.push(`tags: ${problem.tags.join(", ")}`);
   }
-  lines.push(`opened: ${problem.opened_at || ""}  updated: ${problem.updated_at || ""}`);
+  lines.push(`updated: ${problem.updated_at || ""}`);
   lines.push(`verdicts: ${verdictCounts(problem)}`);
   lines.push("attempts:");
   for (const a of problem.attempts) {
-    const provParts: string[] = [];
-    if (a.harness) provParts.push(`harness=${a.harness}`);
-    if (a.model) provParts.push(`model=${a.model}`);
-    const prov = provParts.length > 0 ? " " + provParts.join(" ") : "";
     const flags = a.reverted ? " (reverted)" : "";
     const origin = a.origin ? ` (from ${a.origin})` : "";
-    lines.push(`  #${a.attempt} ${a.verdict}${flags}${origin} — ${a.timestamp || ""}${prov}`.trimEnd());
+    lines.push(`  #${a.attempt} ${a.verdict}${flags}${origin} — ${a.timestamp || ""}`.trimEnd());
     lines.push(`     what: ${a.what ?? ""}`);
     if (a.predicted) {
       lines.push(`     predicted: ${a.predicted}`);

@@ -4,9 +4,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 
+import { executeProposeStatus } from "../src/app/propose.js";
 import { executeSimTool } from "../src/mcp.js";
-import type { ProposalBatchStatus } from "../src/git/propose.js";
-import { proposalsPath, type ProposalBatch } from "../src/proposals.js";
+import { loadProposalStore, proposalsPath, type ProposalBatch } from "../src/proposals.js";
 import {
   assertOk,
   copyToyProject,
@@ -173,10 +173,9 @@ test("propose status joins Q# metadata, diff_stat, and detects dirty trees, merg
     base_dir: baseDir,
     eval_cmd: "npm test",
     baseline: "eviction test fails on HEAD",
-    json: true,
   });
   assert.equal(Boolean(prep.isError), false, prep.text);
-  const { batch } = JSON.parse(prep.text) as { batch: ProposalBatch };
+  const batch = loadProposalStore(repo).batches[0];
   assert.equal(batch.id, "B1");
   assert.equal(batch.slots.length, 3);
 
@@ -216,15 +215,15 @@ test("propose status joins Q# metadata, diff_stat, and detects dirty trees, merg
   git(s3.worktree, ["merge", "--no-ff", "--no-gpg-sign", "-m", "merge side", "temp-merge-side"]);
   git(s3.worktree, ["branch", "-D", "temp-merge-side"]);
 
-  // Inspect structured status via MCP
-  const statusJsonRes = await executeSimTool("propose", {
+  // Inspect structured status directly and Markdown status via MCP
+  const statusMcp = await executeSimTool("propose", {
     cwd: repo,
     status: true,
     batch_id: "B1",
-    json: true,
   });
-  assert.equal(Boolean(statusJsonRes.isError), false, statusJsonRes.text);
-  const { batches } = JSON.parse(statusJsonRes.text) as { batches: ProposalBatchStatus[] };
+  assert.equal(Boolean(statusMcp.isError), false, statusMcp.text);
+  assert.ok(statusMcp.text.includes("## Proposal Batch B1"));
+  const { batches } = executeProposeStatus({ simRoot: repo, batchId: "B1" });
   assert.equal(batches.length, 1);
   assert.equal(batches[0].goal, "Fix cache eviction with O(1) get/set");
   assert.equal(batches[0].baseline, "eviction test fails on HEAD");
@@ -295,10 +294,9 @@ test("end-to-end propose -> parallel queue -> select winner + falsified + dismis
     count: 4,
     eval_cmd: "node --test",
     baseline: "2/2 cache tests fail on HEAD",
-    json: true,
   });
   assert.equal(Boolean(prep.isError), false, prep.text);
-  const { batch } = JSON.parse(prep.text) as { batch: ProposalBatch };
+  const batch = loadProposalStore(repo).batches[0];
   const [s1, s2, s3, s4] = batch.slots;
   assert.equal(path.basename(path.dirname(s1.worktree)).endsWith("-b1"), false);
   assert.equal(path.basename(s1.worktree), "b1-1");
@@ -366,23 +364,12 @@ test("end-to-end propose -> parallel queue -> select winner + falsified + dismis
     verdict: "fixed",
     observed: "Map insertion-order LRU passes all cache eviction tests with O(1) operations.",
     falsified: [{ id: "Q2", observed: "FIFO eviction failed get() recency test because reads did not refresh age." }],
-    json: true,
   });
   assert.equal(Boolean(selRes.isError), false, selRes.text);
-  const parsed = JSON.parse(selRes.text) as {
-    batch_id: string;
-    winner: string;
-    promoted_problem_id: string;
-    falsified: string[];
-    dismissed: string[];
-    cleaned_orphan_slots: number[];
-  };
-  assert.equal(parsed.batch_id, "B1");
-  assert.equal(parsed.winner, "Q1");
-  assert.equal(parsed.promoted_problem_id, "P1");
-  assert.deepEqual(parsed.falsified, ["Q2"]);
-  assert.deepEqual(parsed.dismissed, ["Q3"]);
-  assert.deepEqual(parsed.cleaned_orphan_slots, [4]);
+  assert.ok(selRes.text.includes("Selected Q1 from B1: Promoted Q1 -> Created P1: attempt 1 fixed"));
+  assert.ok(selRes.text.includes("falsified: Promoted Q2"));
+  assert.ok(selRes.text.includes("dismissed: Dismissed Q3"));
+  assert.ok(selRes.text.includes("cleanup: closed batch B1"));
 
   // Winner code landed on primary, all 4 worktrees & proposals.json gone, primary git status completely clean
   assert.equal(fs.readFileSync(path.join(repo, "src", "app.py"), "utf8"), "print('winner-lru')\n");

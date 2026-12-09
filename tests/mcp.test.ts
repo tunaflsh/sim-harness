@@ -84,15 +84,12 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
   assert.equal(badInitKey.isError, true);
   assert.match(badInitKey.text, /unknown argument\(s\) for tool 'init': toolsDir/);
 
-  const initTool = await client.callTool("init", {
-    cwd: project,
-    project_name: "demo",
-  });
+  const initTool = await client.callTool("init", { cwd: project });
   assert.equal(initTool.isError, false, initTool.text);
   assert.ok(initTool.text.includes("Initialized sim-harness"));
   const cfg = JSON.parse(fs.readFileSync(path.join(project, ".sim", "config.json"), "utf8"));
   assert.equal(cfg.summary_budget_chars, 16000);
-  assert.equal(cfg.project, "demo");
+  assert.equal("project" in cfg, false);
 
   // 4. queue -> promote: falsified defaults reverted=true; reverted=false overrides; partial/fixed default reverted=false
   const l1 = await recordViaClient(client, {
@@ -131,27 +128,19 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
   assert.equal(l3.isError, false, l3.text);
   assert.equal(l3.text.includes("(reverted)"), false);
 
-  // 5. find(id: ...) (JSON + text) verifies reverted flags and optional predicted; rejects combining id with search filters
-  const showJson = await client.callTool("find", { cwd: project, id: "P1", json: true });
-  assert.equal(showJson.isError, false, showJson.text);
-  const p1 = JSON.parse(showJson.text);
-  assert.equal(p1.attempts[0].reverted, true);
-  assert.equal("predicted" in p1.attempts[0], false);
-  assert.equal(p1.attempts[1].reverted, false);
-  assert.equal(p1.attempts[1].predicted, "Draw count is zero");
-  assert.equal(p1.attempts[2].reverted, false);
-
+  // 5. find(id: ...) verifies reverted flags and optional predicted; rejects combining id with search filters
   const showText = await client.callTool("find", { cwd: path.join(project, "src"), id: "p1" });
   assert.equal(showText.isError, false, showText.text);
   assert.ok(showText.text.includes("#1 falsified (reverted)"));
   assert.ok(showText.text.includes("#2 falsified —"));
   assert.ok(showText.text.includes("predicted: Draw count is zero"));
+  assert.ok(showText.text.includes("#3 fixed —"));
 
   const badFindCombo = await client.callTool("find", { cwd: project, id: "P1", query: "reflection" });
   assert.equal(badFindCombo.isError, true);
   assert.match(badFindCombo.text, /cannot combine 'id' lookup with/);
 
-  // 6. summary (full, tag filtering, and binary 1-line index overflow)
+  // 6. summary (full, tag filtering, and binary 1-line index overflow via summary_budget_chars)
   const summary = await client.callTool("summary", { cwd: project });
   assert.equal(summary.isError, false, summary.text);
   assert.ok(summary.text.includes("How to use these entries:"));
@@ -159,11 +148,13 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
   assert.ok(summary.text.includes("A1 ✗ falsified (reverted): Flipped projection Y"));
   assert.ok(summary.text.includes("A2 ✗ falsified: Added diagnostic counter"));
 
-  const summaryTinyBudget = await client.callTool("summary", { cwd: project, budget: 10 });
+  await client.callTool("init", { cwd: project, summary_budget_chars: 10 });
+  const summaryTinyBudget = await client.callTool("summary", { cwd: project });
   assert.equal(summaryTinyBudget.isError, false, summaryTinyBudget.text);
   assert.ok(summaryTinyBudget.text.includes("### Problem Index"));
   assert.equal(summaryTinyBudget.text.includes("  - A1 "), false);
   assert.ok(summaryTinyBudget.text.includes("-> `sim find --id P1`"));
+  await client.callTool("init", { cwd: project, summary_budget_chars: 16000 });
 
   const summaryAllTags = await client.callTool("summary", { cwd: project, tags: ["vulkan", "reflections"] });
   assert.equal(summaryAllTags.isError, false, summaryAllTags.text);
@@ -173,7 +164,7 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
   assert.equal(summaryMissingOneTag.isError, false, summaryMissingOneTag.text);
   assert.equal(summaryMissingOneTag.text.includes("Reflections dark"), false);
 
-  // 7. archive -> blocked promote -> reopen -> archive -> archive(archived: false)
+  // 7. archive -> blocked promote -> unarchive -> promote -> archive/unarchive
   const arch = await client.callTool("archive", { cwd: project, id: "P1" });
   assert.equal(arch.isError, false, arch.text);
   assert.ok(arch.text.includes("P1: archived"));
@@ -190,11 +181,13 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
 
   const blocked = await client.callTool("promote", { cwd: project, id: "Q1" });
   assert.equal(blocked.isError, true);
-  assert.match(blocked.text, /P1 is archived.*--reopen/);
+  assert.match(blocked.text, /P1 is archived.*unarchive/);
 
-  const reopened = await client.callTool("promote", { cwd: project, id: "Q1", reopen: true });
-  assert.equal(reopened.isError, false, reopened.text);
-  assert.ok(reopened.text.includes("Promoted Q1 -> Updated P1 (reopened): attempt 4 regressed (reverted)"));
+  const unarchForPromo = await client.callTool("archive", { cwd: project, id: "P1", archived: false });
+  assert.equal(unarchForPromo.isError, false, unarchForPromo.text);
+  const afterUnarch = await client.callTool("promote", { cwd: project, id: "Q1" });
+  assert.equal(afterUnarch.isError, false, afterUnarch.text);
+  assert.ok(afterUnarch.text.includes("Promoted Q1 -> Updated P1: attempt 4 regressed (reverted)"));
 
   await client.callTool("archive", { cwd: project, id: "P1" });
   const findHidden = await client.callTool("find", { cwd: project, query: "reflections" });
@@ -227,15 +220,6 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
   assert.ok(multiShowText.text.startsWith("P2 Duplicate reflection issue\n"));
   assert.ok(multiShowText.text.includes("\n\nP1 Reflections dark on case_04\n"));
 
-  const multiShowJson = await client.callTool("find", { cwd: project, id: "P1, P2", json: true });
-  assert.equal(multiShowJson.isError, false, multiShowJson.text);
-  const multiArr = JSON.parse(multiShowJson.text);
-  assert.equal(Array.isArray(multiArr), true);
-  assert.deepEqual(
-    multiArr.map((x: { id: string }) => x.id),
-    ["P1", "P2"],
-  );
-
   const emptyShow = await client.callTool("find", { cwd: project, id: " , " });
   assert.equal(emptyShow.isError, true);
 
@@ -263,8 +247,8 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
     timestamp: "2025-05-01T12:00:00Z",
   });
   assert.equal(historical.isError, false, historical.text);
-  const showHist = await client.callTool("find", { cwd: project, id: "P4", json: true });
-  assert.equal(JSON.parse(showHist.text).attempts[0].timestamp, "2025-05-01T12:00:00Z");
+  const showHist = await client.callTool("find", { cwd: project, id: "P4" });
+  assert.ok(showHist.text.includes("2025-05-01T12:00:00Z"));
 
   // 9. check_tools (failing -> documented -> passing; summary omits tools) & re-init sync
   makeTool(project, "inspect.sh", "#!/bin/sh\necho ok\n");
@@ -446,16 +430,9 @@ test("stdio MCP server requires cwd, supports queue/promote/dismiss, staged chec
   assert.equal(dismissQ2.text, "Dismissed Q2");
   assert.equal(fs.existsSync(path.join(project, ".sim", "queue.json")), false);
 
-  // Staged check_tools ignores unstaged WIP tool; unified promote(skills: true) promotes finalized draft
+  // check_tools is read-only and rejects unknown args; unified promote(skills: true) promotes finalized draft
   if (gitAvailable()) {
     makeTool(project, "unstaged-wip.sh", "#!/bin/sh\necho wip\n");
-    const stagedClean = await c1.callTool("check_tools", { cwd: project, staged: true, strict: true, json: true });
-    assert.equal(stagedClean.isError, false, stagedClean.text);
-    const parsed = JSON.parse(stagedClean.text);
-    assert.equal(parsed.ok, true);
-    assert.equal(parsed.staged, true);
-
-    // check_tools is strictly read-only and rejects promote argument
     const badPromoteOnCheck = await c1.callTool("check_tools", { cwd: project, promote: true });
     assert.equal(badPromoteOnCheck.isError, true);
     assert.match(badPromoteOnCheck.text, /unknown argument\(s\) for tool 'check_tools': promote/);
@@ -467,11 +444,9 @@ test("stdio MCP server requires cwd, supports queue/promote/dismiss, staged chec
       "---\nname: unstaged-wip\ndescription: Run WIP helper\n---\n\n# unstaged-wip\n",
       "utf8",
     );
-    const promoted = await c1.callTool("promote", { cwd: project, skills: true, json: true });
+    const promoted = await c1.callTool("promote", { cwd: project, skills: true });
     assert.equal(promoted.isError, false, promoted.text);
-    const promoData = JSON.parse(promoted.text);
-    assert.equal(promoData.ok, true);
-    assert.equal(promoData.promoted.length, 1);
+    assert.ok(promoted.text.includes("Promoted .sim/skill-drafts/unstaged-wip.md"));
     assert.equal(fs.existsSync(path.join(project, ".agents", "skills", "unstaged-wip", "SKILL.md")), true);
     assert.equal(fs.existsSync(path.join(draftsDir, "unstaged-wip.md")), false);
   }
@@ -505,7 +480,7 @@ test("MCP server input validation, protocol fallback, split >64KB UTF-8 EOF, and
   assert.equal(badFiles.isError, true);
   assert.match(badFiles.text, /'files' must be a list of strings/);
 
-  const badBudget = await executeSimTool("summary", { cwd: project, budget: 0 });
+  const badBudget = await executeSimTool("init", { cwd: project, summary_budget_chars: 0 });
   assert.equal(badBudget.isError, true);
 
   // Blank optional id: "" alongside name does not collide; find does not mutate caller's verdicts array

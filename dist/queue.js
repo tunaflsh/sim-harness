@@ -64,8 +64,6 @@ export function normalizeQueue(data) {
             files: Array.isArray(raw.files) ? raw.files.map((f) => String(f)) : [],
             evidence: Array.isArray(raw.evidence) ? raw.evidence.map((e) => String(e)) : [],
             tags: Array.isArray(raw.tags) ? raw.tags.map((t) => String(t)) : [],
-            harness: typeof raw.harness === "string" ? raw.harness : "",
-            model: typeof raw.model === "string" ? raw.model : "",
             timestamp: typeof raw.timestamp === "string" ? raw.timestamp : "",
         };
         if (typeof raw.problem_id === "string" && raw.problem_id.trim()) {
@@ -88,9 +86,6 @@ export function normalizeQueue(data) {
         }
         if (typeof raw.reverted === "boolean") {
             item.reverted = raw.reverted;
-        }
-        if (typeof raw.reopen === "boolean" && raw.reopen) {
-            item.reopen = true;
         }
         if (typeof raw.worktree === "string" && raw.worktree.trim()) {
             item.worktree = raw.worktree.trim();
@@ -153,6 +148,27 @@ export function loadQueue(root) {
     }
     return normalizeQueue(readJson(qp));
 }
+function serializeQueueItem(item) {
+    return {
+        id: item.id,
+        ...(item.problem_id ? { problem_id: item.problem_id } : {}),
+        ...(item.name ? { name: item.name } : {}),
+        what: item.what,
+        ...(item.predicted ? { predicted: item.predicted } : {}),
+        ...(item.observed ? { observed: item.observed } : {}),
+        ...(item.verdict ? { verdict: item.verdict } : {}),
+        ...(item.reverted !== undefined ? { reverted: item.reverted } : {}),
+        ...(item.files.length > 0 ? { files: item.files } : {}),
+        ...(item.evidence.length > 0 ? { evidence: item.evidence } : {}),
+        ...(item.tags.length > 0 ? { tags: item.tags } : {}),
+        timestamp: item.timestamp,
+        ...(item.worktree ? { worktree: item.worktree } : {}),
+        ...(item.branch ? { branch: item.branch } : {}),
+        ...(item.base_commit ? { base_commit: item.base_commit } : {}),
+        ...(item.tip_commit ? { tip_commit: item.tip_commit } : {}),
+        ...(item.pending_git_op ? { pending_git_op: item.pending_git_op } : {}),
+    };
+}
 export function saveQueue(root, queue) {
     const qp = queuePath(root);
     if (queue.items.length === 0) {
@@ -166,7 +182,11 @@ export function saveQueue(root, queue) {
         }
         return;
     }
-    writeJson(qp, queue);
+    writeJson(qp, {
+        version: queue.version,
+        next_id: queue.next_id,
+        items: queue.items.map(serializeQueueItem),
+    });
 }
 export function getQueueItem(queue, qid) {
     const id = canonicalQueueId(qid);
@@ -265,12 +285,9 @@ export function enqueueAttempt(queue, input) {
         ...(observed ? { observed } : {}),
         ...(verdict ? { verdict } : {}),
         ...(input.reverted !== undefined ? { reverted: Boolean(input.reverted) } : {}),
-        ...(input.reopen ? { reopen: true } : {}),
         files: cleanPaths(input.files),
         evidence: cleanPaths(input.evidence),
         tags: cleanList(input.tags),
-        harness: (input.harness ?? "").trim(),
-        model: (input.model ?? "").trim(),
         timestamp: ts,
         ...(worktree ? { worktree } : {}),
         ...(branch ? { branch } : {}),
@@ -322,13 +339,7 @@ export function renderQueueShow(item) {
     if (item.tags.length > 0) {
         lines.push(`tags: ${item.tags.join(", ")}`);
     }
-    const provParts = [];
-    if (item.harness)
-        provParts.push(`harness=${item.harness}`);
-    if (item.model)
-        provParts.push(`model=${item.model}`);
-    const prov = provParts.length > 0 ? "  " + provParts.join(" ") : "";
-    lines.push(`queued: ${item.timestamp || ""}${prov}`.trimEnd());
+    lines.push(`queued: ${item.timestamp || ""}`.trimEnd());
     const gitParts = [];
     if (item.branch)
         gitParts.push(`branch=${item.branch}`);
@@ -344,9 +355,6 @@ export function renderQueueShow(item) {
     }
     if (item.pending_git_op) {
         lines.push(`pending_git_op: ${item.pending_git_op.kind} — resolve conflicts, run git add, then promote ${item.id} --continue`);
-    }
-    if (item.reopen) {
-        lines.push("reopen: true");
     }
     lines.push(`what: ${item.what}`);
     if (item.predicted) {

@@ -18,7 +18,7 @@ function touch(problem, now) {
 }
 /**
  * Record one *evaluated* attempt. Problems are created only here (never unattempted).
- * Logging against an archived problem fails with a clear hint unless `reopen: true`.
+ * Logging against an archived problem fails with a clear hint to unarchive it first.
  */
 export function logAttempt(ledger, input) {
     let now;
@@ -61,7 +61,6 @@ export function logAttempt(ledger, input) {
         ["observed", requiredTexts.observed.trim()],
     ]);
     let created = false;
-    let reopened = false;
     let problem;
     if (input.pid !== undefined) {
         problem = getProblem(ledger, input.pid);
@@ -79,7 +78,6 @@ export function logAttempt(ledger, input) {
                 name: oneLine(input.name),
                 archived: false,
                 tags: [],
-                opened_at: now,
                 updated_at: now,
                 attempts: [],
             };
@@ -88,15 +86,10 @@ export function logAttempt(ledger, input) {
         }
     }
     if (!created && problem.archived) {
-        if (!input.reopen) {
-            if (problem.superseded_by) {
-                throw new SimError(`${problem.id} is archived (superseded by ${problem.superseded_by}); log against ${problem.superseded_by} or pass reopen (--reopen / reopen: true)`);
-            }
-            throw new SimError(`${problem.id} is archived; pass reopen (--reopen / reopen: true) to log against and unarchive it (or unarchive ${problem.id} first)`);
+        if (problem.superseded_by) {
+            throw new SimError(`${problem.id} is archived (superseded by ${problem.superseded_by}); log against ${problem.superseded_by} or unarchive ${problem.id} first`);
         }
-        problem.archived = false;
-        delete problem.superseded_by;
-        reopened = true;
+        throw new SimError(`${problem.id} is archived; unarchive ${problem.id} first via \`archive\` with \`archived: false\` or \`sim archive ${problem.id} --unarchive\``);
     }
     const maxAttempt = problem.attempts.reduce((mx, a) => Math.max(mx, a.attempt ?? 0), 0);
     const reverted = input.reverted !== undefined ? Boolean(input.reverted) : input.verdict === "falsified";
@@ -109,8 +102,6 @@ export function logAttempt(ledger, input) {
         reverted,
         files: cleanPaths(input.files),
         evidence: cleanPaths(input.evidence),
-        harness: (input.harness ?? "").trim(),
-        model: (input.model ?? "").trim(),
         timestamp: now,
     };
     problem.attempts.push(attempt);
@@ -119,13 +110,10 @@ export function logAttempt(ledger, input) {
             problem.tags.push(t);
         }
     }
-    if (!problem.opened_at || now < problem.opened_at) {
-        problem.opened_at = now;
-    }
     if (!problem.updated_at || now > problem.updated_at) {
         touch(problem, now);
     }
-    return { problem, attempt, created, reopened, warnings };
+    return { problem, attempt, created, warnings };
 }
 export function setArchived(ledger, pid, archived, now) {
     const problem = getProblem(ledger, pid);
@@ -224,8 +212,6 @@ export function consolidateProblems(ledger, input) {
             }
         }
     }
-    const openedCandidates = sourceProblems.map((s) => s.opened_at).filter(Boolean).sort();
-    const openedAt = openedCandidates[0] ?? ts;
     const newId = `P${ledger.next_id}`;
     ledger.next_id += 1;
     const created = {
@@ -233,7 +219,6 @@ export function consolidateProblems(ledger, input) {
         name: title,
         archived: false,
         tags,
-        opened_at: openedAt,
         updated_at: ts,
         attempts,
         supersedes: sourceIds,
@@ -252,8 +237,6 @@ function attemptText(a) {
         a.predicted ?? "",
         a.observed ?? "",
         a.verdict ?? "",
-        a.harness ?? "",
-        a.model ?? "",
         ...(a.files ?? []),
         ...(a.evidence ?? []),
     ];

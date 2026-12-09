@@ -43,7 +43,6 @@ export interface ExecuteSelectOptions {
     observed?: string;
     dismissAll?: boolean;
     falsified?: SelectFalsifiedEntry[];
-    env?: NodeJS.ProcessEnv;
     style?: PromoteMessageStyle;
 }
 export interface SelectResult {

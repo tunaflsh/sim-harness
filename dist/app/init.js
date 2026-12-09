@@ -14,8 +14,6 @@ export function applyInitPatch(base, patch = {}) {
         tools_ignore: [...base.tools_ignore],
         sync_targets: [...base.sync_targets],
     };
-    if (patch.projectName !== undefined)
-        cfg.project = patch.projectName;
     if (patch.toolsDir !== undefined)
         cfg.tools_dir = patch.toolsDir;
     if (patch.skillsDir !== undefined)
@@ -49,25 +47,24 @@ export async function executeInit(options) {
     }
     const force = Boolean(options.force);
     const patch = options.patch ?? {};
-    const defaultProjectName = path.basename(root) || options.defaultProjectNameFallback || "";
     let prepared = null;
     if (options.prepareConfig) {
         options.beforePrepare?.();
         const existing = isInitialized(root) && !force;
-        const base = existing ? loadConfig(root) : defaultConfig(defaultProjectName);
+        const base = existing ? loadConfig(root) : defaultConfig();
         const transformed = await options.prepareConfig(applyInitPatch(base, patch), existing);
         prepared = { config: validateConfig(transformed), existing };
     }
     else if (options.preValidate) {
         const previewExisting = isInitialized(root) && !force;
-        const previewBase = previewExisting ? loadConfig(root) : defaultConfig(defaultProjectName);
+        const previewBase = previewExisting ? loadConfig(root) : defaultConfig();
         validateConfig(applyInitPatch(previewBase, patch));
     }
     return withProjectLock(root, () => {
         const existing = prepared !== null ? prepared.existing : isInitialized(root) && !force;
         const cfg = prepared !== null
             ? prepared.config
-            : validateConfig(applyInitPatch(existing ? loadConfig(root) : defaultConfig(defaultProjectName), patch));
+            : validateConfig(applyInitPatch(existing ? loadConfig(root) : defaultConfig(), patch));
         const lpath = ledgerPath(root);
         const ledgerCreated = !fs.existsSync(lpath);
         if (!ledgerCreated && options.validateExistingLedger) {
@@ -75,7 +72,7 @@ export async function executeInit(options) {
         }
         const savedCfg = writeConfig(root, cfg);
         if (ledgerCreated) {
-            saveLedger(root, newLedger(savedCfg.project));
+            saveLedger(root, newLedger());
         }
         const vcsMessages = configureVcs(root, savedCfg.vcs_mode);
         let syncResults;

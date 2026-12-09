@@ -6,7 +6,6 @@ export interface PrepareProposalWorktreesOptions {
     batchId: string;
     count: number;
     baseDir?: string;
-    projectName: string;
 }
 export interface PrepareProposalWorktreesResult {
     baseCommit: string;

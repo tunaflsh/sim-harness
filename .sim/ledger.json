@@ -1,6 +1,5 @@
 {
   "version": 1,
-  "project": "sim-harness",
   "next_id": 6,
   "problems": [
     {
@@ -12,15 +11,14 @@
         "workflow",
         "mcp"
       ],
-      "opened_at": "2026-12-08T20:41:42Z",
       "updated_at": "2026-12-09T02:41:45Z",
       "attempts": [
         {
           "attempt": 1,
           "what": "Replaced direct log/show with an 8-tool strict queue->promote surface (Q# in .sim/queue.json hidden from default summary until coordinator promote/dismiss, find --id for lookup, primary-worktree resolution, and verified git base/tip commit provenance).",
+          "predicted": "Workers can stage multi-commit attempts from linked worktrees without polluting accepted memory or seeing unreviewed entries, while a fresh coordinator agent has the exact worktree, branch, and base..tip commit range to review, merge, or drop.",
           "observed": "Verified end-to-end across 60 unit/CLI/MCP tests, DSH Cordis smoke check, and live Antigravity MCP queue (with verified base/tip commits) -> find -> promote flow.",
           "verdict": "fixed",
-          "reverted": false,
           "files": [
             "src/queue.ts",
             "src/mcp.ts",
@@ -29,24 +27,18 @@
             "src/config.ts",
             "skills/sim/SKILL.md"
           ],
-          "evidence": [],
-          "harness": "antigravity",
-          "model": "",
-          "timestamp": "2026-12-08T20:41:42Z",
-          "predicted": "Workers can stage multi-commit attempts from linked worktrees without polluting accepted memory or seeing unreviewed entries, while a fresh coordinator agent has the exact worktree, branch, and base..tip commit range to review, merge, or drop."
+          "timestamp": "2026-12-08T20:41:42Z"
         }
       ]
     },
     {
       "id": "P2",
       "name": "Landing out-of-order multi-commit changes from shared Git worktrees",
-      "archived": false,
       "tags": [
         "git",
         "worktree",
         "promote"
       ],
-      "opened_at": "2026-12-08T21:15:50Z",
       "updated_at": "2026-12-08T21:41:54Z",
       "attempts": [
         {
@@ -59,9 +51,6 @@
             "src/git/promote.ts",
             "src/git/provenance.ts"
           ],
-          "evidence": [],
-          "harness": "antigravity",
-          "model": "",
           "timestamp": "2026-12-08T21:15:50Z"
         },
         {
@@ -69,16 +58,12 @@
           "what": "Replaced git merge with git cherry-pick base..tip, auto-chained base_commit from the closest ancestor pending Q# in the same worktree, and rejected merge commits at queue.",
           "observed": "Verified across CLI and MCP Git E2E tests: out-of-order Q2 cherry-picks cleanly onto primary without leaking Q1, and merge commits are rejected with linearization instructions at queue time.",
           "verdict": "fixed",
-          "reverted": false,
           "files": [
             "src/git/promote.ts",
             "src/git/provenance.ts",
             "tests/cli-git.test.ts",
             "tests/mcp-git.test.ts"
           ],
-          "evidence": [],
-          "harness": "antigravity",
-          "model": "",
           "timestamp": "2026-12-08T21:41:54Z"
         }
       ]
@@ -86,13 +71,11 @@
     {
       "id": "P3",
       "name": "Preserving .sim/ledger.json across git rebase --onto conflicts and --continue",
-      "archived": false,
       "tags": [
         "git",
         "rebase",
         "ledger"
       ],
-      "opened_at": "2026-12-08T21:22:55Z",
       "updated_at": "2026-12-09T01:57:06Z",
       "attempts": [
         {
@@ -105,9 +88,6 @@
             "src/git/promote.ts",
             "src/git/worktree-helpers.ts"
           ],
-          "evidence": [],
-          "harness": "antigravity",
-          "model": "",
           "timestamp": "2026-12-08T21:22:55Z"
         },
         {
@@ -120,9 +100,6 @@
             "src/app/queue-promote.ts",
             "src/git/promote.ts"
           ],
-          "evidence": [],
-          "harness": "antigravity",
-          "model": "",
           "timestamp": "2026-12-08T21:55:00Z"
         },
         {
@@ -130,16 +107,12 @@
           "what": "Kept git rebase --autostash --onto, moved loadLedger() strictly after continuePromoteGitAction(), and auto-committed .sim/ledger.json via git commit --only in tracked mode.",
           "observed": "Verified across CLI and MCP Git E2E tests: rebase conflicts pause and resume cleanly via promote --continue with zero lost P# entries, and .sim/ledger.json stays clean in Git between promotes.",
           "verdict": "fixed",
-          "reverted": false,
           "files": [
             "src/app/queue-promote.ts",
             "src/git/promote.ts",
             "tests/cli-git.test.ts",
             "tests/mcp-git.test.ts"
           ],
-          "evidence": [],
-          "harness": "antigravity",
-          "model": "",
           "timestamp": "2026-12-09T01:57:06Z"
         }
       ]
@@ -147,37 +120,31 @@
     {
       "id": "P4",
       "name": "Built-in /teamwork and /boost subagents skip SIM summary and queue",
-      "archived": false,
       "tags": [
         "antigravity",
         "subagents",
         "rules"
       ],
-      "opened_at": "2026-12-09T03:27:16Z",
       "updated_at": "2026-12-09T03:50:18Z",
       "attempts": [
         {
           "attempt": 1,
           "what": "Added bundled conditional rule rules/subagents.md (trigger: model_decision) so the parent agent owns the SIM boundary for /teamwork and /boost and passes EnableMCPTools: true on define_subagent.",
+          "predicted": "When invoking /teamwork, /boost, or define_subagent in a SIM-enabled repo, the parent agent activates rules/subagents.md, calls summary and passes relevant P# context, requires clean linear commits, and queues/promotes qualifying outcomes afterward.",
           "observed": "Live agy /teamwork E2E in /tmp/sim-agy-e2e confirmed rules/subagents.md activated immediately, parent called summary+find(P1) and passed P1 + linear-commit constraint to /teamwork, and math.js was fixed cleanly (2/2 tests). However, /teamwork itself ran sim queue + sim promote via CLI (bypassing the worker boundary) to keep working tree clean after being told no uncommitted edits.",
           "verdict": "partial",
-          "reverted": false,
           "files": [
             "rules/subagents.md",
             "package.json"
           ],
-          "evidence": [],
-          "harness": "",
-          "model": "",
-          "timestamp": "2026-12-09T03:27:16Z",
-          "predicted": "When invoking /teamwork, /boost, or define_subagent in a SIM-enabled repo, the parent agent activates rules/subagents.md, calls summary and passes relevant P# context, requires clean linear commits, and queues/promotes qualifying outcomes afterward."
+          "timestamp": "2026-12-09T03:27:16Z"
         },
         {
           "attempt": 2,
           "what": "Excluded transient .sim/queue.json and .sim/.lock in .git/info/exclude under tracked mode, clarified AGENTS.md to forbid subagents and internal coordinators from promoting, and aligned rules/subagents.md handoff and completion review.",
+          "predicted": "Subagents running sim queue in tracked repos keep git status clean (eliminating dirty-tree escalation to sim promote), while clarified AGENTS.md and rules/subagents.md prevent /teamwork or /boost internal coordinators from self-promoting.",
           "observed": "Fixes the dirty git-status trigger (.sim/queue.json and .sim/.lock excluded in .git/info/exclude) and clarifies internal-coordinator limits in AGENTS.md and rules/subagents.md without adding env-var surface; 63/63 tests pass.",
           "verdict": "fixed",
-          "reverted": false,
           "files": [
             "src/sync/vcs.ts",
             "src/index.ts",
@@ -188,24 +155,18 @@
             "tests/ledger.test.ts",
             "tests/packaging.test.ts"
           ],
-          "evidence": [],
-          "harness": "",
-          "model": "",
-          "timestamp": "2026-12-09T03:50:18Z",
-          "predicted": "Subagents running sim queue in tracked repos keep git status clean (eliminating dirty-tree escalation to sim promote), while clarified AGENTS.md and rules/subagents.md prevent /teamwork or /boost internal coordinators from self-promoting."
+          "timestamp": "2026-12-09T03:50:18Z"
         }
       ]
     },
     {
       "id": "P5",
       "name": "Reusable mock-E2E + 3-worktree proposer/selector workflow",
-      "archived": false,
       "tags": [
         "workflow",
         "propose",
         "harness-agnostic"
       ],
-      "opened_at": "2026-12-09T04:44:27Z",
       "updated_at": "2026-12-09T04:44:27Z",
       "attempts": [
         {
@@ -213,7 +174,6 @@
           "what": "Added 9th tool propose (MCP/DSH/CLI) for linked-worktree prepare/status/cleanup with anti-recursion & symlinked node_modules guards, transient .sim/proposals.json in .git/info/exclude, DSH multi-skill discovery, and slim /sim-propose skill.",
           "observed": "Selected deterministic propose tool (prepare/status/cleanup across MCP, DSH, and CLI) plus slim bundled /sim-propose skill and dynamic multi-skill DSH discovery over prose-only skill and config-scaffolded AGENTS.md alternatives. Verified 67/67 tests passing, agy plugin validate clean (2 skills, 1 rule, 1 MCP server), DSH apply() clean (9 tools, 2 skills), and live prepare/status/cleanup E2E against /tmp/sim-rsi-e2e with clean git status.",
           "verdict": "fixed",
-          "reverted": false,
           "files": [
             "src/proposals.ts",
             "src/git/propose.ts",
@@ -234,9 +194,6 @@
             "tests/mcp.test.ts",
             "tests/sync.test.ts"
           ],
-          "evidence": [],
-          "harness": "",
-          "model": "",
           "timestamp": "2026-12-09T04:44:27Z"
         }
       ]

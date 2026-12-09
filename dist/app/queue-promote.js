@@ -8,7 +8,6 @@ import { loadLedger, resolveId, saveLedger } from "../ledger/store.js";
 import { applyQueueRemap, canonicalQueueId, enqueueAttempt, getQueueItem, loadQueue, removeQueueItem, saveQueue, } from "../queue.js";
 import { checkTools, dismissSkillDraft, formatToolReport } from "../tool-gate/drafts.js";
 export async function executeQueue(options) {
-    const env = options.env ?? process.env;
     return withProjectLock(options.simRoot, () => {
         if (options.pid !== undefined) {
             const ledger = loadLedger(options.simRoot);
@@ -28,13 +27,10 @@ export async function executeQueue(options) {
             predicted: options.predicted,
             observed: options.observed,
             verdict: options.verdict,
-            reopen: options.reopen,
             reverted: options.reverted,
             files: options.files ?? [],
             evidence: options.evidence ?? [],
             tags: options.tags ?? [],
-            harness: options.harness ?? env.SIM_HARNESS ?? "",
-            model: options.model ?? env.SIM_MODEL ?? "",
             timestamp: options.timestamp,
             ...gitProv,
         });
@@ -48,11 +44,9 @@ export async function executeQueue(options) {
         };
     });
 }
-export function buildLogInputFromQueueItem(item, overrides, env = process.env, style = {}) {
+export function buildLogInputFromQueueItem(item, overrides, style = {}) {
     const targetPid = overrides.problem_id ?? (overrides.name !== undefined ? undefined : item.problem_id);
     const targetName = overrides.name ?? (overrides.problem_id !== undefined ? undefined : item.name);
-    const what = overrides.what !== undefined ? overrides.what : item.what;
-    const predicted = overrides.predicted !== undefined ? overrides.predicted : item.predicted;
     const observed = overrides.observed !== undefined ? overrides.observed : item.observed ?? "";
     const verdict = overrides.verdict !== undefined ? overrides.verdict : item.verdict ?? "";
     const observedLabel = style.observedLabel ?? "'observed'";
@@ -66,29 +60,24 @@ export function buildLogInputFromQueueItem(item, overrides, env = process.env, s
     return {
         pid: targetPid,
         name: targetName,
-        what,
-        predicted,
+        what: item.what,
+        predicted: item.predicted,
         observed,
         verdict,
         reverted: overrides.reverted !== undefined ? overrides.reverted : item.reverted,
-        reopen: overrides.reopen !== undefined ? overrides.reopen : Boolean(item.reopen),
-        files: overrides.files ? [...item.files, ...overrides.files] : item.files,
-        evidence: overrides.evidence ? [...item.evidence, ...overrides.evidence] : item.evidence,
+        files: item.files,
+        evidence: item.evidence,
         tags: overrides.tags ? [...item.tags, ...overrides.tags] : item.tags,
-        harness: overrides.harness !== undefined ? overrides.harness : item.harness || env.SIM_HARNESS || "",
-        model: overrides.model !== undefined ? overrides.model : item.model || env.SIM_MODEL || "",
-        timestamp: overrides.timestamp !== undefined ? overrides.timestamp : item.timestamp || undefined,
+        timestamp: item.timestamp || undefined,
     };
 }
 function formatPromoteSuccess(qid, res) {
-    const reopenedNote = res.reopened ? " (reopened)" : "";
     const revertedNote = res.attempt.reverted ? " (reverted)" : "";
     const verb = res.created ? "Created" : "Updated";
-    return `Promoted ${qid} -> ${verb} ${res.problem.id}${reopenedNote}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`;
+    return `Promoted ${qid} -> ${verb} ${res.problem.id}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`;
 }
 export async function executePromoteContinue(options) {
     const canonicalQid = canonicalQueueId(options.qid);
-    const env = options.env ?? process.env;
     const explicitOverrides = options.overrides ?? {};
     const style = options.style ?? {};
     const rerunHint = style.rerunPromoteHint ?? ((id) => `\`promote\` for ${id} without \`continue: true\``);
@@ -103,7 +92,7 @@ export async function executePromoteContinue(options) {
         const mergedOv = { ...(pendingOp.overrides ?? {}), ...explicitOverrides };
         // Validate required inputs before continuing git, then load the fresh ledger AFTER git finishes
         // (so any rebase --autostash of tracked .sim/ledger.json has been popped before we append to it).
-        const logInput = effectiveDismiss ? null : buildLogInputFromQueueItem(item, mergedOv, env, style);
+        const logInput = effectiveDismiss ? null : buildLogInputFromQueueItem(item, mergedOv, style);
         let gitRes;
         try {
             gitRes = continuePromoteGitAction({
@@ -197,14 +186,13 @@ export async function executePromoteDismiss(options) {
 }
 export async function executePromoteAccept(options) {
     const canonicalQid = canonicalQueueId(options.qid);
-    const env = options.env ?? process.env;
     const explicitOverrides = options.overrides ?? {};
     const style = options.style ?? {};
     return withProjectLock(options.simRoot, () => {
         const queue = loadQueue(options.simRoot);
         const item = getQueueItem(queue, canonicalQid);
         delete item.pending_git_op;
-        const logInput = buildLogInputFromQueueItem(item, explicitOverrides, env, style);
+        const logInput = buildLogInputFromQueueItem(item, explicitOverrides, style);
         const dryRun = logAttempt(structuredClone(loadLedger(options.simRoot)), logInput);
         let gitRes;
         try {

@@ -91,7 +91,7 @@ test("sync creates, updates, preserves prose byte-for-byte, writes through symli
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
   assert.deepEqual(DEFAULT_SYNC_TARGETS, ["AGENTS.md"]);
-  writeConfig(dir, defaultConfig("demo"));
+  writeConfig(dir, defaultConfig());
 
   assert.deepEqual(syncAll(dir), [["AGENTS.md", "created"]]);
   assert.deepEqual(syncAll(dir), [["AGENTS.md", "unchanged"]]);
@@ -138,7 +138,7 @@ test("broken target does not block other targets and invalid sync_targets are re
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
   const cfg = writeConfig(dir, {
-    ...defaultConfig("demo"),
+    ...defaultConfig(),
     sync_targets: ["CLAUDE.md", "AGENTS.md"],
   });
   fs.writeFileSync(path.join(dir, "CLAUDE.md"), "<!-- SIM:START -->\nhalf\n", "utf8");
@@ -177,7 +177,7 @@ test("broken target does not block other targets and invalid sync_targets are re
 test("contextWarnings checks UTF-8 bytes, peer instruction files + configured targets, symlink dedup, and ignores rules dirs", (t) => {
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
-  const cfg = writeConfig(dir, defaultConfig("demo"));
+  const cfg = writeConfig(dir, defaultConfig());
 
   // Exact 24,000-byte boundary
   const agents = path.join(dir, "AGENTS.md");
@@ -435,7 +435,7 @@ test("install-git-hook creates executable hook cleanly when none exists and supp
   initGitRepo(dir);
   const sub = path.join(dir, "packages", "app");
   fs.mkdirSync(sub, { recursive: true });
-  writeConfig(sub, defaultConfig("app"));
+  writeConfig(sub, defaultConfig());
 
   const res = installGitHook(sub);
   assert.equal(res.status, "created");
@@ -457,7 +457,7 @@ test("install-git-hook runs before exit 0 / exec hooks, rejects non-shell hooks,
 
   const app = path.join(base, "packages", "my app");
   fs.mkdirSync(app, { recursive: true });
-  writeConfig(app, { ...defaultConfig("my app"), tools_dir: "scripts/my tools" });
+  writeConfig(app, { ...defaultConfig(), tools_dir: "scripts/my tools" });
 
   // 1. Existing hook ending with `exit 0` must still run SIM check before exiting
   const hookPath = path.join(base, ".git", "hooks", "pre-commit");

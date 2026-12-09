@@ -11,7 +11,7 @@ import { ToolReport, type ToolReportDict, type ToolStatus } from "../src/tool-ga
 import { assertOk, copyToyProject, gitAvailable, initGitRepo, makeSkill, makeTempDir, makeTool, rmDir, runCliSync } from "./helpers.js";
 
 function setupProj(dir: string): void {
-  writeConfig(dir, defaultConfig("demo"));
+  writeConfig(dir, defaultConfig());
 }
 
 function checkWith(dir: string, overrides: Record<string, unknown> = {}): ToolReport {
