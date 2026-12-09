@@ -172,26 +172,27 @@ export function checkTools(root, cfg, options = {}) {
 }
 export function formatToolReport(report) {
     if (!report.enabled) {
-        return "Tool gate disabled (tools_dir is empty).";
+        return "Tool gate disabled: tools_dir is empty.";
     }
     const lines = [];
     for (const p of report.promoted) {
         lines.push(`Promoted ${p.from} -> ${p.to}`);
     }
+    const orphanLabel = report.orphan_drafts.length === 1 ? "Orphan draft" : "Orphan drafts";
     if (report.tools.length === 0) {
         lines.push(`OK: no ${report.staged ? "staged " : ""}tools in ${report.tools_dir}/.`);
         if (report.orphan_drafts.length > 0) {
-            lines.push(`Orphan draft(s): ${report.orphan_drafts.join(", ")}`);
+            lines.push(`${orphanLabel}: ${report.orphan_drafts.join(", ")}`);
         }
         return lines.join("\n");
     }
     for (const t of report.tools) {
         if (!t.ok) {
-            let detail = t.problem === "missing SKILL.md" ? `missing ${t.skill_path}` : `${t.problem} (${t.skill_path})`;
+            let detail = t.problem === "missing SKILL.md" ? `missing ${t.skill_path}` : `${t.problem} in ${t.skill_path}`;
             if (t.draft) {
                 detail += t.draft.ok
-                    ? ` (draft ready: ${t.draft.path})`
-                    : ` (draft invalid: ${t.draft.path} — ${t.draft.problem})`;
+                    ? ` — draft ready: ${t.draft.path}`
+                    : ` — draft invalid: ${t.draft.path}: ${t.draft.problem}`;
             }
             lines.push(`[FAIL] ${t.path}: ${detail}`);
         }
@@ -201,22 +202,23 @@ export function formatToolReport(report) {
         }
     }
     if (report.orphan_drafts.length > 0) {
-        lines.push(`Orphan draft(s): ${report.orphan_drafts.join(", ")}`);
+        lines.push(`${orphanLabel}: ${report.orphan_drafts.join(", ")}`);
     }
     if (report.ok) {
-        const scope = report.staged ? "staged tool(s)" : "tool(s)";
+        const noun = report.tools.length === 1 ? "tool" : "tools";
+        const scope = report.staged ? `staged ${noun}` : noun;
         lines.push(`OK: ${report.tools.length} ${scope} documented in ${report.tools_dir}/.`);
     }
     else {
         const readyCount = report.failing.filter((t) => t.draft?.ok).length;
         if (readyCount === report.failing.length) {
-            lines.push("Promote ready drafts with `promote` (`sim promote --skills`).");
+            lines.push("Promote ready drafts via `promote` with `skills: true` or `sim promote --skills`.");
         }
         else if (readyCount > 0) {
-            lines.push("Promote ready drafts with `promote` (`sim promote --skills`), or add missing SKILL.md files.");
+            lines.push("Promote ready drafts via `promote` with `skills: true` or `sim promote --skills`, or add missing SKILL.md files.");
         }
         else {
-            lines.push(`Add missing ${report.skills_dir}/<stem>/SKILL.md (or draft in ${SKILL_DRAFTS_DIR}/<stem>.md and run \`promote\`).`);
+            lines.push(`Add missing ${report.skills_dir}/<stem>/SKILL.md, or draft it in ${SKILL_DRAFTS_DIR}/<stem>.md and run \`promote\`.`);
         }
     }
     return lines.join("\n");

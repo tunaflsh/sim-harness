@@ -2,7 +2,7 @@ import { type PendingGitOp } from "./git/types.js";
 import { type Verdict } from "./ledger/types.js";
 export declare const QUEUE_FILE = "queue.json";
 export declare const QUEUE_VERSION = 1;
-export declare const PENDING_QUEUE_HEADING = "### Pending Queue (awaiting coordinator review / feedback)";
+export declare const PENDING_QUEUE_HEADING = "### Pending Queue";
 export interface QueueItem {
     id: string;
     problem_id?: string;

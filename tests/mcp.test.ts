@@ -161,7 +161,7 @@ test("stdio MCP server handles initialize, tools/list (8 focused tools), and ful
 
   const summaryTinyBudget = await client.callTool("summary", { cwd: project, budget: 10 });
   assert.equal(summaryTinyBudget.isError, false, summaryTinyBudget.text);
-  assert.ok(summaryTinyBudget.text.includes("### Recorded Problems (index)"));
+  assert.ok(summaryTinyBudget.text.includes("### Problem Index"));
   assert.equal(summaryTinyBudget.text.includes("  - A1 "), false);
   assert.ok(summaryTinyBudget.text.includes("-> `sim find --id P1`"));
 
@@ -279,7 +279,7 @@ test("stdio MCP server handles initialize, tools/list (8 focused tools), and ful
   makeSkill(project, "inspect", "Inspect build state");
   const goodTools = await client.callTool("check_tools", { cwd: project });
   assert.equal(goodTools.isError, false, goodTools.text);
-  assert.ok(goodTools.text.includes("OK: 1 tool(s) documented in tools/."));
+  assert.ok(goodTools.text.includes("OK: 1 tool documented in tools/."));
   const sumDoc = await client.callTool("summary", { cwd: project });
   assert.equal(sumDoc.isError, false, sumDoc.text);
   assert.equal(sumDoc.text.includes("tools/inspect.sh"), false);

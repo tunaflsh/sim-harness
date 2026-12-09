@@ -3,20 +3,21 @@ import { SimError } from "../core/errors.js";
 import { brief, cleanList, isStrictInt, oneLine } from "../core/utils.js";
 import { idNum } from "./store.js";
 import { BRIEFING_FIELD_LIMIT, isVerdict, VERDICT_MARK, } from "./types.js";
-export const BRIEFING_TITLE = "## SIM Instructions (managed by sim-harness — do not hand-edit)";
+export const BRIEFING_TITLE = "## SIM Instructions";
+export const CLI_FALLBACK_LINE = "Use SIM tools, or the `sim` CLI if MCP is unavailable:";
 export const SUMMARY_TITLE = "## SIM Memory Briefing";
 export const EXPANDED_HEADING = "### Recorded Problems";
-export const INDEX_HEADING = "### Recorded Problems (index)";
-export const PULL_RULE = "1. Call `summary` (`sim summary`) at task start and after compaction.";
-export const DEFAULT_QUEUE_RULE = "Queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`).";
+export const INDEX_HEADING = "### Problem Index";
+export const PULL_RULE = "1. Call `summary` at task start and after compaction.";
+export const DEFAULT_QUEUE_RULE = "Queue problems with non-obvious root causes and recurring regressions via `queue`. Skip routine fixes, features, and refactors.";
 export const SUMMARY_RULES = [
     "How to use these entries:",
     "1. Treat entries as prior experience, not rigid rules.",
-    "2. Check an entry's context via `find` (`id`) for files, evidence, harness, and model—and verify they still hold after major refactors or environment changes—before relying on or overriding it.",
+    "2. Check an entry's files, evidence, harness, and model via `find` by ID before relying on or overriding it, and verify they still hold after major refactors or environment changes.",
     "3. Start from an existing problem when it explains the current failure; open a new problem only when existing entries do not.",
-    "4. Revisit a `falsified` attempt only when new evidence or changed code or context justifies it.",
-    "5. Revise, replace, or override a `fixed` change when new evidence warrants it, and record the new outcome.",
-    "6. Consolidate entries via `consolidate` only when they share a verified root cause or an entry's framing has drifted—not into broad categories; archive standalone entries via `archive` only when obsolete or no longer applicable, not merely because they are `fixed`.",
+    "4. Revisit a `falsified` approach only when new evidence, code changes, or context justify it.",
+    "5. Revise, replace, or override a `fixed` solution when new evidence warrants it, and record the new outcome.",
+    "6. Use `consolidate` only for a shared verified root cause or drifted framing, not broad categories; use `archive` only when a problem is obsolete, not merely because it is `fixed`.",
 ];
 export function verdictCounts(problem) {
     const counts = {
@@ -86,18 +87,18 @@ function buildPointerRules(cfg) {
         return [
             PULL_RULE,
             formatQueueRule(cfg),
-            `3. Check available skills and \`${td}/\` before writing a helper script, and draft new or updated tool skills in \`.sim/skill-drafts/<stem>.md\` (matching the script filename stem or tool dir name, with \`name\` and \`description\` frontmatter).`,
-            `4. Workers do not edit \`${sd}/\` or run \`promote\`, \`archive\`, or \`consolidate\`; the coordinator (or solo agent) reviews pending entries via \`summary\` (\`include_queue: true\`), accepts or dismisses queued entries via \`promote\` (\`sim promote\`), and promotes finalized skill drafts before committing tool scripts.`,
+            `3. Check existing skills and \`${td}/\` before writing a helper script. Draft new or updated tool skills in \`.sim/skill-drafts/<stem>.md\` with \`name\` and \`description\` frontmatter matching the script stem or tool dir name.`,
+            `4. Workers must not edit \`${sd}/\` or run \`promote\`, \`archive\`, or \`consolidate\`. Coordinators and solo agents review pending entries via \`summary\` with \`include_queue: true\`, accept or dismiss them via \`promote\`, and promote finalized skill drafts before committing tool scripts.`,
         ];
     }
     return [
         PULL_RULE,
         formatQueueRule(cfg),
-        "3. Workers do not run `promote`, `archive`, or `consolidate`; the coordinator (or solo agent) reviews pending entries via `summary` (`include_queue: true`) and accepts or dismisses queued entries via `promote` (`sim promote`).",
+        "3. Workers must not run `promote`, `archive`, or `consolidate`. Coordinators and solo agents review pending entries via `summary` with `include_queue: true` and accept or dismiss them via `promote`.",
     ];
 }
 export function renderStaticPointer(cfg) {
-    return [BRIEFING_TITLE, "", ...buildPointerRules(cfg)].join("\n") + "\n";
+    return [BRIEFING_TITLE, "", CLI_FALLBACK_LINE, ...buildPointerRules(cfg)].join("\n") + "\n";
 }
 function negTs(ts) {
     if (!ts)
@@ -148,19 +149,20 @@ export function renderSummary(ledger, cfg, options = {}) {
     }
     else if (requestedTags.length > 0) {
         const tagList = requestedTags.map((t) => brief(t, 40)).join(", ");
-        fullLines.push(`- (no non-archived problems match tags: ${tagList})`);
+        fullLines.push(`- No active problems match tags: ${tagList}.`);
     }
     else {
-        fullLines.push("- (none yet — queue tested attempts with `queue` / `sim queue` and accept via `promote` / `sim promote`)");
+        fullLines.push("- None yet. Queue tested fixes or findings with `queue` and accept them via `promote`.");
     }
     const full = [...fullLines, ...pendingSuffix].join("\n") + "\n";
     if (visible.length === 0 || full.length <= budget) {
         return full;
     }
+    const problemWord = visible.length === 1 ? "problem" : "problems";
     const indexLines = [
         ...header,
         INDEX_HEADING,
-        `Note: full output (${full.length} chars) exceeded budget (${budget} chars); showing all ${visible.length} problem(s) as 1-line index entries. Inspect entries with \`find\` (\`sim find --id P1,P2\`), or filter with \`tags\` / \`query\`.`,
+        `Note: full output is ${full.length} chars, over the ${budget}-char budget; showing all ${visible.length} ${problemWord} as a 1-line index. Inspect entries with \`find\` by ID, or filter with \`tags\` or \`query\`.`,
         ...visible.map((p) => renderIndex(p)),
         ...pendingSuffix,
     ];

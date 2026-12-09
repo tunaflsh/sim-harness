@@ -203,7 +203,7 @@ test("check-tools --staged ignores unstaged WIP tools and checks only staged too
   // Add SKILL.md for new-tool -> --staged passes even though wip-scratch.py is still undocumented!
   makeSkill(dir, "new-tool", "Documented staged tool");
   const stagedPass = assertOk(runCliSync(dir, ["check-tools", "--staged", "--strict"]));
-  assert.match(stagedPass.stdout, /OK: 1 staged tool\(s\) documented in tools\//);
+  assert.match(stagedPass.stdout, /OK: 1 staged tool documented in tools\//);
 
   // Packaged tool dir staged via inner file
   const pkg = path.join(dir, "tools", "pkgtool");
@@ -280,7 +280,7 @@ test("check-tools reports drafts in .sim/skill-drafts/ and promote --skills / --
   const formatted = formatToolReport(readOnly);
   assert.ok(formatted.includes("draft ready: .sim/skill-drafts/capture.md"));
   assert.ok(formatted.includes("draft invalid: .sim/skill-drafts/broken.md"));
-  assert.ok(formatted.includes("Orphan draft(s)"));
+  assert.ok(formatted.includes("Orphan draft:"));
   assert.ok(formatted.includes("sim promote --skills"));
   assert.equal(fs.existsSync(path.join(dir, ".agents", "skills", "capture", "SKILL.md")), false);
 
@@ -311,7 +311,7 @@ test("check-tools reports drafts in .sim/skill-drafts/ and promote --skills / --
 
   const promo2 = assertOk(runCliSync(dir, ["promote", "--skills"]));
   assert.ok(promo2.stdout.includes("Promoted .sim/skill-drafts/capture.md -> .agents/skills/capture/SKILL.md"));
-  assert.ok(promo2.stdout.includes("OK: 2 tool(s) documented in tools/."));
+  assert.ok(promo2.stdout.includes("OK: 2 tools documented in tools/."));
   assert.equal(fs.readFileSync(path.join(dir, ".agents", "skills", "capture", "SKILL.md"), "utf8"), updatedCapture);
   assert.equal(fs.existsSync(draftsDir), false); // empty drafts dir removed cleanly
 

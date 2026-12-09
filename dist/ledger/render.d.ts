@@ -1,11 +1,12 @@
 import { type SimConfig } from "../config.js";
 import { type FindMatch, type Ledger, type Problem, type SummaryOptions } from "./types.js";
-export declare const BRIEFING_TITLE = "## SIM Instructions (managed by sim-harness \u2014 do not hand-edit)";
+export declare const BRIEFING_TITLE = "## SIM Instructions";
+export declare const CLI_FALLBACK_LINE = "Use SIM tools, or the `sim` CLI if MCP is unavailable:";
 export declare const SUMMARY_TITLE = "## SIM Memory Briefing";
 export declare const EXPANDED_HEADING = "### Recorded Problems";
-export declare const INDEX_HEADING = "### Recorded Problems (index)";
-export declare const PULL_RULE = "1. Call `summary` (`sim summary`) at task start and after compaction.";
-export declare const DEFAULT_QUEUE_RULE = "Queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`).";
+export declare const INDEX_HEADING = "### Problem Index";
+export declare const PULL_RULE = "1. Call `summary` at task start and after compaction.";
+export declare const DEFAULT_QUEUE_RULE = "Queue problems with non-obvious root causes and recurring regressions via `queue`. Skip routine fixes, features, and refactors.";
 export declare const SUMMARY_RULES: string[];
 export declare function verdictCounts(problem: Problem): string;
 export declare function headerBracket(problem: Problem): string;

@@ -6,10 +6,10 @@ Usage: sim [-C DIR] <command> [options]
 
 Commands:
   init         Create or reconfigure .sim/, sync instruction files, optionally install hook
-  queue        Queue a candidate attempt (Q#) for coordinator review or delayed feedback
+  queue        Queue a candidate Q# problem entry for coordinator review or delayed feedback
   promote      Accept or dismiss queued Q# entries and finalized .sim/skill-drafts/*.md
   archive      Archive an obsolete problem out of default briefings (--unarchive to restore)
-  consolidate  Non-destructively generalize or re-scope problem(s) into a new entry
+  consolidate  Non-destructively generalize or re-scope problems into a new entry
   summary      Print the SIM briefing of accepted problems (--include-queue for coordinator)
   find         Search accepted problems, or pass --id P#|Q# for full details
   check-tools  Read-only check verifying tools_dir scripts have SKILL.md docs
@@ -30,10 +30,10 @@ export const SUB_HELP: Record<string, string> = {
   --summary-budget-chars N    Char budget before switching to 1-line index (default: 16000)
   --vcs-mode MODE             tracked (default) | local (.git/info/exclude)
   --sync-target PATH          Repeatable; relative instruction file path (default: AGENTS.md)
-  --queue-rule TEXT           Replace SIM instruction 2 (default: "Queue substantive tested or awaiting-feedback attempts via \`queue\` (\`sim queue\`).")
+  --queue-rule TEXT           Replace SIM instruction 2; pass '' to reset to default
   --install-git-hook          Idempotently insert staged pre-commit hook (chains POSIX shell hooks)
   -i, --interactive           Interactive setup prompts (requires a TTY)
-  --force                     Reset config to defaults (+flags); ledger is kept
+  --force                     Reset config to defaults plus passed flags; keeps ledger
 `,
   queue: `Usage: sim queue (--id P# | --name "...") --what "..." [--predicted "..."]
                  [--observed "..."] [--verdict falsified|partial|fixed|regressed]

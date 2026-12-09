@@ -29,7 +29,7 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
 
   const agentsPath = path.join(p, "AGENTS.md");
   const initialBlk = blockOf(p);
-  assert.ok(initialBlk.includes("1. Call `summary` (`sim summary`) at task start and after compaction."));
+  assert.ok(initialBlk.includes("1. Call `summary` at task start and after compaction."));
   assert.equal(initialBlk.includes("### Recorded Problems"), false);
 
   // Backdate mtime so any rewrite would deterministically advance mtimeMs.
@@ -91,7 +91,7 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
   const summary = assertOk(runCliSync(p, ["summary"])).stdout;
   assert.ok(summary.includes("Cache invalidation root cause (supersedes P1, P2)"));
   assert.equal(summary.includes("tools/diff-frames.sh"), false);
-  assert.ok(okTools.stdout.includes("OK: 1 tool(s) documented in tools/."));
+  assert.ok(okTools.stdout.includes("OK: 1 tool documented in tools/."));
 });
 
 test("sync preserves bytes and mtime across CRLF AGENTS.md, peer GEMINI.md, and symlinked CLAUDE.md", (t) => {
@@ -164,8 +164,8 @@ test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -
   ).stdout;
   assert.ok(initOut.includes("Initialized sim-harness") && initOut.includes("sync: AGENTS.md (updated)"));
   assert.ok(fs.readFileSync(path.join(p, "AGENTS.md"), "utf8").startsWith(FIXTURE_PROSE));
-  assert.ok(blockOf(p).includes("1. Call `summary` (`sim summary`) at task start and after compaction."));
-  assert.ok(summaryOf(p).includes("(none yet"));
+  assert.ok(blockOf(p).includes("1. Call `summary` at task start and after compaction."));
+  assert.ok(summaryOf(p).includes("None yet."));
 
   // queue + promote falsified attempt: reverted defaults to true without passing --reverted
   const firstPromo = recordAttempt(p, {
@@ -243,10 +243,10 @@ test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -
     ids.sort((a, c) => Number(a.slice(1)) - Number(c.slice(1))),
     Array.from({ length: 25 }, (_, i) => `P${i + 1}`),
   );
-  assert.ok(s.includes("### Recorded Problems (index)"));
+  assert.ok(s.includes("### Problem Index"));
   assert.equal(s.includes("### Recorded Problems\n"), false);
   assert.equal(s.includes("  - A1 "), false);
-  assert.ok(s.includes("exceeded budget (2500 chars)"));
+  assert.ok(s.includes("over the 2500-char budget"));
   assert.ok(
     s.includes(
       "- **P1** [vulkan, reflections | 2 falsified]: " +
@@ -287,7 +287,7 @@ test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -
 
   makeSkill(p, "capture-frame", "Capture frame & diff against reference");
   const okTools = assertOk(runCliSync(p, ["check-tools"]));
-  assert.ok(okTools.stdout.includes("OK: 1 tool(s) documented in tools/."));
+  assert.ok(okTools.stdout.includes("OK: 1 tool documented in tools/."));
   const summaryWithTool = summaryOf(p);
   assert.equal(summaryWithTool.includes("tools/capture-frame.py"), false);
   assert.equal(summaryWithTool.includes("UNDOCUMENTED"), false);
@@ -407,12 +407,12 @@ test("sim summary pulls all problems while AGENTS.md stays static, and oversized
     recordAttempt(p, { name: `Tracked problem ${i}`, i, what: `Approach ${i} ` + "detail ".repeat(20) });
   }
   const b = blockOf(p);
-  assert.ok(b.includes("1. Call `summary` (`sim summary`) at task start and after compaction.") && !/- \*\*P\d+\*\*/.test(b));
+  assert.ok(b.includes("1. Call `summary` at task start and after compaction.") && !/- \*\*P\d+\*\*/.test(b));
 
   const summary = summaryOf(p);
   const ids = Array.from(summary.matchAll(/^- \*\*(P\d+)\*\*/gm), (m) => m[1]);
   assert.equal(ids.length, 20);
-  assert.equal(summary.includes("Call `summary` (`sim summary`) at task start"), false);
+  assert.equal(summary.includes("Call `summary` at task start"), false);
 
   // Oversized AGENTS.md warns on init, while queue/promote leaves AGENTS.md untouched
   const agents = path.join(p, "AGENTS.md");

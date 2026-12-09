@@ -8,6 +8,8 @@ import { SimError } from "../src/core/errors.js";
 import { archiveProblem, consolidateProblems, find, logAttempt, REQUIRED_TEXT_FIELDS } from "../src/ledger/ops.js";
 import {
   BRIEFING_TITLE,
+  CLI_FALLBACK_LINE,
+  DEFAULT_QUEUE_RULE,
   EXPANDED_HEADING,
   INDEX_HEADING,
   PULL_RULE,
@@ -354,12 +356,12 @@ test("summary sorts deterministically by updated_at desc then id desc, and tags 
 
   const byDisjoint = renderSummary(ledger, cfg, { tags: ["render", "GPU"] });
   assert.deepEqual(idsIn(byDisjoint), []);
-  assert.ok(byDisjoint.includes("no non-archived problems match tags:"));
+  assert.ok(byDisjoint.includes("No active problems match tags:"));
 
   // Non-matching tag returns informative empty state even with tiny budget, and escapes markers
   const noMatch = renderSummary(ledger, cfg, { tags: ["missing<!-- SIM:END -->"], budget: 10 });
   assert.deepEqual(idsIn(noMatch), []);
-  assert.ok(noMatch.includes("no non-archived problems match tags:"));
+  assert.ok(noMatch.includes("No active problems match tags:"));
   assert.equal(noMatch.includes("<!--"), false);
   assert.equal(noMatch.includes("-->"), false);
   assert.equal(noMatch.includes(INDEX_HEADING), false);
@@ -406,8 +408,8 @@ test("summary is binary all-full or all-1-line-index, and tag filtering can brin
   assert.ok(out.includes(INDEX_HEADING));
   assert.equal(out.includes(EXPANDED_HEADING + "\n"), false);
   assert.equal(out.includes("  - A1 "), false, "index mode must not expand any problem attempts");
-  assert.match(out, /exceeded budget \(16000 chars\)/);
-  assert.ok(out.includes("sim find --id P1,P2"));
+  assert.match(out, /over the 16000-char budget/);
+  assert.ok(out.includes("Inspect entries with `find` by ID"));
   assert.ok(out.includes("[area0 | 3 falsified]: Problem number 0 -> `sim find --id P1`"));
 
   // Filtering with a tag whose subset fits within budget switches back to full mode!
@@ -472,26 +474,30 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   const cfgNoTools = makeCfg();
 
   const ptrWithTools = renderStaticPointer(cfgWithTools);
-  assert.ok(ptrWithTools.startsWith(BRIEFING_TITLE + "\n\n" + PULL_RULE));
+  assert.ok(ptrWithTools.startsWith(BRIEFING_TITLE + "\n\n" + CLI_FALLBACK_LINE + "\n" + PULL_RULE));
   assert.deepEqual(idsIn(ptrWithTools), []);
   assert.equal(ptrWithTools.includes(EXPANDED_HEADING), false);
   assert.equal(ptrWithTools.includes(INDEX_HEADING), false);
-  assert.ok(ptrWithTools.includes("\n2. Queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`).\n"));
-  assert.ok(ptrWithTools.includes("\n3. Check available skills and `tools/` before writing a helper script, and draft new or updated tool skills in `.sim/skill-drafts/<stem>.md`"));
-  assert.ok(ptrWithTools.includes("`.agents/skills/`"));
-  assert.ok(ptrWithTools.includes("Workers do not edit `.agents/skills/` or run `promote`, `archive`, or `consolidate`"));
+  assert.ok(ptrWithTools.includes(`\n2. ${DEFAULT_QUEUE_RULE}\n`));
   assert.ok(
     ptrWithTools.includes(
-      "reviews pending entries via `summary` (`include_queue: true`), accepts or dismisses queued entries via `promote` (`sim promote`), and promotes finalized skill drafts before committing tool scripts.",
+      "\n3. Check existing skills and `tools/` before writing a helper script. Draft new or updated tool skills in `.sim/skill-drafts/<stem>.md`",
+    ),
+  );
+  assert.ok(ptrWithTools.includes("`.agents/skills/`"));
+  assert.ok(ptrWithTools.includes("Workers must not edit `.agents/skills/` or run `promote`, `archive`, or `consolidate`"));
+  assert.ok(
+    ptrWithTools.includes(
+      "Coordinators and solo agents review pending entries via `summary` with `include_queue: true`, accept or dismiss them via `promote`, and promote finalized skill drafts before committing tool scripts.",
     ),
   );
 
   // Disabling tools_dir uses the same unified heading and omits helper-script rules
   const ptrNoTools = renderStaticPointer(cfgNoTools);
-  assert.ok(ptrNoTools.startsWith(BRIEFING_TITLE + "\n\n" + PULL_RULE));
+  assert.ok(ptrNoTools.startsWith(BRIEFING_TITLE + "\n\n" + CLI_FALLBACK_LINE + "\n" + PULL_RULE));
   assert.equal(ptrNoTools.includes("`tools/`"), false);
   assert.equal(ptrNoTools.includes("skill-drafts"), false);
-  assert.ok(ptrNoTools.includes("via `promote` (`sim promote`)"));
+  assert.ok(ptrNoTools.includes("accept or dismiss them via `promote`"));
   assert.equal(ptrNoTools.includes("`log`"), false);
 
   // Custom queue_rule replaces instruction 2 in its entirety while preserving instruction 3 (skill drafts)
@@ -500,8 +506,12 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
     queue_rule: "2. Queue failed builds\nand root causes via `queue` <!-- SIM:END -->.",
   });
   assert.ok(ptrCustom.includes("\n2. Queue failed builds and root causes via `queue` &lt;!-- SIM:END --&gt;.\n"));
-  assert.ok(ptrCustom.includes("\n3. Check available skills and `tools/` before writing a helper script, and draft new or updated tool skills in `.sim/skill-drafts/<stem>.md`"));
-  assert.equal(ptrCustom.includes("substantive tested or awaiting-feedback"), false);
+  assert.ok(
+    ptrCustom.includes(
+      "\n3. Check existing skills and `tools/` before writing a helper script. Draft new or updated tool skills in `.sim/skill-drafts/<stem>.md`",
+    ),
+  );
+  assert.equal(ptrCustom.includes("non-obvious root causes"), false);
   assert.equal(ptrCustom.includes("<!--"), false);
   assert.equal(ptrCustom.includes("-->"), false);
 
@@ -515,11 +525,11 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   log(small, "falsified", 0, { name: "Small" });
   const pulledSmall = renderSummary(small, cfgWithTools);
   assert.ok(pulledSmall.startsWith(SUMMARY_TITLE + "\n\nHow to use these entries:\n"));
-  assert.equal(pulledSmall.includes("do not hand-edit"), false);
+  assert.equal(pulledSmall.includes(CLI_FALLBACK_LINE), false);
   assert.equal(pulledSmall.includes(PULL_RULE), false);
   assert.ok(pulledSmall.includes("1. Treat entries as prior experience, not rigid rules."));
   assert.ok(pulledSmall.includes("verify they still hold after major refactors or environment changes"));
-  assert.ok(pulledSmall.includes("6. Consolidate entries via `consolidate` only when they share a verified root cause"));
+  assert.ok(pulledSmall.includes("6. Use `consolidate` only for a shared verified root cause"));
   assert.equal(pulledSmall.includes("Weight entries more heavily"), false);
   assert.equal(pulledSmall.includes("promote_skills"), false);
 });

@@ -24,8 +24,8 @@ const CWD_PROP = {
 export const SIM_TOOL_DEFINITIONS = [
     {
         name: "summary",
-        description: "Pull the SIM experiment briefing of accepted entries (full within budget, or a 1-line index when over budget). " +
-            "Call at task start and after compaction. Pending Q# queue items are hidden by default; coordinators pass include_queue=true to review them.",
+        description: "Pull the SIM briefing of accepted problems, switching to a 1-line index when over budget. " +
+            "Call at task start and after compaction. Pending Q# entries are hidden by default; coordinators pass include_queue=true to review them.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -34,12 +34,12 @@ export const SIM_TOOL_DEFINITIONS = [
                 tags: {
                     type: "array",
                     items: { type: "string" },
-                    description: "Filter briefing to problems carrying all specified tags (case-insensitive).",
+                    description: "Filter to problems carrying all specified tags, case-insensitive.",
                 },
                 budget: { type: "integer", description: "Char budget override before switching to a 1-line index." },
                 include_queue: {
                     type: "boolean",
-                    description: "Coordinator option: include pending Q# queue entries awaiting review or feedback (default false).",
+                    description: "Coordinator option: include pending Q# entries awaiting review or feedback.",
                 },
             },
             required: ["cwd"],
@@ -47,8 +47,7 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "find",
-        description: 'Search accepted SIM problems and attempts, OR pass id (P# or Q#, or comma-separated e.g. "P1,P3") ' +
-            "for exact full details (attempt history, files, evidence paths, provenance, and lineage).",
+        description: "Search accepted SIM problems, or pass id for exact P# or Q# details including attempt history, files, evidence, and lineage.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -56,13 +55,13 @@ export const SIM_TOOL_DEFINITIONS = [
                 cwd: CWD_PROP,
                 id: {
                     type: "string",
-                    description: 'Exact problem or queue ID (P# or Q#), or comma-separated IDs (e.g. "P1,P3") returning full details. Cannot be combined with query/tags/verdicts.',
+                    description: 'Exact P# or Q# ID, or comma-separated IDs like "P1,P3", for full details. Cannot combine with query, tags, or verdicts.',
                 },
-                query: { type: "string", description: "Space-separated search terms (all terms must match)." },
+                query: { type: "string", description: "Space-separated search terms; all must match." },
                 tags: {
                     type: "array",
                     items: { type: "string" },
-                    description: "Filter to problems carrying all specified tags (case-insensitive).",
+                    description: "Filter to problems carrying all specified tags, case-insensitive.",
                 },
                 verdicts: {
                     type: "array",
@@ -77,16 +76,15 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "check_tools",
-        description: "Read-only check verifying executable/script tools and tool subdirectories in tools_dir (excluding docs, data, and hidden files) " +
-            "each have a matching <skills_dir>/<stem>/SKILL.md with valid YAML frontmatter (name matching <stem> and non-empty description), " +
-            "and reporting pending, invalid, or orphan drafts in .sim/skill-drafts/<stem>.md.",
+        description: "Read-only check verifying each script or tool directory in tools_dir has a matching <skills_dir>/<stem>/SKILL.md " +
+            "with valid name and description frontmatter, and reporting pending, invalid, or orphan drafts in .sim/skill-drafts/.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
             properties: {
                 cwd: CWD_PROP,
                 staged: { type: "boolean", description: "Inspect only staged files under tools_dir." },
-                strict: { type: "boolean", description: "Fail on undocumented tools even in warn/off mode." },
+                strict: { type: "boolean", description: "Fail on undocumented tools even in warn or off mode." },
                 json: { type: "boolean", description: "Return JSON output." },
             },
             required: ["cwd"],
@@ -94,20 +92,19 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "queue",
-        description: "Queue a candidate SIM attempt (Q#) for coordinator review or delayed feedback. All new attempts enter via queue " +
-            "(omit observed/verdict if awaiting delayed feedback) and are later accepted into .sim/ledger.json or dismissed via promote. " +
-            "Pass either id (existing P#) or name (not both).",
+        description: "Queue a candidate Q# problem fix, failed approach, or experiment for coordinator review or delayed feedback. " +
+            "Omit observed and verdict when awaiting feedback; later accept into .sim/ledger.json or dismiss via promote. Pass either id or name.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
             properties: {
                 cwd: CWD_PROP,
-                id: { type: "string", description: "Existing problem ID (P#). Pass either id or name (not both)." },
-                name: { type: "string", description: "Problem title for a new or normalized-match problem. Pass either id or name (not both)." },
-                what: { type: "string", description: "What was tried and why (1-2 sentences)." },
-                predicted: { type: "string", description: "Predicted outcome (recommended when awaiting delayed feedback)." },
-                observed: { type: "string", description: "Optional observed outcome if already tested locally." },
-                verdict: { type: "string", enum: [...VERDICTS], description: "Optional suggested verdict if already tested locally." },
+                id: { type: "string", description: "Existing P# problem ID; mutually exclusive with name." },
+                name: { type: "string", description: "Title for a new or normalized-match problem; mutually exclusive with id." },
+                what: { type: "string", description: "1-2 sentence summary of what was tried and why." },
+                predicted: { type: "string", description: "Predicted outcome; recommended when awaiting delayed feedback." },
+                observed: { type: "string", description: "Observed outcome if already tested locally." },
+                verdict: { type: "string", enum: [...VERDICTS], description: "Suggested verdict if already tested locally." },
                 reverted: { type: "boolean", description: "Whether changes were reverted." },
                 reopen: { type: "boolean", description: "Request reopening an archived problem on promotion." },
                 files: { type: "array", items: { type: "string" }, description: "Repo-relative modified or inspected file paths." },
@@ -117,20 +114,20 @@ export const SIM_TOOL_DEFINITIONS = [
                     description: "Repo-relative paths to logs, diffs, or captures.",
                 },
                 tags: { type: "array", items: { type: "string" }, description: "Tags to attach on promotion." },
-                harness: { type: "string", description: "Optional harness audit tag (falls back to SIM_HARNESS env var)." },
-                model: { type: "string", description: "Optional model audit tag (falls back to SIM_MODEL env var)." },
-                timestamp: { type: "string", description: "Optional ISO-8601 timestamp." },
+                harness: { type: "string", description: "Harness audit tag; defaults to SIM_HARNESS." },
+                model: { type: "string", description: "Model audit tag; defaults to SIM_MODEL." },
+                timestamp: { type: "string", description: "ISO-8601 timestamp." },
                 base_commit: {
                     type: "string",
-                    description: "Optional base commit hash or ref for the change range (auto-chained from the latest pending Q# in the same worktree or worktree fork point, verified as an ancestor of tip_commit with linear non-merge history).",
+                    description: "Base commit for the change range. Auto-chains from the latest pending Q# in this worktree or the fork point; must be a linear non-merge ancestor of tip_commit.",
                 },
                 tip_commit: {
                     type: "string",
-                    description: "Optional tip commit hash or ref for the change range (defaults to current HEAD in Git repos and verified as a valid commit).",
+                    description: "Tip commit for the change range; defaults to HEAD.",
                 },
                 backfill: {
                     type: "boolean",
-                    description: "Mark as a historical or non-code backfill with no Git commit range (cannot be combined with base_commit or tip_commit).",
+                    description: "Mark as a historical or non-code entry with no Git commit range; mutually exclusive with base_commit and tip_commit.",
                 },
             },
             required: ["cwd", "what"],
@@ -138,45 +135,45 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "promote",
-        description: "Coordinator (or solo agent) selector tool: accept or dismiss queued SIM attempts (id: Q#) or finalized tool skill drafts (skills / skill). " +
-            "Managing Q# entries deterministically handles Git state (landing or dropping recorded commits, and auto-committing .sim/ledger.json when vcs_mode is tracked).",
+        description: "Accept or dismiss queued Q# entries or finalized tool skill drafts. " +
+            "For Q# entries, deterministically lands or drops recorded Git commits and commits .sim/ledger.json in tracked mode.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
             properties: {
                 cwd: CWD_PROP,
-                id: { type: "string", description: "Queued entry ID (Q#) to promote into .sim/ledger.json or dismiss." },
-                skills: { type: "boolean", description: "Promote all valid finalized drafts in .sim/skill-drafts/<stem>.md." },
-                skill: { type: "string", description: "Single skill draft stem to promote (or delete when dismiss=true)." },
+                id: { type: "string", description: "Q# entry ID to accept into .sim/ledger.json or dismiss." },
+                skills: { type: "boolean", description: "Promote all valid finalized drafts in .sim/skill-drafts/." },
+                skill: { type: "string", description: "Single skill draft stem to promote, or delete when dismiss is true." },
                 dismiss: { type: "boolean", description: "Dismiss the specified Q# entry or skill draft instead of promoting." },
                 continue: {
                     type: "boolean",
-                    description: "For Q# entries: resume an in-progress cherry-pick, rebase, or revert conflict after resolving and staging files with git add.",
+                    description: "Resume an in-progress cherry-pick, rebase, or revert conflict after resolving and staging files with git add.",
                 },
                 on_pushed: {
                     type: "string",
                     enum: [...ON_PUSHED_MODES],
-                    description: "When dropping Q# commits already pushed to @{upstream}: 'revert' adds a non-rewriting revert commit, or 'rewrite' rewrites local history via reset/rebase (requires force-push).",
+                    description: "How to drop Q# commits already pushed to @{upstream}: 'revert' adds a revert commit; 'rewrite' resets or rebases local history and requires force-push.",
                 },
-                problem_id: { type: "string", description: "Override target problem ID (P#) when promoting a Q# entry." },
-                name: { type: "string", description: "Override problem title when promoting a Q# entry." },
-                what: { type: "string", description: "Override what was tried when promoting a Q# entry." },
-                predicted: { type: "string", description: "Override predicted outcome when promoting a Q# entry." },
-                observed: { type: "string", description: "Observed outcome (required when promoting a Q# awaiting feedback)." },
+                problem_id: { type: "string", description: "Override target P# problem ID." },
+                name: { type: "string", description: "Override problem title." },
+                what: { type: "string", description: "Override what was tried." },
+                predicted: { type: "string", description: "Override predicted outcome." },
+                observed: { type: "string", description: "Observed outcome; required when promoting an awaiting-feedback Q#." },
                 verdict: {
                     type: "string",
                     enum: [...VERDICTS],
-                    description: "Final evaluated verdict (required when promoting a Q# awaiting feedback).",
+                    description: "Final evaluated verdict; required when promoting an awaiting-feedback Q#.",
                 },
-                reverted: { type: "boolean", description: "Override reverted flag when promoting a Q# entry." },
-                reopen: { type: "boolean", description: "Unarchive an archived target problem when promoting a Q# entry." },
-                files: { type: "array", items: { type: "string" }, description: "Override or append file paths when promoting Q#." },
-                evidence: { type: "array", items: { type: "string" }, description: "Override or append evidence paths when promoting Q#." },
-                tags: { type: "array", items: { type: "string" }, description: "Extra tags to append when promoting Q#." },
-                harness: { type: "string", description: "Override harness tag when promoting Q#." },
-                model: { type: "string", description: "Override model tag when promoting Q#." },
-                timestamp: { type: "string", description: "Override ISO-8601 timestamp when promoting Q#." },
-                strict: { type: "boolean", description: "For skill promotion: fail if undocumented tools remain even in warn/off mode." },
+                reverted: { type: "boolean", description: "Override reverted flag." },
+                reopen: { type: "boolean", description: "Unarchive an archived target problem on promotion." },
+                files: { type: "array", items: { type: "string" }, description: "Override or append file paths." },
+                evidence: { type: "array", items: { type: "string" }, description: "Override or append evidence paths." },
+                tags: { type: "array", items: { type: "string" }, description: "Extra tags to append." },
+                harness: { type: "string", description: "Override harness tag." },
+                model: { type: "string", description: "Override model tag." },
+                timestamp: { type: "string", description: "Override ISO-8601 timestamp." },
+                strict: { type: "boolean", description: "For skill promotion: fail if undocumented tools remain even in warn or off mode." },
                 json: { type: "boolean", description: "For skill promotion: return JSON output." },
             },
             required: ["cwd"],
@@ -184,23 +181,23 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "archive",
-        description: "Coordinator (or solo agent) tool: archive an obsolete or no-longer-applicable problem out of default briefings " +
-            "(keep active fixed problems visible unless obsolete), or restore it by passing archived=false.",
+        description: "Archive an obsolete or no-longer-applicable problem out of default briefings, or pass archived=false to restore it. " +
+            "Keep active fixed problems visible unless obsolete.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
             properties: {
                 cwd: CWD_PROP,
-                id: { type: "string", description: "Problem ID (P#)." },
-                archived: { type: "boolean", description: "True to archive (default), false to unarchive." },
+                id: { type: "string", description: "P# problem ID." },
+                archived: { type: "boolean", description: "Defaults to true to archive; pass false to unarchive." },
             },
             required: ["cwd", "id"],
         },
     },
     {
         name: "consolidate",
-        description: "Coordinator (or solo agent) tool: non-destructively generalize multiple problems or re-scope a single drifted problem into a new active P#. " +
-            "Deterministically merges attempts chronologically and unions tags/aka while archiving sources intact with superseded_by pointing to the new ID.",
+        description: "Non-destructively generalize multiple problems or re-scope a drifted problem into a new active P#. " +
+            "Merges attempts chronologically, unions tags and aliases, and archives sources with superseded_by pointing to the new ID.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -209,52 +206,52 @@ export const SIM_TOOL_DEFINITIONS = [
                 sources: {
                     type: "array",
                     items: { type: "string" },
-                    description: 'One or more source problem IDs (e.g. ["P1", "P3"] or ["P1"] to re-scope) to supersede and archive.',
+                    description: 'Source P# IDs to supersede and archive, e.g. ["P1", "P3"] to merge or ["P1"] to re-scope.',
                 },
                 name: { type: "string", description: "Generalized or updated problem title for the new active entry." },
-                tags: { type: "array", items: { type: "string" }, description: "Optional extra tags to union with source tags." },
+                tags: { type: "array", items: { type: "string" }, description: "Extra tags to union with source tags." },
             },
             required: ["cwd", "sources", "name"],
         },
     },
     {
         name: "init",
-        description: "Create or reconfigure .sim/ (without force, merges passed options into existing .sim/config.json and preserves any existing ledger), " +
-            "sync the static pointer block into sync_targets (creating missing files), warn on undocumented tools, and optionally insert a fenced staged pre-commit check into existing POSIX shell hooks.",
+        description: "Create or update .sim/config.json without overwriting an existing ledger, sync the SIM pointer block into sync_targets, " +
+            "warn on undocumented tools, and optionally install a staged pre-commit check.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
             properties: {
                 cwd: CWD_PROP,
-                project_name: { type: "string", description: "Project name stored in .sim/config.json (default: directory basename)." },
-                tools_dir: { type: "string", description: 'Helper scripts directory (default "tools"; "" disables tool check).' },
-                skills_dir: { type: "string", description: 'Tool skills directory (default ".agents/skills").' },
-                tool_gate_mode: { type: "string", enum: [...TOOL_GATE_MODES], description: "Tool check mode (default enforce)." },
+                project_name: { type: "string", description: "Project name in .sim/config.json; defaults to directory basename." },
+                tools_dir: { type: "string", description: 'Helper scripts directory; defaults to "tools". Pass "" to disable tool checks.' },
+                skills_dir: { type: "string", description: 'Tool skills directory; defaults to ".agents/skills".' },
+                tool_gate_mode: { type: "string", enum: [...TOOL_GATE_MODES], description: 'Tool check mode; defaults to "enforce".' },
                 tools_ignore: {
                     type: "array",
                     items: { type: "string" },
-                    description: 'Filename glob patterns in tools_dir to ignore during tool checks (e.g. ["common_*"]).',
+                    description: 'Filename globs in tools_dir to ignore, e.g. ["common_*"].',
                 },
-                summary_budget_chars: { type: "integer", description: "Char budget before summary switches to 1-line index (default 16000)." },
+                summary_budget_chars: { type: "integer", description: "Char budget before summary switches to a 1-line index; defaults to 16000." },
                 vcs_mode: {
                     type: "string",
                     enum: [...VCS_MODES],
-                    description: 'Commit .sim/ ("tracked", default) or exclude via .git/info/exclude without touching .gitignore ("local").',
+                    description: 'Defaults to "tracked" to commit .sim/; "local" excludes it via .git/info/exclude.',
                 },
                 sync_targets: {
                     type: "array",
                     items: { type: "string" },
-                    description: 'Relative instruction file paths to sync the static pointer block into (default ["AGENTS.md"]).',
+                    description: 'Relative instruction files to sync the SIM pointer block into; defaults to ["AGENTS.md"].',
                 },
                 queue_rule: {
                     type: "string",
-                    description: `Custom text replacing SIM instruction 2 in synced instruction files (default: "${DEFAULT_QUEUE_RULE}"; pass "" to reset).`,
+                    description: `Custom text replacing SIM instruction 2 in synced files; pass "" to restore the default: "${DEFAULT_QUEUE_RULE}"`,
                 },
                 install_git_hook: {
                     type: "boolean",
-                    description: "Idempotently insert the staged pre-commit tool check into the repo pre-commit hook (preserves existing POSIX shell hooks; rejects non-shell hooks).",
+                    description: "Insert the staged pre-commit tool check into .git/hooks/pre-commit. Preserves POSIX shell hooks and rejects non-shell hooks.",
                 },
-                force: { type: "boolean", description: "Reset config to defaults (+ passed options); never overwrites ledger." },
+                force: { type: "boolean", description: "Reset config to defaults plus passed options instead of merging; never overwrites the ledger." },
             },
             required: ["cwd"],
         },

@@ -13,7 +13,7 @@ import { BRIEFING_FIELD_LIMIT, isVerdict, VERDICT_MARK, VERDICTS, type Verdict }
 
 export const QUEUE_FILE = "queue.json";
 export const QUEUE_VERSION = 1;
-export const PENDING_QUEUE_HEADING = "### Pending Queue (awaiting coordinator review / feedback)";
+export const PENDING_QUEUE_HEADING = "### Pending Queue";
 
 const QUEUE_ID_RE = /^\s*[Qq]\s*(\d+)\s*$/;
 
@@ -424,7 +424,7 @@ export function renderQueueShow(item: QueueItem): string {
   }
   if (item.pending_git_op) {
     lines.push(
-      `pending_git_op: ${item.pending_git_op.kind} (resolve conflicts, git add, then run promote ${item.id} --continue)`,
+      `pending_git_op: ${item.pending_git_op.kind} — resolve conflicts, run git add, then promote ${item.id} --continue`,
     );
   }
   if (item.reopen) {

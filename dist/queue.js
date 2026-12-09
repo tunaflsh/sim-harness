@@ -11,7 +11,7 @@ import { canonicalId, normalizeName } from "./ledger/store.js";
 import { BRIEFING_FIELD_LIMIT, isVerdict, VERDICT_MARK, VERDICTS } from "./ledger/types.js";
 export const QUEUE_FILE = "queue.json";
 export const QUEUE_VERSION = 1;
-export const PENDING_QUEUE_HEADING = "### Pending Queue (awaiting coordinator review / feedback)";
+export const PENDING_QUEUE_HEADING = "### Pending Queue";
 const QUEUE_ID_RE = /^\s*[Qq]\s*(\d+)\s*$/;
 export function queuePath(root) {
     return path.join(root, SIM_DIR, QUEUE_FILE);
@@ -343,7 +343,7 @@ export function renderQueueShow(item) {
         lines.push(`worktree: ${item.worktree}`);
     }
     if (item.pending_git_op) {
-        lines.push(`pending_git_op: ${item.pending_git_op.kind} (resolve conflicts, git add, then run promote ${item.id} --continue)`);
+        lines.push(`pending_git_op: ${item.pending_git_op.kind} — resolve conflicts, run git add, then promote ${item.id} --continue`);
     }
     if (item.reopen) {
         lines.push("reopen: true");
