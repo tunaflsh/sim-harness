@@ -116,18 +116,33 @@ test("propose prepare enforces guardrails (required goal, anti-recursion, dirty 
   const slot1 = store.batches[0].slots[0];
   assert.ok(fs.existsSync(slot1.worktree));
 
-  // 6. Anti-recursion guard: calling propose prepare or select from inside a linked worktree is rejected
-  const nestedMcp = await executeSimTool("propose", { cwd: slot1.worktree, action: "prepare", goal: "Nested" });
+  // 6. Anti-recursion guard: calling propose or select from inside a linked worktree is rejected
+  const nestedMcp = await executeSimTool("propose", { cwd: slot1.worktree, goal: "Nested" });
   assert.equal(nestedMcp.isError, true);
   assert.match(nestedMcp.text, /linked Git worktree/);
 
-  const nestedCli = runCliSync(slot1.worktree, ["propose", "prepare", "--goal", "Nested"]);
+  const nestedCli = runCliSync(slot1.worktree, ["propose", "--goal", "Nested"]);
   assert.equal(nestedCli.status, 2);
   assert.match(nestedCli.stderr, /linked Git worktree/);
 
   const nestedSelect = await executeSimTool("select", { cwd: slot1.worktree, dismiss_all: true });
   assert.equal(nestedSelect.isError, true);
   assert.match(nestedSelect.text, /linked Git worktree/);
+
+  // Status-only batch_id rejected without status=true; extra params ignored when status=true
+  const badBatchId = await executeSimTool("propose", { cwd: repo, goal: "Bad", batch_id: "B1" });
+  assert.equal(badBatchId.isError, true);
+  assert.match(badBatchId.text, /status-only/);
+
+  const ignoredParamsStatus = await executeSimTool("propose", {
+    cwd: repo,
+    status: true,
+    batch_id: "B1",
+    goal: "ignored",
+    count: 5,
+  });
+  assert.equal(Boolean(ignoredParamsStatus.isError), false, ignoredParamsStatus.text);
+  assert.ok(ignoredParamsStatus.text.includes("## Proposal Batch B1"));
 
   // 7. select --dismiss-all cleanly removes all unqueued/crashed slots and deletes .sim/proposals.json
   const dismissAllRes = assertOk(runCliSync(repo, ["select", "--batch", "B1", "--dismiss-all"]));
@@ -153,7 +168,6 @@ test("propose status joins Q# metadata, diff_stat, and detects dirty trees, merg
 
   const prep = await executeSimTool("propose", {
     cwd: repo,
-    action: "prepare",
     goal: "Fix cache eviction with O(1) get/set",
     count: 3,
     base_dir: baseDir,
@@ -205,7 +219,7 @@ test("propose status joins Q# metadata, diff_stat, and detects dirty trees, merg
   // Inspect structured status via MCP
   const statusJsonRes = await executeSimTool("propose", {
     cwd: repo,
-    action: "status",
+    status: true,
     batch_id: "B1",
     json: true,
   });
@@ -240,7 +254,7 @@ test("propose status joins Q# metadata, diff_stat, and detects dirty trees, merg
   assert.ok(st3.issues.includes("not queued"));
 
   // Inspect Markdown status via CLI (includes goal, table, and candidate diff_stat)
-  const statusCli = assertOk(runCliSync(repo, ["propose", "status", "--batch", "B1"]));
+  const statusCli = assertOk(runCliSync(repo, ["propose", "--status", "--batch", "B1"]));
   assert.ok(statusCli.stdout.includes("## Proposal Batch B1"));
   assert.ok(statusCli.stdout.includes("- goal: Fix cache eviction with O(1) get/set"));
   assert.ok(statusCli.stdout.includes("Q1 (awaiting feedback)"));
@@ -274,13 +288,11 @@ test("end-to-end propose -> parallel queue -> select winner + falsified + dismis
     rmDir(repo);
   });
 
-  // 1. Prepare 4 worktrees via MCP with locked goal
+  // 1. Prepare 4 worktrees via MCP with default base_dir (<tmpdir>/sim-propose-<project>/b1-N)
   const prep = await executeSimTool("propose", {
     cwd: repo,
-    action: "prepare",
     goal: "Fix bounded cache eviction to respect get() recency",
     count: 4,
-    base_dir: baseDir,
     eval_cmd: "node --test",
     baseline: "2/2 cache tests fail on HEAD",
     json: true,
@@ -288,6 +300,8 @@ test("end-to-end propose -> parallel queue -> select winner + falsified + dismis
   assert.equal(Boolean(prep.isError), false, prep.text);
   const { batch } = JSON.parse(prep.text) as { batch: ProposalBatch };
   const [s1, s2, s3, s4] = batch.slots;
+  assert.equal(path.basename(path.dirname(s1.worktree)).endsWith("-b1"), false);
+  assert.equal(path.basename(s1.worktree), "b1-1");
 
   // 2. Worker 1 implements winning approach and queues omitting observed/verdict
   fs.writeFileSync(path.join(s1.worktree, "src", "app.py"), "print('winner-lru')\n", "utf8");
@@ -385,7 +399,7 @@ test("end-to-end propose -> parallel queue -> select winner + falsified + dismis
   assert.ok(summary.text.includes("1 falsified, 1 fixed"));
   assert.equal(summary.text.includes("### Pending Queue"), false);
 
-  const statusAfter = await executeSimTool("propose", { cwd: repo, action: "status" });
+  const statusAfter = await executeSimTool("propose", { cwd: repo, status: true });
   assert.equal(Boolean(statusAfter.isError), false);
   assert.ok(statusAfter.text.includes("No active proposal batches."));
 });

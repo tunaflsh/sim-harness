@@ -8,7 +8,6 @@ import { SimError } from "../core/errors.js";
 import { isPlainObject } from "../core/utils.js";
 import { ON_PUSHED_MODES } from "../git/types.js";
 import { LEDGER_FILE } from "../ledger/store.js";
-import { PROPOSE_ACTIONS } from "../proposals.js";
 import { optBool, optInt, optNonEmptyString, optString, optStringArray, rejectUnknownKeys, reqString, requireProjectRoot, requireProjectRoots, resolveStartCwd, } from "./args.js";
 import { SIM_TOOL_NAMES, TOOL_BY_NAME } from "./schemas.js";
 const MCP_PROMOTE_STYLE = {
@@ -252,50 +251,35 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
             }
             case "propose": {
                 const { simRoot, worktreeRoot } = requireProjectRoots(cwd);
-                const actionRaw = optString(rawArgs, "action") ?? "prepare";
-                if (!PROPOSE_ACTIONS.includes(actionRaw)) {
-                    throw new SimError(`'action' must be one of ${PROPOSE_ACTIONS.join(", ")}`);
+                const statusOnly = optBool(rawArgs, "status") ?? false;
+                const batchId = optNonEmptyString(rawArgs, "batch_id");
+                const asJson = optBool(rawArgs, "json") ?? false;
+                if (statusOnly) {
+                    const res = executeProposeStatus({ simRoot, batchId });
+                    return { text: asJson ? JSON.stringify(res.json, null, 2) : res.text.trimEnd() };
                 }
-                const action = actionRaw;
+                if (batchId !== undefined) {
+                    throw new SimError("'batch_id' is status-only; pass 'status: true'");
+                }
                 const goal = optString(rawArgs, "goal");
+                if (!goal || !goal.trim()) {
+                    throw new SimError("'goal' is required unless 'status' is true");
+                }
                 const count = optInt(rawArgs, "count");
                 const baseDir = optNonEmptyString(rawArgs, "base_dir");
                 const baseline = optString(rawArgs, "baseline");
                 const evalCmd = optString(rawArgs, "eval_cmd");
                 const setupCmd = optString(rawArgs, "setup_cmd");
-                const batchId = optNonEmptyString(rawArgs, "batch_id");
-                const asJson = optBool(rawArgs, "json") ?? false;
-                if (action === "prepare") {
-                    if (batchId !== undefined) {
-                        throw new SimError("cannot pass 'batch_id' with action 'prepare'");
-                    }
-                    if (!goal || !goal.trim()) {
-                        throw new SimError("'goal' is required for action 'prepare'");
-                    }
-                    const res = await executeProposePrepare({
-                        simRoot,
-                        callingDir: worktreeRoot,
-                        goal,
-                        count,
-                        baseDir,
-                        baseline,
-                        evalCmd,
-                        setupCmd,
-                    });
-                    return { text: asJson ? JSON.stringify(res.json, null, 2) : res.text.trimEnd() };
-                }
-                const prepareOnly = [
-                    goal !== undefined ? "goal" : null,
-                    count !== undefined ? "count" : null,
-                    baseDir !== undefined ? "base_dir" : null,
-                    baseline !== undefined ? "baseline" : null,
-                    evalCmd !== undefined ? "eval_cmd" : null,
-                    setupCmd !== undefined ? "setup_cmd" : null,
-                ].filter(Boolean);
-                if (prepareOnly.length > 0) {
-                    throw new SimError(`cannot pass ${prepareOnly.join(", ")} with action '${action}'`);
-                }
-                const res = executeProposeStatus({ simRoot, batchId });
+                const res = await executeProposePrepare({
+                    simRoot,
+                    callingDir: worktreeRoot,
+                    goal,
+                    count,
+                    baseDir,
+                    baseline,
+                    evalCmd,
+                    setupCmd,
+                });
                 return { text: asJson ? JSON.stringify(res.json, null, 2) : res.text.trimEnd() };
             }
             case "select": {

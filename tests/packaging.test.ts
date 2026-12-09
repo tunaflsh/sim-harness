@@ -77,7 +77,7 @@ test("root package.json has zero runtime deps, sim bin, mcp_config.json in files
   assert.match(agentText, /^inheritCustomizations:\s*true$/m);
   assert.ok(
     agentText.includes("`summary`") &&
-      agentText.includes('action: "status"') &&
+      agentText.includes("`status: true`") &&
       agentText.includes("`select`") &&
       agentText.includes("`dismiss_all: true`") &&
       agentText.includes("self-contained"),
@@ -166,7 +166,7 @@ test("skills/sim-propose/SKILL.md validates and stays harness-agnostic", () => {
 
   const body = fs.readFileSync(skillPath, "utf8");
   assert.ok(body.includes("# /sim-propose"));
-  assert.ok(body.includes("`propose`") && body.includes('action: "prepare"') && body.includes("`select`") && body.includes("`goal`"));
+  assert.ok(body.includes("`propose`") && body.includes("`select`") && body.includes("`goal`"));
   assert.ok(body.includes("`/sim-select`") && body.includes("`queue`") && body.includes("`promote`"));
   assert.ok(body.includes("node_modules"));
 
@@ -183,7 +183,7 @@ test("skills/sim-select/SKILL.md validates and stays harness-agnostic", () => {
 
   const body = fs.readFileSync(skillPath, "utf8");
   assert.ok(body.includes("# /sim-select"));
-  assert.ok(body.includes("sim-selector") && body.includes('action: "status"') && body.includes("select"));
+  assert.ok(body.includes("sim-selector") && body.includes("`status: true`") && body.includes("select"));
   assert.ok(body.includes("summary") && body.includes("dismiss_all: true") && body.includes("conversation history"));
 
   for (const harnessLeak of ["define_subagent", "invoke_subagent", "/teamwork", "/boost", "EnableMCPTools", "sim_propose", "Antigravity", "Claude"]) {

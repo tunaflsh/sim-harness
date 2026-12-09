@@ -1,7 +1,5 @@
 export declare const PROPOSALS_FILE = "proposals.json";
 export declare const PROPOSALS_VERSION = 1;
-export declare const PROPOSE_ACTIONS: readonly ["prepare", "status"];
-export type ProposeAction = (typeof PROPOSE_ACTIONS)[number];
 export declare const MIN_PROPOSE_COUNT = 2;
 export declare const MAX_PROPOSE_COUNT = 5;
 export declare const DEFAULT_PROPOSE_COUNT = 3;

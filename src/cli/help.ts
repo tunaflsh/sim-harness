@@ -51,10 +51,11 @@ export const SUB_HELP: Record<string, string> = {
        sim promote --skills [--strict] [--json]
        sim promote --skill <stem> [--dismiss] [--strict] [--json]
 `,
-  propose: `Usage: sim propose [prepare] --goal TEXT [--count N] [--base-dir DIR]
+  propose: `Usage: sim propose --goal TEXT [--count N] [--base-dir DIR]
                    [--eval-cmd CMD] [--baseline TEXT] [--setup-cmd CMD] [--json]
+       sim propose --status [--batch B#] [--json]
        sim propose status [--batch B#] [--json]
-  --base-dir DIR              Parent dir outside repo (default: <tmpdir>/sim-propose-<project>-<batch>; use disk-backed dir for large builds)
+  --base-dir DIR              Parent dir outside repo (default: <tmpdir>/sim-propose-<project>; use disk-backed dir for large builds)
 `,
   select: `Usage: sim select [--batch B#] --winner <Q#> --verdict V --observed "..."
                   [--falsified <Q#>:<observed>]... [--json]

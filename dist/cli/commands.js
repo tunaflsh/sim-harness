@@ -9,7 +9,6 @@ import { SimError } from "../core/errors.js";
 import { ON_PUSHED_MODES } from "../git/types.js";
 import { LEDGER_FILE } from "../ledger/store.js";
 import { isVerdict, VERDICTS } from "../ledger/types.js";
-import { PROPOSE_ACTIONS } from "../proposals.js";
 import { parseIntStrict, parsePositiveInt, parseSubArgs, splitCsv, UsageError, } from "./argv.js";
 import { MAIN_HELP, SUB_HELP } from "./help.js";
 import { promptInteractiveInit } from "./interactive.js";
@@ -497,7 +496,7 @@ async function cmdPromote(args, globalProject, io) {
 }
 async function cmdPropose(args, globalProject, io) {
     const parsed = parseSubArgs(args, {
-        booleans: new Set(["json"]),
+        booleans: new Set(["status", "json"]),
         strings: new Set(["goal", "count", "base-dir", "baseline", "eval-cmd", "setup-cmd", "batch"]),
         aliases: { "--batch-id": "--batch" },
     });
@@ -508,38 +507,19 @@ async function cmdPropose(args, globalProject, io) {
     if (parsed.positionals.length > 1) {
         throw new UsageError(`unexpected positional argument(s): ${parsed.positionals.slice(1).join(" ")}`);
     }
-    const actionRaw = parsed.positionals[0] ?? "prepare";
-    if (!PROPOSE_ACTIONS.includes(actionRaw)) {
-        throw new UsageError(`unknown propose action ${JSON.stringify(actionRaw)} (expected ${PROPOSE_ACTIONS.join(" | ")})`);
+    const pos = parsed.positionals[0];
+    if (pos !== undefined && pos !== "prepare" && pos !== "status") {
+        throw new UsageError(`unknown propose subcommand ${JSON.stringify(pos)} (expected prepare | status)`);
     }
-    const action = actionRaw;
+    const statusOnly = Boolean(parsed.flags.status) || pos === "status";
+    if (pos === "prepare" && Boolean(parsed.flags.status)) {
+        throw new UsageError("cannot combine `prepare` with --status");
+    }
     const asJson = Boolean(parsed.flags.json);
     const batchId = parsed.flags.batch;
-    const goal = parsed.flags.goal;
-    const countRaw = parsed.flags.count;
-    const baseDir = parsed.flags["base-dir"];
-    const baseline = parsed.flags.baseline;
-    const evalCmd = parsed.flags["eval-cmd"];
-    const setupCmd = parsed.flags["setup-cmd"];
     const { simRoot, worktreeRoot } = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
-    if (action === "prepare") {
-        if (batchId !== undefined) {
-            throw new UsageError("cannot pass --batch with `sim propose prepare`");
-        }
-        if (!goal || !goal.trim()) {
-            throw new UsageError("--goal is required for `sim propose prepare`");
-        }
-        const count = countRaw !== undefined ? parseIntStrict(countRaw, "--count") : undefined;
-        const res = await executeProposePrepare({
-            simRoot,
-            callingDir: worktreeRoot,
-            goal,
-            count,
-            baseDir,
-            baseline,
-            evalCmd,
-            setupCmd,
-        });
+    if (statusOnly) {
+        const res = executeProposeStatus({ simRoot, batchId });
         if (asJson) {
             printLine(io, JSON.stringify(res.json, null, 2));
         }
@@ -548,18 +528,25 @@ async function cmdPropose(args, globalProject, io) {
         }
         return 0;
     }
-    const prepareOnly = [
-        goal !== undefined ? "--goal" : null,
-        countRaw !== undefined ? "--count" : null,
-        baseDir !== undefined ? "--base-dir" : null,
-        baseline !== undefined ? "--baseline" : null,
-        evalCmd !== undefined ? "--eval-cmd" : null,
-        setupCmd !== undefined ? "--setup-cmd" : null,
-    ].filter(Boolean);
-    if (prepareOnly.length > 0) {
-        throw new UsageError(`cannot pass ${prepareOnly.join(", ")} with \`sim propose ${action}\``);
+    if (batchId !== undefined) {
+        throw new UsageError("--batch is status-only; pass --status or `sim propose status`");
     }
-    const res = executeProposeStatus({ simRoot, batchId });
+    const goal = parsed.flags.goal;
+    if (!goal || !goal.trim()) {
+        throw new UsageError("--goal is required unless --status is passed");
+    }
+    const countRaw = parsed.flags.count;
+    const count = countRaw !== undefined ? parseIntStrict(countRaw, "--count") : undefined;
+    const res = await executeProposePrepare({
+        simRoot,
+        callingDir: worktreeRoot,
+        goal,
+        count,
+        baseDir: parsed.flags["base-dir"],
+        baseline: parsed.flags.baseline,
+        evalCmd: parsed.flags["eval-cmd"],
+        setupCmd: parsed.flags["setup-cmd"],
+    });
     if (asJson) {
         printLine(io, JSON.stringify(res.json, null, 2));
     }

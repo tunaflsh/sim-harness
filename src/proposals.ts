@@ -9,8 +9,6 @@ import { isPlainObject, isStrictInt } from "./core/utils.js";
 
 export const PROPOSALS_FILE = "proposals.json";
 export const PROPOSALS_VERSION = 1;
-export const PROPOSE_ACTIONS = ["prepare", "status"] as const;
-export type ProposeAction = (typeof PROPOSE_ACTIONS)[number];
 
 export const MIN_PROPOSE_COUNT = 2;
 export const MAX_PROPOSE_COUNT = 5;

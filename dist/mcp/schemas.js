@@ -2,7 +2,6 @@ import { TOOL_GATE_MODES, VCS_MODES } from "../config.js";
 import { ON_PUSHED_MODES } from "../git/types.js";
 import { DEFAULT_QUEUE_RULE } from "../ledger/render.js";
 import { VERDICTS } from "../ledger/types.js";
-import { PROPOSE_ACTIONS } from "../proposals.js";
 export const SIM_TOOL_NAMES = [
     "summary",
     "find",
@@ -187,44 +186,43 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "propose",
-        description: "Prepare isolated linked-worktree proposal batches with a locked goal, or inspect batch readiness, pending Q# metadata, and diff stats for coordinator and Selector review.",
+        description: "Prepare isolated linked-worktree proposal batches with a locked goal, or pass status=true to inspect batch readiness, pending Q# metadata, and diff stats.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
             properties: {
                 cwd: CWD_PROP,
-                action: {
-                    type: "string",
-                    enum: [...PROPOSE_ACTIONS],
-                    description: 'Action: "prepare" (default) or "status".',
+                status: {
+                    type: "boolean",
+                    description: "Return batch status, pending Q# metadata, and diff stats instead of preparing worktrees. Ignores all other parameters except batch_id and json.",
                 },
                 goal: {
                     type: "string",
-                    description: "Required for prepare: problem statement and constraints locked on the batch for workers and Selector.",
+                    description: "Problem statement and constraints locked on the batch for workers and Selector; required unless status is true.",
                 },
                 count: {
                     type: "integer",
-                    description: "For prepare: number of linked worktrees to create (2..5, default 3).",
+                    description: "Number of linked worktrees to create (2..5, default 3).",
                 },
                 base_dir: {
                     type: "string",
-                    description: "For prepare: parent directory outside the Git repository for created worktrees; defaults to <tmpdir>/sim-propose-<project>-<batch_id>. Pass a disk-backed path for large repos or builds to avoid filling tmpfs.",
+                    description: "Parent directory outside the Git repository for created worktrees; defaults to <tmpdir>/sim-propose-<project>. Pass a disk-backed path for large repos or builds to avoid filling tmpfs.",
                 },
                 eval_cmd: {
                     type: "string",
-                    description: "For prepare: verification or Mock E2E command recorded on the batch.",
+                    description: "Verification or Mock E2E command recorded on the batch.",
                 },
                 baseline: {
                     type: "string",
-                    description: "For prepare: observed failure when running eval_cmd on base_commit before branching.",
+                    description: "Observed failure when running eval_cmd on base_commit before branching.",
                 },
                 setup_cmd: {
                     type: "string",
-                    description: "For prepare: optional per-worktree dependency setup command.",
+                    description: "Optional per-worktree dependency setup command.",
                 },
                 batch_id: {
                     type: "string",
-                    description: "For status: target proposal batch ID such as B1.",
+                    description: "Status-only: target proposal batch ID such as B1.",
                 },
                 json: {
                     type: "boolean",

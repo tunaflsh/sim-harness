@@ -97,7 +97,7 @@ export function prepareProposalWorktrees(options) {
     const projectSeg = sanitizeDirSegment(options.projectName || path.basename(primaryTop), "repo");
     const rawParentDir = options.baseDir
         ? path.resolve(options.callingDir, options.baseDir)
-        : path.join(os.tmpdir(), `sim-propose-${projectSeg}-${batchLower}`);
+        : path.join(os.tmpdir(), `sim-propose-${projectSeg}`);
     const canonParentCheck = realpathSafe(rawParentDir);
     if (canonParentCheck === primaryTop || canonParentCheck.startsWith(primaryTop + path.sep)) {
         throw new SimError(`base_dir (${rawParentDir}) must be outside the Git repository (${primaryTop})`);
