@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 6,
+  "next_id": 7,
   "problems": [
     {
       "id": "P1",
@@ -195,6 +195,34 @@
             "tests/sync.test.ts"
           ],
           "timestamp": "2026-12-09T04:44:27Z"
+        }
+      ]
+    },
+    {
+      "id": "P6",
+      "name": "Optimize sim-harness agent-facing text for token efficiency and task success",
+      "tags": [
+        "agent-text",
+        "tokens",
+        "e2e"
+      ],
+      "updated_at": "2026-12-09T09:39:53Z",
+      "attempts": [
+        {
+          "attempt": 1,
+          "what": "Proposal 3 (Workflow-Clarifying Expansion): expanded renderStaticPointer, SUMMARY_RULES, and MCP/DSH schemas (summary, find, queue, promote) to spell out exact solo vs coordinator queue/promote paths, existing P# reuse, when find is needed vs expanded summary, commit-before-queue, and automatic tracked-mode ledger commits.",
+          "predicted": "Modest upfront prompt expansion (+1.9 KB across schemas and +0.7 KB in summary rules, amortized by prompt caching) will eliminate unnecessary summary(include_queue: true), redundant find/git status calls, invalid arg retries, and thinking hesitation, reducing multi-step tokens, steps, and USD cost while preserving 2/2 Mock E2E success.",
+          "observed": "Passed 6/6 live E2E runs (3 agy + 3 dsh) with lowest combined cost ($0.1103 vs $0.1331 baseline, -17.1%; agy -15.9% cost/-26.9% prompt; dsh -25.8% cost/-34.0% output), beating compression (-4.7%..-7.1%) and inline-files (-12.4%) via prompt-cached workflow clarity.",
+          "verdict": "fixed",
+          "files": [
+            "src/ledger/render.ts",
+            "src/mcp/schemas.ts",
+            "AGENTS.md",
+            "tests/ledger.test.ts",
+            "dist/ledger/render.js",
+            "dist/mcp/schemas.js"
+          ],
+          "timestamp": "2026-12-09T09:39:53Z"
         }
       ]
     }
