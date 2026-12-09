@@ -4,7 +4,10 @@ description: Slim-context SIM Selector subagent. Pulls locked batch goal, candid
 model: inherit
 mainAgent: false
 subagent: true
-commandExecutionPolicy: sandbox
+commandExecutionPolicy: auto
+tools:
+  - read_file
+  - run_command
 inheritMcp: true
 inheritCustomizations: true
 ---
