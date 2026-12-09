@@ -1,7 +1,7 @@
 {
   "version": 1,
   "project": "sim-harness",
-  "next_id": 3,
+  "next_id": 4,
   "problems": [
     {
       "id": "P1",
@@ -80,6 +80,35 @@
           "harness": "antigravity",
           "model": "",
           "timestamp": "2026-12-08T21:41:54Z"
+        }
+      ]
+    },
+    {
+      "id": "P3",
+      "name": "Preserving .sim/ledger.json across git rebase --onto conflicts and --continue",
+      "archived": false,
+      "tags": [
+        "git",
+        "rebase",
+        "ledger"
+      ],
+      "opened_at": "2026-12-08T21:22:55Z",
+      "updated_at": "2026-12-08T21:22:55Z",
+      "attempts": [
+        {
+          "attempt": 1,
+          "what": "Manually snapshotted and restored dirty tracked .sim/ledger.json in a finally block around git rebase --onto.",
+          "observed": "Left tracked .sim/ledger.json dirty during a paused rebase conflict, causing git rebase --continue to fail.",
+          "verdict": "falsified",
+          "reverted": true,
+          "files": [
+            "src/git/promote.ts",
+            "src/git/worktree-helpers.ts"
+          ],
+          "evidence": [],
+          "harness": "antigravity",
+          "model": "",
+          "timestamp": "2026-12-08T21:22:55Z"
         }
       ]
     }
