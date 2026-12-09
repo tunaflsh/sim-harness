@@ -93,7 +93,7 @@
         "ledger"
       ],
       "opened_at": "2026-12-08T21:22:55Z",
-      "updated_at": "2026-12-08T21:22:55Z",
+      "updated_at": "2026-12-08T21:55:00Z",
       "attempts": [
         {
           "attempt": 1,
@@ -109,6 +109,21 @@
           "harness": "antigravity",
           "model": "",
           "timestamp": "2026-12-08T21:22:55Z"
+        },
+        {
+          "attempt": 2,
+          "what": "Switched git rebase --onto to --autostash, but called loadLedger() before continuePromoteGitAction() in executePromoteContinue().",
+          "observed": "Read the pre-autostash ledger snapshot and overwrote earlier P# entries once git rebase --continue popped the autostash.",
+          "verdict": "falsified",
+          "reverted": true,
+          "files": [
+            "src/app/queue-promote.ts",
+            "src/git/promote.ts"
+          ],
+          "evidence": [],
+          "harness": "antigravity",
+          "model": "",
+          "timestamp": "2026-12-08T21:55:00Z"
         }
       ]
     }
