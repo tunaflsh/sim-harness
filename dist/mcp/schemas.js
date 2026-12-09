@@ -208,7 +208,7 @@ export const SIM_TOOL_DEFINITIONS = [
                 },
                 base_dir: {
                     type: "string",
-                    description: "For prepare: parent directory outside the Git repository for created worktrees.",
+                    description: "For prepare: parent directory outside the Git repository for created worktrees; defaults to <tmpdir>/sim-propose-<project>-<batch_id>. Pass a disk-backed path for large repos or builds to avoid filling tmpfs.",
                 },
                 eval_cmd: {
                     type: "string",
