@@ -6,19 +6,18 @@
     {
       "id": "P1",
       "name": "Strict queue -> promote proposer/selector workflow and git provenance",
-      "archived": false,
+      "archived": true,
       "tags": [
         "architecture",
         "workflow",
         "mcp"
       ],
       "opened_at": "2026-12-08T20:41:42Z",
-      "updated_at": "2026-12-08T20:41:42Z",
+      "updated_at": "2026-12-09T02:41:45Z",
       "attempts": [
         {
           "attempt": 1,
           "what": "Replaced direct log/show with an 8-tool strict queue->promote surface (Q# in .sim/queue.json hidden from default summary until coordinator promote/dismiss, find --id for lookup, primary-worktree resolution, and verified git base/tip commit provenance).",
-          "predicted": "Workers can stage multi-commit attempts from linked worktrees without polluting accepted memory or seeing unreviewed entries, while a fresh coordinator agent has the exact worktree, branch, and base..tip commit range to review, merge, or drop.",
           "observed": "Verified end-to-end across 60 unit/CLI/MCP tests, DSH Cordis smoke check, and live Antigravity MCP queue (with verified base/tip commits) -> find -> promote flow.",
           "verdict": "fixed",
           "reverted": false,
@@ -33,7 +32,8 @@
           "evidence": [],
           "harness": "antigravity",
           "model": "",
-          "timestamp": "2026-12-08T20:41:42Z"
+          "timestamp": "2026-12-08T20:41:42Z",
+          "predicted": "Workers can stage multi-commit attempts from linked worktrees without polluting accepted memory or seeing unreviewed entries, while a fresh coordinator agent has the exact worktree, branch, and base..tip commit range to review, merge, or drop."
         }
       ]
     }
