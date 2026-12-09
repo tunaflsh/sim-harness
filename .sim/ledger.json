@@ -1,7 +1,7 @@
 {
   "version": 1,
   "project": "sim-harness",
-  "next_id": 4,
+  "next_id": 5,
   "problems": [
     {
       "id": "P1",
@@ -141,6 +141,36 @@
           "harness": "antigravity",
           "model": "",
           "timestamp": "2026-12-09T01:57:06Z"
+        }
+      ]
+    },
+    {
+      "id": "P4",
+      "name": "Built-in /teamwork and /boost subagents skip SIM summary and queue",
+      "archived": false,
+      "tags": [
+        "antigravity",
+        "subagents",
+        "rules"
+      ],
+      "opened_at": "2026-12-09T03:27:16Z",
+      "updated_at": "2026-12-09T03:27:16Z",
+      "attempts": [
+        {
+          "attempt": 1,
+          "what": "Added bundled conditional rule rules/subagents.md (trigger: model_decision) so the parent agent owns the SIM boundary for /teamwork and /boost and passes EnableMCPTools: true on define_subagent.",
+          "predicted": "When invoking /teamwork, /boost, or define_subagent in a SIM-enabled repo, the parent agent activates rules/subagents.md, calls summary and passes relevant P# context, requires clean linear commits, and queues/promotes qualifying outcomes afterward.",
+          "observed": "Live agy /teamwork E2E in /tmp/sim-agy-e2e confirmed rules/subagents.md activated immediately, parent called summary+find(P1) and passed P1 + linear-commit constraint to /teamwork, and math.js was fixed cleanly (2/2 tests). However, /teamwork itself ran sim queue + sim promote via CLI (bypassing the worker boundary) to keep working tree clean after being told no uncommitted edits.",
+          "verdict": "partial",
+          "reverted": false,
+          "files": [
+            "rules/subagents.md",
+            "package.json"
+          ],
+          "evidence": [],
+          "harness": "",
+          "model": "",
+          "timestamp": "2026-12-09T03:27:16Z"
         }
       ]
     }
