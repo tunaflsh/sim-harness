@@ -47,7 +47,7 @@
         "promote"
       ],
       "opened_at": "2026-12-08T21:15:50Z",
-      "updated_at": "2026-12-08T21:15:50Z",
+      "updated_at": "2026-12-08T21:41:54Z",
       "attempts": [
         {
           "attempt": 1,
@@ -63,6 +63,23 @@
           "harness": "antigravity",
           "model": "",
           "timestamp": "2026-12-08T21:15:50Z"
+        },
+        {
+          "attempt": 2,
+          "what": "Replaced git merge with git cherry-pick base..tip, auto-chained base_commit from the closest ancestor pending Q# in the same worktree, and rejected merge commits at queue.",
+          "observed": "Verified across CLI and MCP Git E2E tests: out-of-order Q2 cherry-picks cleanly onto primary without leaking Q1, and merge commits are rejected with linearization instructions at queue time.",
+          "verdict": "fixed",
+          "reverted": false,
+          "files": [
+            "src/git/promote.ts",
+            "src/git/provenance.ts",
+            "tests/cli-git.test.ts",
+            "tests/mcp-git.test.ts"
+          ],
+          "evidence": [],
+          "harness": "antigravity",
+          "model": "",
+          "timestamp": "2026-12-08T21:41:54Z"
         }
       ]
     }
