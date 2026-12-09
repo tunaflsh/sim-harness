@@ -93,7 +93,7 @@
         "ledger"
       ],
       "opened_at": "2026-12-08T21:22:55Z",
-      "updated_at": "2026-12-08T21:55:00Z",
+      "updated_at": "2026-12-09T01:57:06Z",
       "attempts": [
         {
           "attempt": 1,
@@ -124,6 +124,23 @@
           "harness": "antigravity",
           "model": "",
           "timestamp": "2026-12-08T21:55:00Z"
+        },
+        {
+          "attempt": 3,
+          "what": "Kept git rebase --autostash --onto, moved loadLedger() strictly after continuePromoteGitAction(), and auto-committed .sim/ledger.json via git commit --only in tracked mode.",
+          "observed": "Verified across CLI and MCP Git E2E tests: rebase conflicts pause and resume cleanly via promote --continue with zero lost P# entries, and .sim/ledger.json stays clean in Git between promotes.",
+          "verdict": "fixed",
+          "reverted": false,
+          "files": [
+            "src/app/queue-promote.ts",
+            "src/git/promote.ts",
+            "tests/cli-git.test.ts",
+            "tests/mcp-git.test.ts"
+          ],
+          "evidence": [],
+          "harness": "antigravity",
+          "model": "",
+          "timestamp": "2026-12-09T01:57:06Z"
         }
       ]
     }
