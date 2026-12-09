@@ -1,7 +1,7 @@
 {
   "version": 1,
   "project": "sim-harness",
-  "next_id": 2,
+  "next_id": 3,
   "problems": [
     {
       "id": "P1",
@@ -34,6 +34,35 @@
           "model": "",
           "timestamp": "2026-12-08T20:41:42Z",
           "predicted": "Workers can stage multi-commit attempts from linked worktrees without polluting accepted memory or seeing unreviewed entries, while a fresh coordinator agent has the exact worktree, branch, and base..tip commit range to review, merge, or drop."
+        }
+      ]
+    },
+    {
+      "id": "P2",
+      "name": "Landing out-of-order multi-commit changes from shared Git worktrees",
+      "archived": false,
+      "tags": [
+        "git",
+        "worktree",
+        "promote"
+      ],
+      "opened_at": "2026-12-08T21:15:50Z",
+      "updated_at": "2026-12-08T21:15:50Z",
+      "attempts": [
+        {
+          "attempt": 1,
+          "what": "Used git merge --no-ff in promote to land linked worktree branches onto primary.",
+          "observed": "git merge --no-ff created merge commits and pulled earlier unpromoted Q1 commits onto primary when landing Q2 out of order from a shared worktree.",
+          "verdict": "falsified",
+          "reverted": true,
+          "files": [
+            "src/git/promote.ts",
+            "src/git/provenance.ts"
+          ],
+          "evidence": [],
+          "harness": "antigravity",
+          "model": "",
+          "timestamp": "2026-12-08T21:15:50Z"
         }
       ]
     }
