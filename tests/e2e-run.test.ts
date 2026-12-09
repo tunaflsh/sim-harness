@@ -1,0 +1,184 @@
+import * as assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { makeTempDir, rmDir } from "./helpers.js";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const E2E_RUN_URL = pathToFileURL(path.join(REPO_ROOT, "tools", "e2e-run.mjs")).href;
+
+async function loadTool() {
+  return (await import(E2E_RUN_URL)) as Record<string, (...args: unknown[]) => unknown>;
+}
+
+test("e2e-run parses agy JSON (including prefixed noise) and dsh multi-step NDJSON usage", async () => {
+  const mod = await loadTool();
+  const parseAgyOutput = mod.parseAgyOutput as (s: string) => Record<string, unknown>;
+  const parseDshOutput = mod.parseDshOutput as (s: string, elapsed: number | null) => Record<string, unknown>;
+
+  const agyStdout = [
+    "some diagnostic line",
+    JSON.stringify({
+      conversation_id: "conv-1",
+      status: "SUCCESS",
+      response: "DONE\n",
+      duration_seconds: 3.456,
+      num_turns: 2,
+      usage: {
+        input_tokens: 2430,
+        cache_read_tokens: 9039,
+        output_tokens: 110,
+        thinking_tokens: 95,
+        total_tokens: 2540,
+      },
+    }),
+  ].join("\n");
+
+  const agy = parseAgyOutput(agyStdout);
+  assert.equal(agy.ok, true);
+  assert.equal(agy.response, "DONE");
+  assert.equal(agy.steps, 2);
+  assert.equal(agy.duration_seconds, 3.46);
+  assert.deepEqual(agy.usage, {
+    uncached_input_tokens: 2430,
+    cache_read_tokens: 9039,
+    cache_write_tokens: 0,
+    prompt_tokens: 11469,
+    output_tokens: 110,
+    thinking_tokens: 95,
+    total_tokens: 11579,
+  });
+
+  const dshStdout = [
+    JSON.stringify({ type: "session", sessionId: "sess-1", cwd: "/tmp/x" }),
+    "[llm-deepseek-api-key] model listing loaded 2 model(s)",
+    JSON.stringify({
+      type: "status",
+      phase: "step_end",
+      turn: 1,
+      step: 1,
+      usage: { inputTokens: 6000, cacheReadTokens: 3200, cacheWriteTokens: 0, outputTokens: 40, totalTokens: 9240 },
+    }),
+    JSON.stringify({
+      type: "status",
+      phase: "step_end",
+      turn: 1,
+      step: 2,
+      usage: { inputTokens: 500, cacheReadTokens: 9200, cacheWriteTokens: 0, outputTokens: 20, totalTokens: 9720 },
+    }),
+    JSON.stringify({ type: "final", sessionId: "sess-1", reason: { kind: "completed" }, text: "OK" }),
+  ].join("\n");
+
+  const dsh = parseDshOutput(dshStdout, 4.129);
+  assert.equal(dsh.ok, true);
+  assert.equal(dsh.session_id, "sess-1");
+  assert.equal(dsh.response, "OK");
+  assert.equal(dsh.steps, 2);
+  assert.equal(dsh.duration_seconds, 4.13);
+  assert.deepEqual(dsh.usage, {
+    uncached_input_tokens: 6500,
+    cache_read_tokens: 12400,
+    cache_write_tokens: 0,
+    prompt_tokens: 18900,
+    output_tokens: 60,
+    thinking_tokens: 0,
+    total_tokens: 18960,
+  });
+});
+
+test("e2e-run resolves DeepSeek peak/off-peak windows, Gemini/Claude families, overrides, and USD cost", async () => {
+  const mod = await loadTool();
+  const isDeepSeekPeakUtc = mod.isDeepSeekPeakUtc as (d: Date) => boolean;
+  const resolvePrice = mod.resolvePrice as (
+    m: string,
+    opts?: Record<string, unknown>,
+  ) => { rate: Record<string, number> | null; pricingKey: string | null };
+  const estimateCostUsd = mod.estimateCostUsd as (u: Record<string, number>, r: Record<string, number> | null) => number | null;
+  const parsePriceOverride = mod.parsePriceOverride as (s: string) => { model: string; rate: Record<string, number> };
+
+  // Mon 08:00 UTC -> peak; Sun 08:00 UTC -> off-peak; Mon 12:00 UTC -> off-peak
+  assert.equal(isDeepSeekPeakUtc(new Date("2026-12-07T08:00:00Z")), true);
+  assert.equal(isDeepSeekPeakUtc(new Date("2026-12-06T08:00:00Z")), false);
+  assert.equal(isDeepSeekPeakUtc(new Date("2026-12-07T12:00:00Z")), false);
+
+  const peak = resolvePrice("deepseek-flash", { deepseekWindow: "peak" });
+  const offpeak = resolvePrice("deepseek-flash", { deepseekWindow: "offpeak" });
+  assert.equal(peak.pricingKey, "deepseek-flash (peak)");
+  assert.equal(offpeak.pricingKey, "deepseek-flash (off-peak)");
+  assert.equal(
+    estimateCostUsd(
+      { uncached_input_tokens: 10000, cache_read_tokens: 100000, cache_write_tokens: 0, output_tokens: 1000 },
+      peak.rate,
+    ),
+    0.0048,
+  );
+  assert.equal(
+    estimateCostUsd(
+      { uncached_input_tokens: 10000, cache_read_tokens: 100000, cache_write_tokens: 0, output_tokens: 1000 },
+      offpeak.rate,
+    ),
+    0.0024,
+  );
+
+  // Suffix stripping on agy model slugs
+  const gem = resolvePrice("gemini-4-hydrogen-medium");
+  assert.equal(gem.pricingKey, "gemini-4-hydrogen");
+  assert.equal(
+    estimateCostUsd(
+      { uncached_input_tokens: 10000, cache_read_tokens: 20000, cache_write_tokens: 0, output_tokens: 1000 },
+      gem.rate,
+    ),
+    0.024,
+  );
+
+  // Unknown or 'default' model returns null cost instead of guessing
+  assert.equal(resolvePrice("default").rate, null);
+  assert.equal(resolvePrice("mystery-model-99").rate, null);
+  assert.equal(estimateCostUsd({ uncached_input_tokens: 1000, output_tokens: 100 }, null), null);
+
+  // Custom --price override
+  const { model, rate } = parsePriceOverride("custom-x=1.0,0.1,5.0");
+  const resolvedCustom = resolvePrice("custom-x", { overrides: { [model]: rate } });
+  assert.equal(resolvedCustom.pricingKey, "custom-x (override)");
+  assert.equal(
+    estimateCostUsd({ uncached_input_tokens: 1_000_000, cache_read_tokens: 0, output_tokens: 1_000_000 }, resolvedCustom.rate),
+    6,
+  );
+});
+
+test("e2e-run stages and cleans up agy plugin payload and builds dsh patch YAML cleanly", async (t) => {
+  const mod = await loadTool();
+  const stageAgyPlugin = mod.stageAgyPlugin as (ws: string, pluginDir: string) => () => void;
+  const buildDshPatchYaml = mod.buildDshPatchYaml as (opts: Record<string, unknown>) => string;
+  const parseCliArgs = mod.parseCliArgs as (argv: string[]) => Record<string, unknown>;
+
+  const ws = makeTempDir();
+  t.after(() => rmDir(ws));
+
+  const cleanup = stageAgyPlugin(ws, REPO_ROOT);
+  const stagedRoot = path.join(ws, ".agents", "plugins", "sim-harness");
+  assert.ok(fs.existsSync(path.join(stagedRoot, "plugin.json")));
+  assert.ok(fs.existsSync(path.join(stagedRoot, "mcp_config.json")));
+  assert.ok(fs.existsSync(path.join(stagedRoot, "dist", "mcp.js")));
+  assert.ok(fs.existsSync(path.join(stagedRoot, "skills", "sim", "SKILL.md")));
+
+  // Cleanup removes staged directory and empty .agents/ hierarchy completely
+  cleanup();
+  assert.equal(fs.existsSync(path.join(ws, ".agents")), false);
+
+  // DSH patch YAML
+  const patch = buildDshPatchYaml({ pluginDir: REPO_ROOT, dshModel: "deepseek-v4-pro" });
+  assert.ok(patch.includes("id: sim-harness"));
+  assert.ok(patch.includes(path.join(REPO_ROOT, "dist", "index.js")));
+  assert.ok(patch.includes("deepseek-v4-pro"));
+  assert.equal(buildDshPatchYaml({ pluginDir: null, dshModel: "deepseek-flash" }), "");
+
+  // CLI arg validation
+  const parsed = parseCliArgs(["--harness", "dsh", "--prompt", "hi", "--expect-regex", "^OK$"]);
+  assert.equal(parsed.harness, "dsh");
+  assert.equal(parsed.prompt, "hi");
+  assert.throws(() => parseCliArgs(["--harness", "bogus", "--prompt", "hi"]), /Invalid --harness/);
+  assert.throws(() => parseCliArgs([]), /Missing required --prompt/);
+});

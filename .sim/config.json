@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "tools_dir": "",
+  "tools_dir": "tools",
   "skills_dir": ".agents/skills",
   "tool_gate_mode": "enforce",
   "tools_ignore": [],
