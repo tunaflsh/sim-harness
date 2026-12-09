@@ -176,7 +176,7 @@
           "attempt": 2,
           "what": "Excluded transient .sim/queue.json and .sim/.lock in .git/info/exclude under tracked mode, clarified AGENTS.md to forbid subagents and internal coordinators from promoting, and aligned rules/subagents.md handoff and completion review.",
           "predicted": "Subagents running sim queue in tracked repos keep git status clean (eliminating dirty-tree escalation to sim promote), while clarified AGENTS.md and rules/subagents.md prevent /teamwork or /boost internal coordinators from self-promoting.",
-          "observed": "Selected over rule-only Q1 and env-guard Q2: fixes the dirty git-status trigger (.sim/queue.json & .sim/.lock excluded in .git/info/exclude) and clarifies internal-coordinator limits in AGENTS.md + rules/subagents.md; 63/63 tests pass.",
+          "observed": "Fixes the dirty git-status trigger (.sim/queue.json and .sim/.lock excluded in .git/info/exclude) and clarifies internal-coordinator limits in AGENTS.md and rules/subagents.md without adding env-var surface; 63/63 tests pass.",
           "verdict": "fixed",
           "reverted": false,
           "files": [

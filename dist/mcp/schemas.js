@@ -159,7 +159,10 @@ export const SIM_TOOL_DEFINITIONS = [
                 name: { type: "string", description: "Override problem title." },
                 what: { type: "string", description: "Override what was tried." },
                 predicted: { type: "string", description: "Override predicted outcome." },
-                observed: { type: "string", description: "Observed outcome; required when promoting an awaiting-feedback Q#." },
+                observed: {
+                    type: "string",
+                    description: "Self-contained observed outcome without transient Q# references; required when promoting an awaiting-feedback Q#.",
+                },
                 verdict: {
                     type: "string",
                     enum: [...VERDICTS],
