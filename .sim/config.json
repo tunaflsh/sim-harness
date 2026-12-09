@@ -9,5 +9,6 @@
   "vcs_mode": "tracked",
   "sync_targets": [
     "AGENTS.md"
-  ]
+  ],
+  "queue_rule": ""
 }

@@ -1,7 +1,8 @@
 <!-- SIM:START -->
-## SIM Memory (managed by sim-harness — do not hand-edit)
+## SIM Instructions
 
-1. Call `summary` (`sim summary`) at task start and after compaction.
-2. Queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`).
-3. Workers do not run `promote`, `archive`, or `consolidate`; the coordinator (or solo agent) reviews pending entries via `summary` (`include_queue: true`) and accepts or dismisses queued entries via `promote` (`sim promote`).
+Use SIM tools, or the `sim` CLI if MCP is unavailable:
+1. Call `summary` at task start and after compaction.
+2. Queue problems with non-obvious root causes and recurring regressions via `queue`. Skip routine fixes, features, and refactors.
+3. Workers must not run `promote`, `archive`, or `consolidate`. Coordinators and solo agents review pending entries via `summary` with `include_queue: true` and accept or dismiss them via `promote`.
 <!-- SIM:END -->
