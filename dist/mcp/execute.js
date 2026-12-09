@@ -5,6 +5,7 @@ import { executeDismissSkill, executePromoteAccept, executePromoteContinue, exec
 import { CONFIG_FILE, SIM_DIR, TOOL_GATE_MODES, VCS_MODES, } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { isPlainObject } from "../core/utils.js";
+import { ON_PUSHED_MODES } from "../git/types.js";
 import { LEDGER_FILE } from "../ledger/store.js";
 import { optBool, optInt, optNonEmptyString, optString, optStringArray, rejectUnknownKeys, reqString, requireProjectRoot, requireProjectRoots, resolveStartCwd, } from "./args.js";
 import { SIM_TOOL_NAMES, TOOL_BY_NAME } from "./schemas.js";
@@ -72,6 +73,7 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const budget = optInt(rawArgs, "summary_budget_chars");
                 const vcsMode = optString(rawArgs, "vcs_mode");
                 const syncTargets = optStringArray(rawArgs, "sync_targets", "sync_targets must be a list of relative file path strings");
+                const queueRule = optString(rawArgs, "queue_rule");
                 if (toolGateMode !== undefined && !TOOL_GATE_MODES.includes(toolGateMode)) {
                     throw new SimError(`tool_gate_mode must be one of ${TOOL_GATE_MODES.join(", ")}`);
                 }
@@ -95,6 +97,7 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                         ...(budget !== undefined ? { summaryBudgetChars: budget } : {}),
                         ...(vcsMode !== undefined ? { vcsMode: vcsMode } : {}),
                         ...(syncTargets !== undefined ? { syncTargets } : {}),
+                        ...(queueRule !== undefined ? { queueRule } : {}),
                     },
                 });
                 const ledgerStatus = outcome.ledgerCreated ? "created" : "kept existing";
@@ -147,6 +150,7 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const timestamp = optString(rawArgs, "timestamp");
                 const baseCommit = optString(rawArgs, "base_commit");
                 const tipCommit = optString(rawArgs, "tip_commit");
+                const backfill = optBool(rawArgs, "backfill") ?? false;
                 const res = await executeQueue({
                     simRoot,
                     worktreeRoot,
@@ -166,6 +170,7 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                     timestamp,
                     baseCommit,
                     tipCommit,
+                    backfill,
                     env,
                 });
                 const lines = [res.summaryLine, ...res.warnings.map((w) => `warning: ${w}`)];
@@ -178,7 +183,11 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const skill = optNonEmptyString(rawArgs, "skill");
                 const dismiss = optBool(rawArgs, "dismiss") ?? false;
                 const continueOp = optBool(rawArgs, "continue") ?? false;
-                const useGit = optBool(rawArgs, "git") ?? true;
+                const onPushedRaw = optString(rawArgs, "on_pushed");
+                if (onPushedRaw !== undefined && !ON_PUSHED_MODES.includes(onPushedRaw)) {
+                    throw new SimError(`on_pushed must be one of ${ON_PUSHED_MODES.join(", ")}`);
+                }
+                const onPushed = onPushedRaw;
                 const hasQueueTarget = qid !== undefined;
                 const hasSkillTarget = skillsAll || skill !== undefined;
                 if (!hasQueueTarget && !hasSkillTarget) {
@@ -193,8 +202,8 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 if (continueOp && hasSkillTarget) {
                     throw new SimError("cannot combine 'continue: true' with 'skills'/'skill'");
                 }
-                if (continueOp && !useGit) {
-                    throw new SimError("cannot combine 'continue: true' with 'git: false'");
+                if (continueOp && onPushed !== undefined) {
+                    throw new SimError("cannot combine 'continue: true' with 'on_pushed'");
                 }
                 if (hasQueueTarget) {
                     const explicitOverrides = extractPromoteOverrides(rawArgs);
@@ -208,11 +217,11 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                             style: MCP_PROMOTE_STYLE,
                         })
                         : dismiss
-                            ? await executePromoteDismiss({ simRoot, qid, useGit })
+                            ? await executePromoteDismiss({ simRoot, qid, onPushed })
                             : await executePromoteAccept({
                                 simRoot,
                                 qid,
-                                useGit,
+                                onPushed,
                                 overrides: explicitOverrides,
                                 env,
                                 style: MCP_PROMOTE_STYLE,
@@ -269,7 +278,8 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const archived = optBool(rawArgs, "archived") ?? true;
                 const res = await executeArchive({ simRoot: root, id: pid, archived });
                 const msg = res.changed ? `${res.problem.id}: ${res.state}` : `${res.problem.id}: already ${res.state}`;
-                return { text: msg };
+                const lines = res.gitNote ? [msg, `  git: ${res.gitNote}`] : [msg];
+                return { text: lines.join("\n") };
             }
             case "consolidate": {
                 const root = requireProjectRoot(cwd);
@@ -280,7 +290,8 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const name = reqString(rawArgs, "name");
                 const tags = optStringArray(rawArgs, "tags") ?? [];
                 const res = await executeConsolidate({ simRoot: root, sources, name, tags });
-                return { text: res.summaryLine };
+                const lines = res.gitNote ? [res.summaryLine, `  git: ${res.gitNote}`] : [res.summaryLine];
+                return { text: lines.join("\n") };
             }
             case "check_tools": {
                 const { simRoot, worktreeRoot } = requireProjectRoots(cwd);

@@ -1,8 +1,8 @@
 import { loadConfig, withProjectLock, type SimConfig } from "../config.js";
 import { SimError } from "../core/errors.js";
-import { applyPromoteGitAction, continuePromoteGitAction } from "../git/promote.js";
+import { applyPromoteGitAction, commitLedgerIfTracked, continuePromoteGitAction } from "../git/promote.js";
 import { resolveQueueGitProvenance } from "../git/provenance.js";
-import { PromoteConflictError, type PendingPromoteOverrides } from "../git/types.js";
+import { PromoteConflictError, type OnPushedMode, type PendingPromoteOverrides } from "../git/types.js";
 import { logAttempt } from "../ledger/ops.js";
 import { loadLedger, resolveId, saveLedger } from "../ledger/store.js";
 import type { LogAttemptInput, LogResult } from "../ledger/types.js";
@@ -38,6 +38,7 @@ export interface ExecuteQueueOptions {
   timestamp?: string;
   baseCommit?: string;
   tipCommit?: string;
+  backfill?: boolean;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -54,12 +55,18 @@ export async function executeQueue(options: ExecuteQueueOptions): Promise<QueueR
       const ledger = loadLedger(options.simRoot);
       resolveId(ledger, options.pid);
     }
+    if (options.backfill && (options.baseCommit !== undefined || options.tipCommit !== undefined)) {
+      throw new SimError("cannot combine 'backfill' with 'base_commit' or 'tip_commit'");
+    }
     const queue = loadQueue(options.simRoot);
-    const gitProv = resolveQueueGitProvenance(
-      options.worktreeRoot,
-      { baseCommit: options.baseCommit, tipCommit: options.tipCommit },
-      queue.items,
-    );
+    const gitProv = options.backfill
+      ? {}
+      : resolveQueueGitProvenance(
+          options.worktreeRoot,
+          { baseCommit: options.baseCommit, tipCommit: options.tipCommit },
+          queue.items,
+          options.simRoot,
+        );
     const res = enqueueAttempt(queue, {
       pid: options.pid,
       name: options.name,
@@ -225,12 +232,18 @@ export async function executePromoteContinue(options: ExecutePromoteContinueOpti
     saveLedger(options.simRoot, ledger);
     removeQueueItem(queue, canonicalQid);
     saveQueue(options.simRoot, queue);
+    const commitNote = commitLedgerIfTracked(
+      options.simRoot,
+      loadConfig(options.simRoot),
+      `sim: promote ${item.id} -> ${res.problem.id}A${res.attempt.attempt} (${res.attempt.verdict})`,
+    );
+    const gitNotes = commitNote ? [...gitRes.notes, commitNote] : gitRes.notes;
 
     return {
       dismissed: false,
       qid: item.id,
       summaryLine: formatPromoteSuccess(item.id, res),
-      gitNotes: gitRes.notes,
+      gitNotes,
       warnings: res.warnings,
       logResult: res,
     };
@@ -240,12 +253,11 @@ export async function executePromoteContinue(options: ExecutePromoteContinueOpti
 export interface ExecutePromoteDismissOptions {
   simRoot: string;
   qid: string;
-  useGit?: boolean;
+  onPushed?: OnPushedMode;
 }
 
 export async function executePromoteDismiss(options: ExecutePromoteDismissOptions): Promise<PromoteQueueResult> {
   const canonicalQid = canonicalQueueId(options.qid);
-  const useGit = options.useGit ?? true;
 
   return withProjectLock(options.simRoot, () => {
     const queue = loadQueue(options.simRoot);
@@ -254,15 +266,14 @@ export async function executePromoteDismiss(options: ExecutePromoteDismissOption
 
     let gitRes;
     try {
-      gitRes = useGit
-        ? applyPromoteGitAction({
-            simRoot: options.simRoot,
-            qid: item.id,
-            provenance: item,
-            mode: "drop",
-            otherPending: queue.items.filter((x) => x.id !== item.id),
-          })
-        : { notes: [] };
+      gitRes = applyPromoteGitAction({
+        simRoot: options.simRoot,
+        qid: item.id,
+        provenance: item,
+        mode: "drop",
+        onPushed: options.onPushed,
+        otherPending: queue.items.filter((x) => x.id !== item.id),
+      });
     } catch (err) {
       if (err instanceof PromoteConflictError) {
         item.pending_git_op = { ...err.pendingGitOp, dismiss: true };
@@ -288,7 +299,7 @@ export async function executePromoteDismiss(options: ExecutePromoteDismissOption
 export interface ExecutePromoteAcceptOptions {
   simRoot: string;
   qid: string;
-  useGit?: boolean;
+  onPushed?: OnPushedMode;
   overrides?: PendingPromoteOverrides;
   env?: NodeJS.ProcessEnv;
   style?: PromoteMessageStyle;
@@ -296,7 +307,6 @@ export interface ExecutePromoteAcceptOptions {
 
 export async function executePromoteAccept(options: ExecutePromoteAcceptOptions): Promise<PromoteQueueResult> {
   const canonicalQid = canonicalQueueId(options.qid);
-  const useGit = options.useGit ?? true;
   const env = options.env ?? process.env;
   const explicitOverrides = options.overrides ?? {};
   const style = options.style ?? {};
@@ -306,20 +316,19 @@ export async function executePromoteAccept(options: ExecutePromoteAcceptOptions)
     const item = getQueueItem(queue, canonicalQid);
     delete item.pending_git_op;
 
-    const ledger = loadLedger(options.simRoot);
-    const res = logAttempt(ledger, buildLogInputFromQueueItem(item, explicitOverrides, env, style));
+    const logInput = buildLogInputFromQueueItem(item, explicitOverrides, env, style);
+    const dryRun = logAttempt(structuredClone(loadLedger(options.simRoot)), logInput);
 
     let gitRes;
     try {
-      gitRes = useGit
-        ? applyPromoteGitAction({
-            simRoot: options.simRoot,
-            qid: item.id,
-            provenance: item,
-            mode: res.attempt.reverted ? "drop" : "land",
-            otherPending: queue.items.filter((x) => x.id !== item.id),
-          })
-        : { notes: [] };
+      gitRes = applyPromoteGitAction({
+        simRoot: options.simRoot,
+        qid: item.id,
+        provenance: item,
+        mode: dryRun.attempt.reverted ? "drop" : "land",
+        onPushed: options.onPushed,
+        otherPending: queue.items.filter((x) => x.id !== item.id),
+      });
     } catch (err) {
       if (err instanceof PromoteConflictError) {
         item.pending_git_op = {
@@ -333,15 +342,23 @@ export async function executePromoteAccept(options: ExecutePromoteAcceptOptions)
     }
 
     applyQueueRemap(queue, gitRes.remappedCommits);
+    const ledger = loadLedger(options.simRoot);
+    const res = logAttempt(ledger, logInput);
     saveLedger(options.simRoot, ledger);
     removeQueueItem(queue, canonicalQid);
     saveQueue(options.simRoot, queue);
+    const commitNote = commitLedgerIfTracked(
+      options.simRoot,
+      loadConfig(options.simRoot),
+      `sim: promote ${item.id} -> ${res.problem.id}A${res.attempt.attempt} (${res.attempt.verdict})`,
+    );
+    const gitNotes = commitNote ? [...gitRes.notes, commitNote] : gitRes.notes;
 
     return {
       dismissed: false,
       qid: item.id,
       summaryLine: formatPromoteSuccess(item.id, res),
-      gitNotes: gitRes.notes,
+      gitNotes,
       warnings: res.warnings,
       logResult: res,
     };

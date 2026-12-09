@@ -1,8 +1,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { SIM_DIR } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { realpathSafe } from "../core/fs.js";
 import { detectGitWorktree, listConflictedFiles, resolveGitDir, runGit, verifyGitCommit } from "../core/git.js";
+import { normalizeSlashes } from "../core/utils.js";
+import { LEDGER_FILE } from "../ledger/store.js";
 import { PromoteConflictError, } from "./types.js";
 import { checkNoUnfinishedGitOp, cleanupLandedLinkedWorktree, computeRebaseRemap, currentBranchLabel, dirtyNonSimFiles, formatRangeShort, formatRebaseRemapNote, removeUnsharedBranch, removeWorktreeDir, resolveWorktreeContext, restoreTrackedSimSnapshot, snapshotAndCleanTrackedSim, } from "./worktree-helpers.js";
 function formatConflictMessage(params) {
@@ -14,27 +17,62 @@ function formatConflictMessage(params) {
     return `${title}:\n${filesBlock}\n${action}`;
 }
 function dropCommitsFromWorktree(params) {
-    const { targetDir, simRelPrefix, qid, baseCommit, tipCommit, rangeLabel, otherPending } = params;
+    const { targetDir, simRelPrefix, qid, baseCommit, tipCommit, rangeLabel, onPushed, otherPending } = params;
     const notes = [];
     const remappedCommits = new Map();
     const countRes = runGit(targetDir, ["rev-list", "--count", `${baseCommit}..${tipCommit}`]);
     if (!countRes.ok || Number(countRes.stdout) <= 0) {
         return { notes, remappedCommits };
     }
-    // Guard against rewriting commits already pushed to an upstream tracking branch.
-    const upstreamRes = runGit(targetDir, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]);
-    if (upstreamRes.ok && upstreamRes.stdout) {
-        if (runGit(targetDir, ["merge-base", "--is-ancestor", tipCommit, "@{upstream}"]).ok) {
-            throw new SimError(`commits for ${qid} (${rangeLabel}) are already pushed to ${upstreamRes.stdout}; refusing to rewrite published history — revert manually or pass git: false / --no-git`);
-        }
-    }
     const dirty = dirtyNonSimFiles(targetDir, simRelPrefix, false);
     if (dirty.length > 0) {
         const preview = dirty.slice(0, 5).join(", ") + (dirty.length > 5 ? ", …" : "");
-        throw new SimError(`worktree (${targetDir}) has uncommitted changes (${preview}); commit or stash them before removing ${qid} (or pass git: false / --no-git)`);
+        throw new SimError(`worktree (${targetDir}) has uncommitted changes (${preview}); commit or stash them before removing ${qid}`);
     }
     const branchLabel = currentBranchLabel(targetDir);
     const currentHead = runGit(targetDir, ["rev-parse", "HEAD"]).stdout.toLowerCase();
+    // Guard against rewriting commits already pushed to an upstream tracking branch unless explicitly directed.
+    const upstreamRes = runGit(targetDir, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]);
+    if (upstreamRes.ok && upstreamRes.stdout) {
+        if (runGit(targetDir, ["merge-base", "--is-ancestor", tipCommit, "@{upstream}"]).ok) {
+            if (!onPushed) {
+                throw new SimError(`commits for ${qid} (${rangeLabel}) are already pushed to ${upstreamRes.stdout}. ` +
+                    `Ask the user whether to add a non-rewriting revert commit or force-rewrite history, then re-run \`promote\` with ` +
+                    `\`on_pushed: "revert"\` (\`--on-pushed revert\`) or \`on_pushed: "rewrite"\` (\`--on-pushed rewrite\`, requires force-pushing ${upstreamRes.stdout}).`);
+            }
+            if (onPushed === "revert") {
+                const revRes = runGit(targetDir, [
+                    "-c",
+                    "commit.gpgsign=false",
+                    "revert",
+                    "--no-edit",
+                    `${baseCommit}..${tipCommit}`,
+                ]);
+                if (!revRes.ok) {
+                    const conflicts = listConflictedFiles(targetDir);
+                    if (conflicts.length > 0) {
+                        throw new PromoteConflictError(formatConflictMessage({
+                            title: `revert conflict while reverting ${qid} (${rangeLabel}) on ${targetDir}`,
+                            conflicts,
+                            qid,
+                            abortCmd: "git revert --abort",
+                        }), {
+                            kind: "revert",
+                            target_dir: realpathSafe(targetDir),
+                            head_before: currentHead,
+                            base_commit: baseCommit,
+                            tip_commit: tipCommit,
+                            dismiss: false,
+                        });
+                    }
+                    throw new SimError(`git revert failed while removing ${qid}: ${revRes.stderr || revRes.stdout || "unknown error"}`);
+                }
+                notes.push(`reverted ${rangeLabel} on ${branchLabel} via non-rewriting revert commit`);
+                return { notes, remappedCommits };
+            }
+            // onPushed === "rewrite": proceed with local reset/rebase rewrite below.
+        }
+    }
     const droppedRes = runGit(targetDir, ["rev-list", `${baseCommit}..${tipCommit}`]);
     const droppedCommits = droppedRes.ok && droppedRes.stdout
         ? droppedRes.stdout
@@ -143,7 +181,7 @@ function continueGitConflictOp(params) {
  *   pending `Q#` entries, and reporting rebase conflicts if any).
  */
 export function applyPromoteGitAction(options) {
-    const { simRoot, qid, provenance, mode, otherPending } = options;
+    const { simRoot, qid, provenance, mode, onPushed, otherPending } = options;
     if (!provenance.tip_commit && !provenance.worktree && !provenance.branch) {
         return { notes: [] };
     }
@@ -167,7 +205,7 @@ export function applyPromoteGitAction(options) {
             const dirtyWt = dirtyNonSimFiles(itemWorktree, simRelPrefix, true);
             if (dirtyWt.length > 0) {
                 const preview = dirtyWt.slice(0, 5).join(", ") + (dirtyWt.length > 5 ? ", …" : "");
-                throw new SimError(`linked worktree (${itemWorktree}) has uncommitted changes (${preview}); commit or discard them before promoting ${qid} (or pass git: false / --no-git)`);
+                throw new SimError(`linked worktree (${itemWorktree}) has uncommitted changes (${preview}); commit or discard them before promoting ${qid}`);
             }
         }
         let verifiedTip;
@@ -191,7 +229,7 @@ export function applyPromoteGitAction(options) {
                     const dirtyPrimary = dirtyNonSimFiles(primaryTop, simRelPrefix, false);
                     if (dirtyPrimary.length > 0) {
                         const preview = dirtyPrimary.slice(0, 5).join(", ") + (dirtyPrimary.length > 5 ? ", …" : "");
-                        throw new SimError(`primary worktree (${primaryTop}) has uncommitted changes (${preview}); commit or stash them before landing ${qid} (or pass git: false / --no-git)`);
+                        throw new SimError(`primary worktree (${primaryTop}) has uncommitted changes (${preview}); commit or stash them before landing ${qid}`);
                     }
                     const headBefore = runGit(primaryTop, ["rev-parse", "HEAD"]).stdout.toLowerCase();
                     const cpRes = runGit(primaryTop, ["-c", "commit.gpgsign=false", "cherry-pick", pickTarget]);
@@ -249,6 +287,7 @@ export function applyPromoteGitAction(options) {
                         baseCommit,
                         tipCommit,
                         rangeLabel,
+                        onPushed,
                         otherPending,
                     });
                     notes.push(...dropRes.notes);
@@ -294,6 +333,7 @@ export function applyPromoteGitAction(options) {
                 baseCommit,
                 tipCommit,
                 rangeLabel,
+                onPushed,
                 otherPending,
             });
         }
@@ -356,6 +396,30 @@ export function continuePromoteGitAction(options) {
         }
         return { notes };
     }
+    if (pendingOp.kind === "revert") {
+        const { aborted } = continueGitConflictOp({
+            targetDir,
+            qid,
+            pendingOp,
+            inProgress: fs.existsSync(path.join(gitDirAbs, "REVERT_HEAD")),
+            gitSubcommand: "revert",
+            conflictTitle: `revert conflict while continuing revert of ${qid} (${rangeLabel}) on ${targetDir}`,
+            abortCmd: "git revert --abort",
+            isAborted: () => {
+                const curHead = runGit(targetDir, ["rev-parse", "HEAD"]).stdout.toLowerCase();
+                return curHead === pendingOp.head_before.toLowerCase();
+            },
+        });
+        if (aborted) {
+            return { notes: [], aborted: true };
+        }
+        const branchLabel = currentBranchLabel(targetDir);
+        notes.push(`reverted ${rangeLabel} on ${branchLabel} via non-rewriting revert commit`);
+        if (isLinkedSource && itemWorktree && sharedWtIds.length > 0) {
+            notes.push(`kept worktree ${itemWorktree} (still referenced by ${sharedWtIds.join(", ")})`);
+        }
+        return { notes };
+    }
     // pendingOp.kind === "rebase"
     const { aborted } = continueGitConflictOp({
         targetDir,
@@ -397,4 +461,39 @@ export function continuePromoteGitAction(options) {
         notes.push(`kept worktree ${itemWorktree} (still referenced by ${sharedWtIds.join(", ")})`);
     }
     return { notes, remappedCommits };
+}
+/**
+ * Automatically stage and commit only `.sim/ledger.json` when `vcs_mode === "tracked"`
+ * inside an initialized Git repository with an existing `HEAD`.
+ * Uses `git commit --only` so unrelated staged files and transient `.sim/queue.json` are never swept in.
+ */
+export function commitLedgerIfTracked(simRoot, cfg, message) {
+    if (cfg.vcs_mode !== "tracked") {
+        return null;
+    }
+    const wt = detectGitWorktree(simRoot);
+    if (!wt) {
+        return null;
+    }
+    const primaryTop = realpathSafe(wt.primaryTop);
+    const headRes = runGit(primaryTop, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+    if (headRes.missingGit || !headRes.ok) {
+        return null;
+    }
+    const simRelPrefix = path.relative(primaryTop, realpathSafe(simRoot));
+    const ledgerRel = normalizeSlashes(simRelPrefix ? path.join(simRelPrefix, SIM_DIR, LEDGER_FILE) : path.join(SIM_DIR, LEDGER_FILE));
+    const st = runGit(primaryTop, ["status", "--porcelain", "--", ledgerRel]);
+    if (!st.ok || !st.stdout) {
+        return null;
+    }
+    const addRes = runGit(primaryTop, ["add", "--", ledgerRel]);
+    if (!addRes.ok) {
+        throw new SimError(`git add failed for ${ledgerRel}: ${addRes.stderr || addRes.stdout || "unknown error"}`);
+    }
+    const commitRes = runGit(primaryTop, ["-c", "commit.gpgsign=false", "commit", "--only", "-m", message, "--", ledgerRel]);
+    if (!commitRes.ok) {
+        throw new SimError(`git commit failed for ${ledgerRel}: ${commitRes.stderr || commitRes.stdout || "unknown error"}`);
+    }
+    const shortSha = runGit(primaryTop, ["rev-parse", "--short", "HEAD"]);
+    return `committed ${ledgerRel}${shortSha.ok && shortSha.stdout ? ` (${shortSha.stdout})` : ""}`;
 }

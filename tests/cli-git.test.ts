@@ -193,37 +193,58 @@ test("CLI queue captures and verifies base_commit and tip_commit across multi-co
   assert.equal(reversed.status, 2);
   assert.match(reversed.stderr, /not an ancestor of tip_commit/);
 
-  // sim promote --no-git promotes into ledger without touching git commits
-  const promoNoGit = assertOk(
-    runCliSync(p, ["promote", "Q1", "--no-git", "--observed", "Kept as-is", "--verdict", "falsified"]),
-  );
-  assert.ok(promoNoGit.stdout.includes("Promoted Q1 -> Created P1: attempt 1 falsified (reverted)"));
-  assert.equal(fs.existsSync(path.join(p, "step1.txt")), true);
-  assert.equal(fs.existsSync(path.join(p, "step2.txt")), true);
+  // --backfill cannot combine with --base-commit / --tip-commit
+  const badBackfill = runCliSync(p, [
+    "queue",
+    "--name",
+    "Bad backfill",
+    "--what",
+    "Invalid combo",
+    "--backfill",
+    "--base-commit",
+    c1,
+  ]);
+  assert.equal(badBackfill.status, 2);
+  assert.match(badBackfill.stderr, /cannot combine 'backfill'/);
 
-  // sim promote --dismiss (with default git enabled) removes multi-commit range for real (reset to c1)
+  // sim queue --backfill skips git provenance and sim promote records + auto-commits .sim/ledger.json without touching step1/step2
   assertOk(
     runCliSync(p, [
       "queue",
       "--name",
-      "Drop me via CLI",
+      "Historical backfill",
       "--what",
-      "Steps 1 and 2",
-      "--base-commit",
-      c1,
-      "--tip-commit",
-      c3,
+      "Past experiment from before SIM",
+      "--observed",
+      "Kept as-is",
+      "--verdict",
+      "falsified",
+      "--backfill",
     ]),
   );
+  const q2Json = JSON.parse(assertOk(runCliSync(p, ["find", "--id", "Q2", "--json"])).stdout);
+  assert.equal(q2Json.base_commit, undefined);
+  assert.equal(q2Json.tip_commit, undefined);
+  assert.equal(q2Json.worktree, undefined);
+  assert.equal(q2Json.branch, undefined);
+
+  const promoBackfill = assertOk(runCliSync(p, ["promote", "Q2"]));
+  assert.ok(promoBackfill.stdout.includes("Promoted Q2 -> Created P1: attempt 1 falsified (reverted)"));
+  assert.ok(promoBackfill.stdout.includes("git: committed .sim/ledger.json"), promoBackfill.stdout);
+  assert.equal(fs.existsSync(path.join(p, "step1.txt")), true);
+  assert.equal(fs.existsSync(path.join(p, "step2.txt")), true);
+
+  // sim promote --dismiss removes Q1's multi-commit range (rebasing the auto-committed .sim/ledger.json cleanly onto c1)
   const dismissedGit = assertOk(runCliSync(p, ["promote", "Q1", "--dismiss"]));
   assert.ok(dismissedGit.stdout.includes("Dismissed Q1"));
-  assert.ok(dismissedGit.stdout.includes(`git: removed ${c1.slice(0, 7)}..${c3.slice(0, 7)}`));
-  assert.equal(git("rev-parse", "HEAD"), c1);
+  assert.ok(dismissedGit.stdout.includes(`git: removed ${c1.slice(0, 7)}..${c3.slice(0, 7)}`), dismissedGit.stdout);
   assert.equal(fs.existsSync(path.join(p, "step1.txt")), false);
   assert.equal(fs.existsSync(path.join(p, "step2.txt")), false);
+  assert.equal(git("rev-parse", "HEAD~1"), c1);
+  assert.ok(assertOk(runCliSync(p, ["summary"])).stdout.includes("Historical backfill"));
 
-  // CLI --continue fails cleanly when no conflict is pending, or when combined with --no-git
-  assert.equal(runCliSync(p, ["promote", "Q1", "--continue", "--no-git"]).status, 2);
+  // CLI --continue fails cleanly when combined with --on-pushed
+  assert.equal(runCliSync(p, ["promote", "Q1", "--continue", "--on-pushed", "revert"]).status, 2);
 });
 
 test("CLI Git E2E: worktree cherry-pick, conflicts (--continue & abort), auto-chain, stacked rebase, merge reject, and upstream guard", (t) => {
@@ -288,6 +309,8 @@ test("CLI Git E2E: worktree cherry-pick, conflicts (--continue & abort), auto-ch
   assert.ok(pA.stdout.includes("git: cherry-picked "));
   assert.ok(pA.stdout.includes(`git: removed worktree ${wtA}`));
   assert.ok(pA.stdout.includes("git: deleted branch feat/a"));
+  assert.ok(pA.stdout.includes("git: committed .sim/ledger.json"));
+  assert.equal(git(primary, "status", "--porcelain"), "");
   assert.equal(fs.existsSync(path.join(primary, "a1.js")), true);
   assert.equal(fs.existsSync(path.join(primary, "a2.js")), true);
   assert.equal(fs.existsSync(wtA), false);
@@ -439,16 +462,34 @@ test("CLI Git E2E: worktree cherry-pick, conflicts (--continue & abort), auto-ch
   git(primary, "worktree", "remove", "--force", wtE);
   git(primary, "branch", "-D", "feat/e");
 
-  // 6. Published-upstream guard refuses to rewrite commits already pushed to origin/main
-  git(primary, "add", ".sim/ledger.json");
-  git(primary, "commit", "-q", "-m", "chore: commit ledger");
+  // 6. Published-upstream guard: stops with progressive instructions, then supports --on-pushed revert and --on-pushed rewrite
+  fs.writeFileSync(path.join(primary, "pushed-revert.js"), "export const pr = 1;\n", "utf8");
+  git(primary, "add", "pushed-revert.js");
+  git(primary, "commit", "-q", "-m", "exp: pushed revert candidate");
   git(primary, "push", "-q", "origin", "main");
 
-  assertOk(runCliSync(primary, ["queue", "--name", "Pushed commit", "--what", "Already on origin/main"]));
+  assertOk(runCliSync(primary, ["queue", "--name", "Pushed revert", "--what", "Already on origin/main"]));
   const blockedPush = runCliSync(primary, ["promote", "Q1", "--dismiss"]);
   assert.equal(blockedPush.status, 2);
   assert.match(blockedPush.stderr, /already pushed to origin\/main/);
-  assertOk(runCliSync(primary, ["promote", "Q1", "--dismiss", "--no-git"]));
+  assert.match(blockedPush.stderr, /--on-pushed revert/);
+  assert.match(blockedPush.stderr, /--on-pushed rewrite/);
+
+  const revertedPush = assertOk(runCliSync(primary, ["promote", "Q1", "--dismiss", "--on-pushed", "revert"]));
+  assert.ok(revertedPush.stdout.includes("non-rewriting revert commit"), revertedPush.stdout);
+  assert.equal(fs.existsSync(path.join(primary, "pushed-revert.js")), false);
+  assert.ok(git(primary, "log", "--format=%s").includes("exp: pushed revert candidate"));
+
+  fs.writeFileSync(path.join(primary, "pushed-rewrite.js"), "export const pw = 1;\n", "utf8");
+  git(primary, "add", "pushed-rewrite.js");
+  git(primary, "commit", "-q", "-m", "exp: pushed rewrite candidate");
+  git(primary, "push", "-q", "origin", "main");
+
+  assertOk(runCliSync(primary, ["queue", "--name", "Pushed rewrite", "--what", "Solo force-reset candidate"]));
+  const rewrittenPush = assertOk(runCliSync(primary, ["promote", "Q1", "--dismiss", "--on-pushed", "rewrite"]));
+  assert.ok(rewrittenPush.stdout.includes("git: removed "), rewrittenPush.stdout);
+  assert.equal(fs.existsSync(path.join(primary, "pushed-rewrite.js")), false);
+  assert.equal(git(primary, "log", "--format=%s").includes("exp: pushed rewrite candidate"), false);
 
   assert.equal(git(primary, "status", "--porcelain"), "");
   assert.equal(fs.existsSync(path.join(primary, ".sim", "queue.json")), false);

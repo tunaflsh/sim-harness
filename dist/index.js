@@ -5,13 +5,13 @@ export { atomicWrite, readJson, realpathSafe, safeRelpath, writeJson } from "./c
 export { detectGitWorktree } from "./core/git.js";
 export {} from "./core/lock.js";
 export { nowIso } from "./core/utils.js";
-export { applyPromoteGitAction, continuePromoteGitAction } from "./git/promote.js";
+export { applyPromoteGitAction, commitLedgerIfTracked, continuePromoteGitAction } from "./git/promote.js";
 export { resolveQueueGitProvenance } from "./git/provenance.js";
-export { PromoteConflictError, } from "./git/types.js";
+export { ON_PUSHED_MODES, PromoteConflictError, } from "./git/types.js";
 export { BRIEFING_FIELD_LIMIT, LEDGER_VERSION, SOFT_LIMIT_CHARS, VERDICT_MARK, VERDICTS, } from "./ledger/types.js";
 export { canonicalId, findByName, getProblem, idNum, LEDGER_FILE, ledgerPath, loadLedger, newLedger, normalizeLedger, normalizeName, resolveId, saveLedger, } from "./ledger/store.js";
 export { archiveProblem, consolidateProblems, find, logAttempt, REQUIRED_TEXT_FIELDS, setArchived, unarchiveProblem, } from "./ledger/ops.js";
-export { BRIEFING_TITLE, BRIEFING_TITLE_MEMORY_ONLY, EXPANDED_HEADING, headerBracket, INDEX_HEADING, PULL_RULE, renderExpanded, renderFind, renderIndex, renderShow, renderStaticPointer, renderSummary, SUMMARY_RULES, SUMMARY_TITLE, verdictCounts, } from "./ledger/render.js";
+export { BRIEFING_TITLE, EXPANDED_HEADING, headerBracket, INDEX_HEADING, PULL_RULE, renderExpanded, renderFind, renderIndex, renderShow, renderStaticPointer, renderSummary, SUMMARY_RULES, SUMMARY_TITLE, verdictCounts, } from "./ledger/render.js";
 export { applyFenced, CHARS_PER_TOKEN, CONTEXT_TOKEN_LIMIT, contextWarnings, END, extractBlock, renderBlock, START, syncAll, syncTarget, TRUNCATE_BYTES, } from "./sync/fenced-sync.js";
 export { configureVcs, EXCLUDE_COMMENT, EXCLUDE_LINE, gitExcludePath } from "./sync/vcs.js";
 export { applyPreCommitHook, HOOK_END, HOOK_START, installGitHook, renderPreCommitBlock, } from "./sync/hook.js";

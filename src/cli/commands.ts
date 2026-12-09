@@ -23,7 +23,7 @@ import {
   type SimRoots,
 } from "../config.js";
 import { SimError } from "../core/errors.js";
-import type { PendingPromoteOverrides } from "../git/types.js";
+import { ON_PUSHED_MODES, type OnPushedMode, type PendingPromoteOverrides } from "../git/types.js";
 import { LEDGER_FILE } from "../ledger/store.js";
 import { isVerdict, VERDICTS } from "../ledger/types.js";
 import {
@@ -103,6 +103,7 @@ async function cmdInit(args: string[], globalProject: string | undefined, io: Cl
       "tool-gate-mode",
       "summary-budget-chars",
       "vcs-mode",
+      "queue-rule",
     ]),
     repeatableStrings: new Set(["sync-target", "tools-ignore"]),
     aliases: { "-i": "--interactive" },
@@ -151,6 +152,9 @@ async function cmdInit(args: string[], globalProject: string | undefined, io: Cl
   }
   if (parsed.flags["tools-ignore"] !== undefined) {
     patch.toolsIgnore = [...(parsed.flags["tools-ignore"] as string[])];
+  }
+  if (parsed.flags["queue-rule"] !== undefined) {
+    patch.queueRule = parsed.flags["queue-rule"] as string;
   }
 
   const interactive = Boolean(parsed.flags.interactive);
@@ -216,6 +220,9 @@ async function cmdArchive(args: string[], globalProject: string | undefined, io:
   const res = await executeArchive({ simRoot: root, id: pid, archived });
   if (res.changed) {
     printLine(io, `${res.problem.id}: ${res.state}`);
+    if (res.gitNote) {
+      printLine(io, `  git: ${res.gitNote}`);
+    }
   } else {
     printLine(io, `${res.problem.id}: already ${res.state} (unchanged)`);
   }
@@ -244,6 +251,9 @@ async function cmdConsolidate(args: string[], globalProject: string | undefined,
 
   const res = await executeConsolidate({ simRoot: root, sources, name, tags });
   printLine(io, res.summaryLine);
+  if (res.gitNote) {
+    printLine(io, `  git: ${res.gitNote}`);
+  }
   return 0;
 }
 
@@ -348,7 +358,7 @@ async function cmdCheckTools(args: string[], globalProject: string | undefined, 
 
 async function cmdQueue(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
   const parsed = parseSubArgs(args, {
-    booleans: new Set(["reverted", "no-reverted", "reopen"]),
+    booleans: new Set(["reverted", "no-reverted", "reopen", "backfill"]),
     strings: new Set([
       "id",
       "name",
@@ -413,6 +423,7 @@ async function cmdQueue(args: string[], globalProject: string | undefined, io: C
     timestamp: parsed.flags.timestamp as string | undefined,
     baseCommit: parsed.flags["base-commit"] as string | undefined,
     tipCommit: parsed.flags["tip-commit"] as string | undefined,
+    backfill: Boolean(parsed.flags.backfill),
     env: io.env,
   });
 
@@ -425,9 +436,10 @@ async function cmdQueue(args: string[], globalProject: string | undefined, io: C
 
 async function cmdPromote(args: string[], globalProject: string | undefined, io: CliIO): Promise<number> {
   const parsed = parseSubArgs(args, {
-    booleans: new Set(["skills", "dismiss", "continue", "no-git", "json", "strict", "reverted", "no-reverted", "reopen"]),
+    booleans: new Set(["skills", "dismiss", "continue", "json", "strict", "reverted", "no-reverted", "reopen"]),
     strings: new Set([
       "skill",
+      "on-pushed",
       "problem-id",
       "name",
       "what",
@@ -453,7 +465,11 @@ async function cmdPromote(args: string[], globalProject: string | undefined, io:
   const skill = parsed.flags.skill as string | undefined;
   const dismiss = Boolean(parsed.flags.dismiss);
   const continueOp = Boolean(parsed.flags.continue);
-  const useGit = !parsed.flags["no-git"];
+  const onPushedRaw = parsed.flags["on-pushed"] as string | undefined;
+  if (onPushedRaw !== undefined && !(ON_PUSHED_MODES as readonly string[]).includes(onPushedRaw)) {
+    throw new UsageError(`--on-pushed must be one of ${ON_PUSHED_MODES.join(", ")}`);
+  }
+  const onPushed = onPushedRaw as OnPushedMode | undefined;
 
   const hasQueueTarget = qid !== undefined;
   const hasSkillTarget = skillsAll || skill !== undefined;
@@ -471,8 +487,8 @@ async function cmdPromote(args: string[], globalProject: string | undefined, io:
   if (continueOp && hasSkillTarget) {
     throw new UsageError("cannot combine --continue with --skills/--skill");
   }
-  if (continueOp && !useGit) {
-    throw new UsageError("cannot combine --continue with --no-git");
+  if (continueOp && onPushed !== undefined) {
+    throw new UsageError("cannot combine --continue with --on-pushed");
   }
 
   const { simRoot, worktreeRoot } = projectRoots((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
@@ -518,11 +534,11 @@ async function cmdPromote(args: string[], globalProject: string | undefined, io:
           style: CLI_PROMOTE_STYLE,
         })
       : dismiss
-        ? await executePromoteDismiss({ simRoot, qid, useGit })
+        ? await executePromoteDismiss({ simRoot, qid, onPushed })
         : await executePromoteAccept({
             simRoot,
             qid,
-            useGit,
+            onPushed,
             overrides: explicitOverrides,
             env: io.env,
             style: CLI_PROMOTE_STYLE,

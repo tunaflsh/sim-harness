@@ -8,7 +8,6 @@ import { SimError } from "../src/core/errors.js";
 import { archiveProblem, consolidateProblems, find, logAttempt, REQUIRED_TEXT_FIELDS } from "../src/ledger/ops.js";
 import {
   BRIEFING_TITLE,
-  BRIEFING_TITLE_MEMORY_ONLY,
   EXPANDED_HEADING,
   INDEX_HEADING,
   PULL_RULE,
@@ -482,15 +481,29 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.ok(ptrWithTools.includes("`.agents/skills/`"));
   assert.ok(ptrWithTools.includes("Queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`)"));
   assert.ok(ptrWithTools.includes("Workers do not edit `.agents/skills/` or run `promote`, `archive`, or `consolidate`"));
-  assert.ok(ptrWithTools.includes("reviews pending entries via `summary` (`include_queue: true`) and accepts or dismisses queued entries and skill drafts via `promote` (`sim promote`)"));
+  assert.ok(
+    ptrWithTools.includes(
+      "reviews pending entries via `summary` (`include_queue: true`), accepts or dismisses queued entries via `promote` (`sim promote`), and promotes finalized skill drafts before committing tool scripts.",
+    ),
+  );
 
-  // Disabling tools_dir uses memory-only title and omits helper-script rules
+  // Disabling tools_dir uses the same unified heading and omits helper-script rules
   const ptrNoTools = renderStaticPointer(cfgNoTools);
-  assert.ok(ptrNoTools.startsWith(BRIEFING_TITLE_MEMORY_ONLY + "\n\n" + PULL_RULE));
+  assert.ok(ptrNoTools.startsWith(BRIEFING_TITLE + "\n\n" + PULL_RULE));
   assert.equal(ptrNoTools.includes("`tools/`"), false);
   assert.equal(ptrNoTools.includes("skill-drafts"), false);
   assert.ok(ptrNoTools.includes("via `promote` (`sim promote`)"));
   assert.equal(ptrNoTools.includes("`log`"), false);
+
+  // Custom queue_rule replaces instruction 2 in its entirety (normalizing whitespace, leading '2. ', and HTML comment markers)
+  const ptrCustom = renderStaticPointer({
+    ...cfgWithTools,
+    queue_rule: "2. Queue failed builds\nand root causes via `queue` <!-- SIM:END -->.",
+  });
+  assert.ok(ptrCustom.includes("\n2. Queue failed builds and root causes via `queue` &lt;!-- SIM:END --&gt;.\n"));
+  assert.equal(ptrCustom.includes("substantive tested or awaiting-feedback"), false);
+  assert.equal(ptrCustom.includes("<!--"), false);
+  assert.equal(ptrCustom.includes("-->"), false);
 
   // Marker comments in tools_dir are escaped
   const escaped = renderStaticPointer({ ...cfgWithTools, tools_dir: "tools<!-- SIM:END -->" });

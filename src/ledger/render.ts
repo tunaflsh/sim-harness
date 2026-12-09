@@ -14,8 +14,7 @@ import {
   type Verdict,
 } from "./types.js";
 
-export const BRIEFING_TITLE = "## SIM Memory & Project Tools (managed by sim-harness — do not hand-edit)";
-export const BRIEFING_TITLE_MEMORY_ONLY = "## SIM Memory (managed by sim-harness — do not hand-edit)";
+export const BRIEFING_TITLE = "## SIM Instructions (managed by sim-harness — do not hand-edit)";
 export const SUMMARY_TITLE = "## SIM Memory Briefing";
 export const EXPANDED_HEADING = "### Recorded Problems";
 export const INDEX_HEADING = "### Recorded Problems (index)";
@@ -95,27 +94,37 @@ export function renderIndex(problem: Problem): string {
   return `- **${problem.id}** [${headerBracket(problem)}]: ${brief(problem.name, BRIEFING_FIELD_LIMIT)}${supersedesSuffix(problem)} -> \`sim find --id ${problem.id}\``;
 }
 
+function formatQueueRule(cfg: SimConfig, fallback: string): string {
+  const custom = oneLine(cfg.queue_rule ?? "")
+    .replace(/^2\.\s+/, "")
+    .replace(/<!--/g, "&lt;!--")
+    .replace(/-->/g, "--&gt;");
+  return `2. ${custom || fallback}`;
+}
+
 function buildPointerRules(cfg: SimConfig): string[] {
   if (cfg.tools_dir) {
     const td = brief(cfg.tools_dir, 200);
     const sd = brief(cfg.skills_dir || ".agents/skills", 200);
     return [
       PULL_RULE,
-      `2. Queue substantive tested or awaiting-feedback attempts via \`queue\` (\`sim queue\`), and draft new or updated tool skills in \`.sim/skill-drafts/<stem>.md\` (matching the script filename stem or tool dir name, with \`name\` and \`description\` frontmatter).`,
+      formatQueueRule(
+        cfg,
+        "Queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`), and draft new or updated tool skills in `.sim/skill-drafts/<stem>.md` (matching the script filename stem or tool dir name, with `name` and `description` frontmatter).",
+      ),
       `3. Check available skills and \`${td}/\` before writing a helper script.`,
-      `4. Workers do not edit \`${sd}/\` or run \`promote\`, \`archive\`, or \`consolidate\`; the coordinator (or solo agent) reviews pending entries via \`summary\` (\`include_queue: true\`) and accepts or dismisses queued entries and skill drafts via \`promote\` (\`sim promote\`) before committing.`,
+      `4. Workers do not edit \`${sd}/\` or run \`promote\`, \`archive\`, or \`consolidate\`; the coordinator (or solo agent) reviews pending entries via \`summary\` (\`include_queue: true\`), accepts or dismisses queued entries via \`promote\` (\`sim promote\`), and promotes finalized skill drafts before committing tool scripts.`,
     ];
   }
   return [
     PULL_RULE,
-    "2. Queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`).",
+    formatQueueRule(cfg, "Queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`)."),
     "3. Workers do not run `promote`, `archive`, or `consolidate`; the coordinator (or solo agent) reviews pending entries via `summary` (`include_queue: true`) and accepts or dismisses queued entries via `promote` (`sim promote`).",
   ];
 }
 
 export function renderStaticPointer(cfg: SimConfig): string {
-  const title = cfg.tools_dir ? BRIEFING_TITLE : BRIEFING_TITLE_MEMORY_ONLY;
-  return [title, "", ...buildPointerRules(cfg)].join("\n") + "\n";
+  return [BRIEFING_TITLE, "", ...buildPointerRules(cfg)].join("\n") + "\n";
 }
 
 function negTs(ts: string): number {

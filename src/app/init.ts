@@ -29,6 +29,7 @@ export interface InitPatch {
   summaryBudgetChars?: number;
   vcsMode?: VcsMode;
   syncTargets?: string[];
+  queueRule?: string;
 }
 
 export interface ExecuteInitOptions {
@@ -78,6 +79,7 @@ export function applyInitPatch(base: SimConfig, patch: InitPatch = {}): SimConfi
   if (patch.summaryBudgetChars !== undefined) cfg.summary_budget_chars = patch.summaryBudgetChars;
   if (patch.vcsMode !== undefined) cfg.vcs_mode = patch.vcsMode;
   if (patch.syncTargets !== undefined) cfg.sync_targets = [...patch.syncTargets];
+  if (patch.queueRule !== undefined) cfg.queue_rule = patch.queueRule;
   return cfg;
 }
 

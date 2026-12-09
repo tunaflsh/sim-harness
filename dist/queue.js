@@ -114,7 +114,7 @@ export function normalizeQueue(data) {
         }
         if (isPlainObject(raw.pending_git_op)) {
             const op = raw.pending_git_op;
-            if ((op.kind === "cherry-pick" || op.kind === "rebase") &&
+            if ((op.kind === "cherry-pick" || op.kind === "rebase" || op.kind === "revert") &&
                 typeof op.target_dir === "string" &&
                 typeof op.head_before === "string" &&
                 typeof op.tip_commit === "string" &&

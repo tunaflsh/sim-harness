@@ -1,4 +1,5 @@
 import { SimError } from "../core/errors.js";
+export const ON_PUSHED_MODES = ["revert", "rewrite"];
 export class PromoteConflictError extends SimError {
     pendingGitOp;
     constructor(message, pendingGitOp) {

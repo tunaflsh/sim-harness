@@ -1,6 +1,25 @@
+import * as path from "node:path";
+import { SIM_DIR } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { realpathSafe } from "../core/fs.js";
 import { COMMIT_HASH_RE, detectGitWorktree, runGitReadOnly, verifyGitCommit } from "../core/git.js";
+import { normalizeSlashes } from "../core/utils.js";
+function isSimOnlyCommit(worktreeTop, commitSha, simRoot) {
+    const res = runGitReadOnly(worktreeTop, ["diff-tree", "--no-commit-id", "--name-only", "-r", "--root", commitSha]);
+    if (!res.ok || !res.stdout) {
+        return false;
+    }
+    const files = res.stdout
+        .split(/\r?\n/)
+        .map((f) => normalizeSlashes(f.trim()))
+        .filter(Boolean);
+    if (files.length === 0) {
+        return false;
+    }
+    const simRelPrefix = simRoot ? path.relative(realpathSafe(worktreeTop), realpathSafe(simRoot)) : "";
+    const simPrefix = simRelPrefix && !simRelPrefix.startsWith("..") ? `${normalizeSlashes(simRelPrefix).replace(/\/+$/, "")}/${SIM_DIR}` : SIM_DIR;
+    return files.every((f) => f === simPrefix || f.startsWith(`${simPrefix}/`));
+}
 /**
  * Capture read-only git provenance (`worktree`, `branch`, `base_commit`, `tip_commit`)
  * for a queued attempt from the caller's working directory.
@@ -9,7 +28,7 @@ import { COMMIT_HASH_RE, detectGitWorktree, runGitReadOnly, verifyGitCommit } fr
  *   same worktree (falling back to worktree fork point / upstream / default branch / `HEAD~1`).
  * - Verifies `base_commit` is an ancestor of `tip_commit` and rejects merge commits in `base..tip`.
  */
-export function resolveQueueGitProvenance(callingDir, explicit = {}, existingPending = []) {
+export function resolveQueueGitProvenance(callingDir, explicit = {}, existingPending = [], simRoot) {
     const rawBase = explicit.baseCommit !== undefined && explicit.baseCommit.trim() !== "" ? explicit.baseCommit.trim() : undefined;
     const rawTip = explicit.tipCommit !== undefined && explicit.tipCommit.trim() !== "" ? explicit.tipCommit.trim() : undefined;
     const wt = detectGitWorktree(callingDir);
@@ -94,9 +113,14 @@ export function resolveQueueGitProvenance(callingDir, explicit = {}, existingPen
                 }
             }
             if (baseCommit === undefined) {
-                const parent = runGitReadOnly(wt.worktreeTop, ["rev-parse", "--verify", "--quiet", `${tipCommit}~1^{commit}`]);
-                if (parent.ok && COMMIT_HASH_RE.test(parent.stdout)) {
-                    baseCommit = parent.stdout.toLowerCase();
+                if (isSimOnlyCommit(wt.worktreeTop, tipCommit, simRoot)) {
+                    baseCommit = tipCommit;
+                }
+                else {
+                    const parent = runGitReadOnly(wt.worktreeTop, ["rev-parse", "--verify", "--quiet", `${tipCommit}~1^{commit}`]);
+                    if (parent.ok && COMMIT_HASH_RE.test(parent.stdout)) {
+                        baseCommit = parent.stdout.toLowerCase();
+                    }
                 }
             }
         }

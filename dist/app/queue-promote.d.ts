@@ -1,5 +1,5 @@
 import { type SimConfig } from "../config.js";
-import { type PendingPromoteOverrides } from "../git/types.js";
+import { type OnPushedMode, type PendingPromoteOverrides } from "../git/types.js";
 import type { LogAttemptInput, LogResult } from "../ledger/types.js";
 import { type QueueItem } from "../queue.js";
 import type { ToolReport, ToolReportDict } from "../tool-gate/types.js";
@@ -22,6 +22,7 @@ export interface ExecuteQueueOptions {
     timestamp?: string;
     baseCommit?: string;
     tipCommit?: string;
+    backfill?: boolean;
     env?: NodeJS.ProcessEnv;
 }
 export interface QueueResult {
@@ -56,13 +57,13 @@ export declare function executePromoteContinue(options: ExecutePromoteContinueOp
 export interface ExecutePromoteDismissOptions {
     simRoot: string;
     qid: string;
-    useGit?: boolean;
+    onPushed?: OnPushedMode;
 }
 export declare function executePromoteDismiss(options: ExecutePromoteDismissOptions): Promise<PromoteQueueResult>;
 export interface ExecutePromoteAcceptOptions {
     simRoot: string;
     qid: string;
-    useGit?: boolean;
+    onPushed?: OnPushedMode;
     overrides?: PendingPromoteOverrides;
     env?: NodeJS.ProcessEnv;
     style?: PromoteMessageStyle;

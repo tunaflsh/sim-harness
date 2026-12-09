@@ -38,6 +38,7 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
     summary_budget_chars: 8192,
     vcs_mode: "local",
     sync_targets: ["AGENTS.md", "CLAUDE.md"],
+    queue_rule: "Queue failed builds and regressions via `queue` (`sim queue`).",
     force: false,
   });
   assert.equal(Boolean(initAll.isError), false, initAll.text);
@@ -50,6 +51,10 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
   assert.equal(cfg1.summary_budget_chars, 8192);
   assert.equal(cfg1.vcs_mode, "local");
   assert.deepEqual(cfg1.sync_targets, ["AGENTS.md", "CLAUDE.md"]);
+  assert.equal(cfg1.queue_rule, "Queue failed builds and regressions via `queue` (`sim queue`).");
+  assert.ok(
+    fs.readFileSync(path.join(project, "AGENTS.md"), "utf8").includes("2. Queue failed builds and regressions via `queue` (`sim queue`)."),
+  );
 
   // Record an entry, then re-init with force: true resets config to defaults while keeping ledger
   await recordDirect({
@@ -72,6 +77,7 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
   assert.deepEqual(cfg2.tools_ignore, []);
   assert.equal(cfg2.summary_budget_chars, 16000);
   assert.equal(cfg2.vcs_mode, "tracked");
+  assert.equal(cfg2.queue_rule, "");
 
   // Unknown arguments rejected on every tool
   const unknownCheck = await executeSimTool("check_tools", { cwd: project, bogus: true });

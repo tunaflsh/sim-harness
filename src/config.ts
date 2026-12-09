@@ -28,6 +28,7 @@ export interface SimConfig {
   summary_budget_chars: number;
   vcs_mode: VcsMode;
   sync_targets: string[];
+  queue_rule: string;
 }
 
 export const DEFAULT_SYNC_TARGETS: string[] = ["AGENTS.md"];
@@ -42,6 +43,7 @@ export const DEFAULT_CONFIG: SimConfig = {
   summary_budget_chars: 16000,
   vcs_mode: "tracked",
   sync_targets: DEFAULT_SYNC_TARGETS,
+  queue_rule: "",
 };
 
 export function simDir(root: string): string {
@@ -220,6 +222,10 @@ export function validateConfig(cfg: unknown): SimConfig {
     normTargets.push(key);
   }
 
+  if (typeof raw.queue_rule !== "string") {
+    throw new SimError("config.queue_rule must be a string");
+  }
+
   return {
     version,
     project: raw.project,
@@ -230,6 +236,7 @@ export function validateConfig(cfg: unknown): SimConfig {
     summary_budget_chars: budget,
     vcs_mode: raw.vcs_mode as VcsMode,
     sync_targets: normTargets,
+    queue_rule: raw.queue_rule.trim(),
   };
 }
 

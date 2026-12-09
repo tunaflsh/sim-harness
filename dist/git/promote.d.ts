@@ -1,3 +1,4 @@
+import { type SimConfig } from "../config.js";
 import { type ContinuePromoteGitOptions, type ContinuePromoteGitResult, type PromoteGitActionOptions, type PromoteGitActionResult } from "./types.js";
 /**
  * Execute Git state management for `promote` (accepting or dismissing a queued `Q#` entry):
@@ -19,3 +20,9 @@ export declare function applyPromoteGitAction(options: PromoteGitActionOptions):
  *   commits (for rebase).
  */
 export declare function continuePromoteGitAction(options: ContinuePromoteGitOptions): ContinuePromoteGitResult;
+/**
+ * Automatically stage and commit only `.sim/ledger.json` when `vcs_mode === "tracked"`
+ * inside an initialized Git repository with an existing `HEAD`.
+ * Uses `git commit --only` so unrelated staged files and transient `.sim/queue.json` are never swept in.
+ */
+export declare function commitLedgerIfTracked(simRoot: string, cfg: SimConfig, message: string): string | null;

@@ -1,7 +1,6 @@
 import { type SimConfig } from "../config.js";
 import { type FindMatch, type Ledger, type Problem, type SummaryOptions } from "./types.js";
-export declare const BRIEFING_TITLE = "## SIM Memory & Project Tools (managed by sim-harness \u2014 do not hand-edit)";
-export declare const BRIEFING_TITLE_MEMORY_ONLY = "## SIM Memory (managed by sim-harness \u2014 do not hand-edit)";
+export declare const BRIEFING_TITLE = "## SIM Instructions (managed by sim-harness \u2014 do not hand-edit)";
 export declare const SUMMARY_TITLE = "## SIM Memory Briefing";
 export declare const EXPANDED_HEADING = "### Recorded Problems";
 export declare const INDEX_HEADING = "### Recorded Problems (index)";

@@ -63,6 +63,7 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
     what: "Tested in worktree",
     observed: "Recorded on primary",
     verdict: "partial",
+    backfill: true,
   });
   assert.equal(Boolean(wtQueued.isError), false, wtQueued.text);
   assert.equal(fs.existsSync(path.join(primary, ".sim", "queue.json")), true);
@@ -75,9 +76,10 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
     (await executeSimTool("summary", { cwd: primary, include_queue: true })).text.includes("Worktree discovery"),
   );
 
-  const promotedWt = await executeSimTool("promote", { cwd: primary, id: "Q1", git: false });
+  const promotedWt = await executeSimTool("promote", { cwd: primary, id: "Q1" });
   assert.equal(Boolean(promotedWt.isError), false, promotedWt.text);
   assert.ok(promotedWt.text.includes("Created P3"));
+  assert.ok(promotedWt.text.includes("git: committed .sim/ledger.json"));
   assert.equal(fs.readFileSync(wtLedgerPath, "utf8"), wtLedgerBefore, "linked worktree .sim/ledger.json must not be modified");
   const primarySummary = await executeSimTool("summary", { cwd: primary });
   assert.ok(primarySummary.text.includes("Worktree discovery"));
@@ -181,28 +183,42 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   assert.equal(swappedRange.isError, true);
   assert.match(swappedRange.text, /not an ancestor of tip_commit/);
 
-  assert.equal(Boolean((await executeSimTool("promote", { cwd: primary, id: "Q1", dismiss: true, git: false })).isError), false);
+  // Dismiss Q1 deterministically cleans up wt and feat/wt
+  assert.equal(Boolean((await executeSimTool("promote", { cwd: primary, id: "Q1", dismiss: true })).isError), false);
+  assert.equal(fs.existsSync(wt), false);
 
-  // 2. Local mode: even when linked worktree has NO .sim/ directory at all, summary & queue still work!
-  fs.rmSync(path.join(wt, ".sim"), { recursive: true, force: true });
-  const localSummary = await executeSimTool("summary", { cwd: wt });
+  // 2. Local mode: even when linked worktree has NO .sim/ directory at all, summary & queue still work and ledger is not auto-committed!
+  assert.equal(Boolean((await executeSimTool("init", { cwd: primary, vcs_mode: "local" })).isError), false);
+  const wtLocal = path.join(base, "wt-local");
+  const wtLocalAdd = spawnSync("git", ["worktree", "add", "-q", "-b", "feat/wt-local", wtLocal], {
+    cwd: primary,
+    encoding: "utf8",
+  });
+  assert.equal(wtLocalAdd.status, 0, wtLocalAdd.stderr);
+  t.after(() => {
+    spawnSync("git", ["worktree", "remove", "--force", wtLocal], { cwd: primary, encoding: "utf8" });
+  });
+  fs.rmSync(path.join(wtLocal, ".sim"), { recursive: true, force: true });
+  const localSummary = await executeSimTool("summary", { cwd: wtLocal });
   assert.equal(Boolean(localSummary.isError), false, localSummary.text);
   assert.ok(localSummary.text.includes("Worktree discovery"));
   const localQueue = await executeSimTool("queue", {
-    cwd: wt,
+    cwd: wtLocal,
     name: "Local mode worktree queue",
     what: "Queued with no local .sim dir",
     observed: "Resolved to primary",
     verdict: "fixed",
+    backfill: true,
   });
   assert.equal(Boolean(localQueue.isError), false, localQueue.text);
-  assert.equal(fs.existsSync(path.join(wt, ".sim")), false, "linked worktree must not create a local .sim/");
-  const localPromote = await executeSimTool("promote", { cwd: primary, id: "Q1", git: false });
+  assert.equal(fs.existsSync(path.join(wtLocal, ".sim")), false, "linked worktree must not create a local .sim/");
+  const localPromote = await executeSimTool("promote", { cwd: primary, id: "Q1" });
   assert.equal(Boolean(localPromote.isError), false, localPromote.text);
-  assert.equal(fs.existsSync(path.join(wt, ".sim")), false, "linked worktree must not create a local .sim/");
+  assert.equal(localPromote.text.includes("committed .sim/ledger.json"), false, "local mode must not auto-commit .sim/ledger.json");
+  assert.equal(fs.existsSync(path.join(wtLocal, ".sim")), false, "linked worktree must not create a local .sim/");
 });
 
-test("promote handles Git state: merge, conflicts, falsified/dismiss drop, shared worktrees, primary revert, and git:false", async (t) => {
+test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop, shared worktrees, primary rebase, auto-commit, and on_pushed", async (t) => {
   if (!gitAvailable()) {
     t.skip("git not installed");
     return;
@@ -250,6 +266,8 @@ test("promote handles Git state: merge, conflicts, falsified/dismiss drop, share
   assert.ok(pLand.text.includes("git: cherry-picked "));
   assert.ok(pLand.text.includes(`git: removed worktree ${wt1}`));
   assert.ok(pLand.text.includes("git: deleted branch feat/land"));
+  assert.ok(pLand.text.includes("git: committed .sim/ledger.json"));
+  assert.equal(git(primary, "status", "--porcelain"), "");
   assert.equal(fs.existsSync(path.join(primary, "land-1.txt")), true);
   assert.equal(fs.existsSync(path.join(primary, "land-2.txt")), true);
   assert.equal(fs.existsSync(wt1), false);
@@ -507,7 +525,8 @@ test("promote handles Git state: merge, conflicts, falsified/dismiss drop, share
     tip_commit: stackC3,
   });
 
-  // Dismiss Q1 (oldest): rebases Q2 & Q3 onto stackBase, removes stack-1.txt commit for real, remaps Q2 & Q3, preserves uncommitted .sim/ledger.json!
+  // Dismiss Q1 (oldest): rebases Q2 & Q3 onto stackBase, removes stack-1.txt commit for real, remaps Q2 & Q3; .sim/ledger.json stays clean & intact
+  assert.equal(git(primary, "status", "--porcelain", "--", ".sim/ledger.json"), "");
   const ledgerBeforeRebase = fs.readFileSync(path.join(primary, ".sim", "ledger.json"), "utf8");
   const dropStack1 = await executeSimTool("promote", { cwd: primary, id: "Q1", dismiss: true });
   assert.equal(Boolean(dropStack1.isError), false, dropStack1.text);
@@ -517,6 +536,7 @@ test("promote handles Git state: merge, conflicts, falsified/dismiss drop, share
   assert.equal(fs.existsSync(path.join(primary, "stack-3.txt")), true);
   assert.equal(git(primary, "log", "--format=%s").includes("stack commit 1"), false, "stack commit 1 must be excised from history");
   assert.equal(fs.readFileSync(path.join(primary, ".sim", "ledger.json"), "utf8"), ledgerBeforeRebase);
+  assert.equal(git(primary, "status", "--porcelain", "--", ".sim/ledger.json"), "");
 
   const q2Stack = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q2", json: true })).text);
   const q3Stack = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q3", json: true })).text);
@@ -599,16 +619,25 @@ test("promote handles Git state: merge, conflicts, falsified/dismiss drop, share
   assert.equal(Boolean(finishContinue.isError), false, finishContinue.text);
   assert.ok(finishContinue.text.includes("Promoted Q1 -> Created P7: attempt 1 falsified (reverted)"));
   assert.ok(finishContinue.text.includes("remapped Q2, Q3"), finishContinue.text);
+  assert.ok(finishContinue.text.includes("git: committed .sim/ledger.json"), finishContinue.text);
 
   const q2Remapped = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q2", json: true })).text);
   const q3Remapped = JSON.parse((await executeSimTool("find", { cwd: primary, id: "Q3", json: true })).text);
   assert.equal(q2Remapped.base_commit, confBase);
   assert.equal(q3Remapped.base_commit, q2Remapped.tip_commit);
-  assert.equal(q3Remapped.tip_commit, git(primary, "rev-parse", "HEAD"));
+  assert.equal(q3Remapped.tip_commit, git(primary, "rev-parse", "HEAD~1"));
+  assert.equal(git(primary, "log", "-1", "--format=%s"), "sim: promote Q1 -> P7A1 (falsified)");
 
-  // Clean up Q2 and Q3
+  // Clean up Q2 and Q3, and verify archive + consolidate auto-commit .sim/ledger.json cleanly
   assert.equal(Boolean((await executeSimTool("promote", { cwd: primary, id: "Q2", observed: "ok", verdict: "fixed" })).isError), false);
   assert.equal(Boolean((await executeSimTool("promote", { cwd: primary, id: "Q3", observed: "ok", verdict: "fixed" })).isError), false);
+  const archRes = await executeSimTool("archive", { cwd: primary, id: "P1", archived: true });
+  assert.equal(Boolean(archRes.isError), false, archRes.text);
+  assert.ok(archRes.text.includes("git: committed .sim/ledger.json"));
+  const consRes = await executeSimTool("consolidate", { cwd: primary, sources: ["P2", "P3"], name: "Consolidated git tests" });
+  assert.equal(Boolean(consRes.isError), false, consRes.text);
+  assert.ok(consRes.text.includes("git: committed .sim/ledger.json"));
+  assert.equal(git(primary, "status", "--porcelain"), "");
 
   // 8. queue rejects merge commits inside base..tip with squash/rebase/cherry-pick instructions
   const wtMerge = path.join(base, "wt-merge-reject");

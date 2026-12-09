@@ -1,5 +1,8 @@
 import { SimError } from "../core/errors.js";
 
+export const ON_PUSHED_MODES = ["revert", "rewrite"] as const;
+export type OnPushedMode = (typeof ON_PUSHED_MODES)[number];
+
 export interface QueueGitProvenance {
   worktree?: string;
   branch?: string;
@@ -25,7 +28,7 @@ export interface PendingPromoteOverrides {
 }
 
 export interface PendingGitOp {
-  kind: "cherry-pick" | "rebase";
+  kind: "cherry-pick" | "rebase" | "revert";
   target_dir: string;
   head_before: string;
   base_commit?: string;
@@ -54,6 +57,8 @@ export interface PromoteGitActionOptions {
   provenance: QueueGitProvenance;
   /** `"land"` merges unmerged commits into primary; `"drop"` removes linked worktree/branch or removes commits via reset/rebase. */
   mode: "land" | "drop";
+  /** Explicit strategy when dropping commits already pushed to `@{upstream}`: `"revert"` (non-rewriting) or `"rewrite"` (reset/rebase). */
+  onPushed?: OnPushedMode;
   /** Other pending queue items (excluding this one) to avoid removing shared worktrees/branches and to remap commits after rebase. */
   otherPending: Array<{
     id: string;

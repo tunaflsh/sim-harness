@@ -14,4 +14,4 @@ export declare function resolveQueueGitProvenance(callingDir: string, explicit?:
     id: string;
     worktree?: string;
     tip_commit?: string;
-}>): QueueGitProvenance;
+}>, simRoot?: string): QueueGitProvenance;

@@ -523,11 +523,23 @@ test("CLI rejects unknown flags and strips unrecognized extra keys from .sim/con
   assert.equal("extra_unknown_key" in loaded, false);
   assertOk(runCliSync(p, ["summary"]));
 
-  // Re-running `sim init` rewrites config.json without extra unknown keys and supports --tools-ignore
-  assertOk(runCliSync(p, ["init", "--tools-ignore", "common_*", "--tools-ignore", "*.tmp"]));
+  // Re-running `sim init` rewrites config.json without extra unknown keys and supports --tools-ignore and --queue-rule
+  assertOk(
+    runCliSync(p, [
+      "init",
+      "--tools-ignore",
+      "common_*",
+      "--tools-ignore",
+      "*.tmp",
+      "--queue-rule",
+      "Queue failed tests and root causes via `queue` (`sim queue`).",
+    ]),
+  );
   const rewritten = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as Record<string, unknown>;
   assert.equal("extra_unknown_key" in rewritten, false);
   assert.deepEqual(rewritten.tools_ignore, ["common_*", "*.tmp"]);
+  assert.equal(rewritten.queue_rule, "Queue failed tests and root causes via `queue` (`sim queue`).");
+  assert.ok(blockOf(p).includes("2. Queue failed tests and root causes via `queue` (`sim queue`)."));
 });
 
 test("CLI init emits a non-fatal warning for undocumented tools and no warning when clean", (t) => {

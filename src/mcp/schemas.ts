@@ -1,4 +1,5 @@
 import { TOOL_GATE_MODES, VCS_MODES } from "../config.js";
+import { ON_PUSHED_MODES } from "../git/types.js";
 import { VERDICTS } from "../ledger/types.js";
 
 export const SIM_TOOL_NAMES = [
@@ -152,6 +153,11 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           description:
             "Optional tip commit hash or ref for the change range (defaults to current HEAD in Git repos and verified as a valid commit).",
         },
+        backfill: {
+          type: "boolean",
+          description:
+            "Mark as a historical or non-code backfill with no Git commit range (cannot be combined with base_commit or tip_commit).",
+        },
       },
       required: ["cwd", "what"],
     },
@@ -159,11 +165,8 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "promote",
     description:
-      "Coordinator (or solo agent) selector tool: accept or dismiss queued SIM attempts (Q#) and finalized tool skill drafts in .sim/skill-drafts/<stem>.md. " +
-      "Pass id (Q#) to promote a queued attempt into .sim/ledger.json (supplying or overriding observed/verdict as needed) or dismiss it with dismiss=true; " +
-      "by default (git=true), promotes cherry-pick unlanded base_commit..tip_commit commits onto primary and clean up unshared linked worktrees/branches, while dismiss or reverted=true drops unshared linked worktrees/branches or excises unpushed commits via git reset --hard / git rebase --onto (remapping later pending Q# commits). " +
-      "On cherry-pick or rebase conflict, Q# stays queued with conflict state; resolve conflicts, stage with git add, and call promote with continue=true to finish Git continuation, worktree cleanup, stacked Q# SHA remapping, and ledger update (pass git=false for ledger-only ops). " +
-      "Pass skills=true or skill=<stem> to validate and atomically publish drafts to <skills_dir>/<stem>/SKILL.md (or skill=<stem> with dismiss=true to delete a draft).",
+      "Coordinator (or solo agent) selector tool: accept or dismiss queued SIM attempts (id: Q#) or finalized tool skill drafts (skills / skill). " +
+      "Managing Q# entries deterministically handles Git state (landing or dropping recorded commits, and auto-committing .sim/ledger.json when vcs_mode is tracked).",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -176,12 +179,13 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         continue: {
           type: "boolean",
           description:
-            "For Q# entries: resume an in-progress cherry-pick or rebase conflict after resolving and staging files with git add (finishes git continue, worktree cleanup, stacked Q# SHA remapping, and ledger/queue update).",
+            "For Q# entries: resume an in-progress cherry-pick, rebase, or revert conflict after resolving and staging files with git add.",
         },
-        git: {
-          type: "boolean",
+        on_pushed: {
+          type: "string",
+          enum: [...ON_PUSHED_MODES],
           description:
-            "For Q# entries: manage Git state (default true — cherry-pick/cleanup on accept, drop worktree or excise commits via reset/rebase on dismiss/reverted=true; pass false for ledger-only ops such as historical backfill).",
+            "When dropping Q# commits already pushed to @{upstream}: 'revert' adds a non-rewriting revert commit, or 'rewrite' rewrites local history via reset/rebase (requires force-push).",
         },
         problem_id: { type: "string", description: "Override target problem ID (P#) when promoting a Q# entry." },
         name: { type: "string", description: "Override problem title when promoting a Q# entry." },
@@ -273,6 +277,11 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           type: "array",
           items: { type: "string" },
           description: 'Relative instruction file paths to sync the static pointer block into (default ["AGENTS.md"]).',
+        },
+        queue_rule: {
+          type: "string",
+          description:
+            "Custom text replacing SIM instruction 2 in synced instruction files (empty string resets to default).",
         },
         install_git_hook: {
           type: "boolean",

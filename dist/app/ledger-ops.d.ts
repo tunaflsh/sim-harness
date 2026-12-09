@@ -8,6 +8,7 @@ export interface ArchiveResult {
     problem: Problem;
     changed: boolean;
     state: "archived" | "unarchived";
+    gitNote: string | null;
 }
 export declare function executeArchive(options: ExecuteArchiveOptions): Promise<ArchiveResult>;
 export interface ExecuteConsolidateOptions {
@@ -20,5 +21,6 @@ export interface ConsolidateResult {
     created: Problem;
     sources: string[];
     summaryLine: string;
+    gitNote: string | null;
 }
 export declare function executeConsolidate(options: ExecuteConsolidateOptions): Promise<ConsolidateResult>;

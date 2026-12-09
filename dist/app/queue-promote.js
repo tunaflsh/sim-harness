@@ -1,6 +1,6 @@
 import { loadConfig, withProjectLock } from "../config.js";
 import { SimError } from "../core/errors.js";
-import { applyPromoteGitAction, continuePromoteGitAction } from "../git/promote.js";
+import { applyPromoteGitAction, commitLedgerIfTracked, continuePromoteGitAction } from "../git/promote.js";
 import { resolveQueueGitProvenance } from "../git/provenance.js";
 import { PromoteConflictError } from "../git/types.js";
 import { logAttempt } from "../ledger/ops.js";
@@ -14,8 +14,13 @@ export async function executeQueue(options) {
             const ledger = loadLedger(options.simRoot);
             resolveId(ledger, options.pid);
         }
+        if (options.backfill && (options.baseCommit !== undefined || options.tipCommit !== undefined)) {
+            throw new SimError("cannot combine 'backfill' with 'base_commit' or 'tip_commit'");
+        }
         const queue = loadQueue(options.simRoot);
-        const gitProv = resolveQueueGitProvenance(options.worktreeRoot, { baseCommit: options.baseCommit, tipCommit: options.tipCommit }, queue.items);
+        const gitProv = options.backfill
+            ? {}
+            : resolveQueueGitProvenance(options.worktreeRoot, { baseCommit: options.baseCommit, tipCommit: options.tipCommit }, queue.items, options.simRoot);
         const res = enqueueAttempt(queue, {
             pid: options.pid,
             name: options.name,
@@ -142,11 +147,13 @@ export async function executePromoteContinue(options) {
         saveLedger(options.simRoot, ledger);
         removeQueueItem(queue, canonicalQid);
         saveQueue(options.simRoot, queue);
+        const commitNote = commitLedgerIfTracked(options.simRoot, loadConfig(options.simRoot), `sim: promote ${item.id} -> ${res.problem.id}A${res.attempt.attempt} (${res.attempt.verdict})`);
+        const gitNotes = commitNote ? [...gitRes.notes, commitNote] : gitRes.notes;
         return {
             dismissed: false,
             qid: item.id,
             summaryLine: formatPromoteSuccess(item.id, res),
-            gitNotes: gitRes.notes,
+            gitNotes,
             warnings: res.warnings,
             logResult: res,
         };
@@ -154,22 +161,20 @@ export async function executePromoteContinue(options) {
 }
 export async function executePromoteDismiss(options) {
     const canonicalQid = canonicalQueueId(options.qid);
-    const useGit = options.useGit ?? true;
     return withProjectLock(options.simRoot, () => {
         const queue = loadQueue(options.simRoot);
         const item = getQueueItem(queue, canonicalQid);
         delete item.pending_git_op;
         let gitRes;
         try {
-            gitRes = useGit
-                ? applyPromoteGitAction({
-                    simRoot: options.simRoot,
-                    qid: item.id,
-                    provenance: item,
-                    mode: "drop",
-                    otherPending: queue.items.filter((x) => x.id !== item.id),
-                })
-                : { notes: [] };
+            gitRes = applyPromoteGitAction({
+                simRoot: options.simRoot,
+                qid: item.id,
+                provenance: item,
+                mode: "drop",
+                onPushed: options.onPushed,
+                otherPending: queue.items.filter((x) => x.id !== item.id),
+            });
         }
         catch (err) {
             if (err instanceof PromoteConflictError) {
@@ -192,7 +197,6 @@ export async function executePromoteDismiss(options) {
 }
 export async function executePromoteAccept(options) {
     const canonicalQid = canonicalQueueId(options.qid);
-    const useGit = options.useGit ?? true;
     const env = options.env ?? process.env;
     const explicitOverrides = options.overrides ?? {};
     const style = options.style ?? {};
@@ -200,19 +204,18 @@ export async function executePromoteAccept(options) {
         const queue = loadQueue(options.simRoot);
         const item = getQueueItem(queue, canonicalQid);
         delete item.pending_git_op;
-        const ledger = loadLedger(options.simRoot);
-        const res = logAttempt(ledger, buildLogInputFromQueueItem(item, explicitOverrides, env, style));
+        const logInput = buildLogInputFromQueueItem(item, explicitOverrides, env, style);
+        const dryRun = logAttempt(structuredClone(loadLedger(options.simRoot)), logInput);
         let gitRes;
         try {
-            gitRes = useGit
-                ? applyPromoteGitAction({
-                    simRoot: options.simRoot,
-                    qid: item.id,
-                    provenance: item,
-                    mode: res.attempt.reverted ? "drop" : "land",
-                    otherPending: queue.items.filter((x) => x.id !== item.id),
-                })
-                : { notes: [] };
+            gitRes = applyPromoteGitAction({
+                simRoot: options.simRoot,
+                qid: item.id,
+                provenance: item,
+                mode: dryRun.attempt.reverted ? "drop" : "land",
+                onPushed: options.onPushed,
+                otherPending: queue.items.filter((x) => x.id !== item.id),
+            });
         }
         catch (err) {
             if (err instanceof PromoteConflictError) {
@@ -226,14 +229,18 @@ export async function executePromoteAccept(options) {
             throw err;
         }
         applyQueueRemap(queue, gitRes.remappedCommits);
+        const ledger = loadLedger(options.simRoot);
+        const res = logAttempt(ledger, logInput);
         saveLedger(options.simRoot, ledger);
         removeQueueItem(queue, canonicalQid);
         saveQueue(options.simRoot, queue);
+        const commitNote = commitLedgerIfTracked(options.simRoot, loadConfig(options.simRoot), `sim: promote ${item.id} -> ${res.problem.id}A${res.attempt.attempt} (${res.attempt.verdict})`);
+        const gitNotes = commitNote ? [...gitRes.notes, commitNote] : gitRes.notes;
         return {
             dismissed: false,
             qid: item.id,
             summaryLine: formatPromoteSuccess(item.id, res),
-            gitNotes: gitRes.notes,
+            gitNotes,
             warnings: res.warnings,
             logResult: res,
         };

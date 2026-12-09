@@ -28,6 +28,7 @@ export const SUB_HELP = {
   --summary-budget-chars N    Char budget before switching to 1-line index (default: 16000)
   --vcs-mode MODE             tracked (default) | local (.git/info/exclude)
   --sync-target PATH          Repeatable; relative instruction file path (default: AGENTS.md)
+  --queue-rule TEXT           Custom text replacing SIM instruction 2 in synced files
   --install-git-hook          Idempotently insert staged pre-commit hook (chains POSIX shell hooks)
   -i, --interactive           Interactive setup prompts (requires a TTY)
   --force                     Reset config to defaults (+flags); ledger is kept
@@ -35,13 +36,14 @@ export const SUB_HELP = {
     queue: `Usage: sim queue (--id P# | --name "...") --what "..." [--predicted "..."]
                  [--observed "..."] [--verdict falsified|partial|fixed|regressed]
                  [--reopen] [--reverted | --no-reverted] [--files ...] [--evidence ...]
-                 [--tags ...] [--base-commit REV] [--tip-commit REV]
+                 [--tags ...] [--backfill | --base-commit REV --tip-commit REV]
                  [--harness NAME] [--model NAME] [--timestamp ISO]
 `,
-    promote: `Usage: sim promote <Q#> [--dismiss] [--continue] [--no-git] [--observed "..."] [--verdict V]
-                   [--problem-id P# | --name "..."] [--what "..."] [--predicted "..."]
-                   [--reopen] [--reverted | --no-reverted] [--files ...] [--evidence ...]
-                   [--tags ...] [--harness NAME] [--model NAME] [--timestamp ISO]
+    promote: `Usage: sim promote <Q#> [--dismiss] [--continue] [--on-pushed revert|rewrite]
+                   [--observed "..."] [--verdict V] [--problem-id P# | --name "..."]
+                   [--what "..."] [--predicted "..."] [--reopen] [--reverted | --no-reverted]
+                   [--files ...] [--evidence ...] [--tags ...]
+                   [--harness NAME] [--model NAME] [--timestamp ISO]
        sim promote --skills [--strict] [--json]
        sim promote --skill <stem> [--dismiss] [--strict] [--json]
 `,

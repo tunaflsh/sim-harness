@@ -8,6 +8,7 @@ export interface InitPatch {
     summaryBudgetChars?: number;
     vcsMode?: VcsMode;
     syncTargets?: string[];
+    queueRule?: string;
 }
 export interface ExecuteInitOptions {
     root: string;

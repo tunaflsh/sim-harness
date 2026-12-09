@@ -30,6 +30,8 @@ export function applyInitPatch(base, patch = {}) {
         cfg.vcs_mode = patch.vcsMode;
     if (patch.syncTargets !== undefined)
         cfg.sync_targets = [...patch.syncTargets];
+    if (patch.queueRule !== undefined)
+        cfg.queue_rule = patch.queueRule;
     return cfg;
 }
 export async function executeInit(options) {

@@ -22,6 +22,7 @@ export const DEFAULT_CONFIG = {
     summary_budget_chars: 16000,
     vcs_mode: "tracked",
     sync_targets: DEFAULT_SYNC_TARGETS,
+    queue_rule: "",
 };
 export function simDir(root) {
     return path.join(root, SIM_DIR);
@@ -168,6 +169,9 @@ export function validateConfig(cfg) {
         seen.add(key);
         normTargets.push(key);
     }
+    if (typeof raw.queue_rule !== "string") {
+        throw new SimError("config.queue_rule must be a string");
+    }
     return {
         version,
         project: raw.project,
@@ -178,6 +182,7 @@ export function validateConfig(cfg) {
         summary_budget_chars: budget,
         vcs_mode: raw.vcs_mode,
         sync_targets: normTargets,
+        queue_rule: raw.queue_rule.trim(),
     };
 }
 export function loadConfig(root) {

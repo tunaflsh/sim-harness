@@ -64,6 +64,10 @@ test("root package.json has zero runtime deps, sim bin, mcp_config.json in files
 
   const files = pkg.files as string[] | undefined;
   assert.ok(Array.isArray(files) && files.includes("mcp_config.json"), 'package.json "files" must include mcp_config.json');
+  assert.ok(Array.isArray(files) && files.includes("rules"), 'package.json "files" must include rules');
+  const rulePath = path.join(REPO, "rules", "subagents.md");
+  assert.ok(fs.existsSync(rulePath), "rules/subagents.md must exist");
+  assert.match(fs.readFileSync(rulePath, "utf8"), /trigger:\s*model_decision/);
 
   const dsh = pkg.dsh as { bundle?: { patch?: string }; skills?: unknown } | undefined;
   assert.equal(dsh?.bundle?.patch, "./cordis.patch.yml");
@@ -275,7 +279,7 @@ test("Cordis/DSH apply() registers SkillProvider and 8 native sim_* tools withou
   apply(undefined); // safe no-op
 });
 
-test("agy plugin validate . passes with zero errors (skills 1, mcpServers 1)", (t) => {
+test("agy plugin validate . passes with zero errors (skills 1, rules 1, mcpServers 1)", (t) => {
   const probe = spawnSync("agy", ["--version"], { encoding: "utf8" });
   if (probe.error || probe.status !== 0) {
     t.skip("agy CLI not installed");
@@ -287,7 +291,8 @@ test("agy plugin validate . passes with zero errors (skills 1, mcpServers 1)", (
     timeout: 15_000,
   });
   assert.equal(res.status, 0, `agy plugin validate failed:\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
-  const parsed = JSON.parse(res.stdout) as { components?: { skills?: number; mcpServers?: number } };
+  const parsed = JSON.parse(res.stdout) as { components?: { skills?: number; rules?: number; mcpServers?: number } };
   assert.equal(parsed.components?.skills, 1);
+  assert.equal(parsed.components?.rules, 1);
   assert.equal(parsed.components?.mcpServers, 1);
 });
