@@ -20,16 +20,16 @@ export const EXPANDED_HEADING = "### Recorded Problems";
 export const INDEX_HEADING = "### Recorded Problems (index)";
 
 export const PULL_RULE = "1. Call `summary` (`sim summary`) at task start and after compaction.";
+export const DEFAULT_QUEUE_RULE = "Queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`).";
 
 export const SUMMARY_RULES = [
   "How to use these entries:",
   "1. Treat entries as prior experience, not rigid rules.",
-  "2. Check an entry's context via `find` (`id`) for files, evidence, harness, and model before relying on or overriding it.",
+  "2. Check an entry's context via `find` (`id`) for files, evidence, harness, and model—and verify they still hold after major refactors or environment changes—before relying on or overriding it.",
   "3. Start from an existing problem when it explains the current failure; open a new problem only when existing entries do not.",
   "4. Revisit a `falsified` attempt only when new evidence or changed code or context justifies it.",
   "5. Revise, replace, or override a `fixed` change when new evidence warrants it, and record the new outcome.",
-  "6. Weight entries more heavily when code and conditions still match, and less after major refactors or environment changes.",
-  "7. Consolidate entries via `consolidate` only when they share a verified root cause or an entry's framing has drifted—not into broad categories; archive standalone entries via `archive` only when obsolete or no longer applicable, not merely because they are `fixed`.",
+  "6. Consolidate entries via `consolidate` only when they share a verified root cause or an entry's framing has drifted—not into broad categories; archive standalone entries via `archive` only when obsolete or no longer applicable, not merely because they are `fixed`.",
 ];
 
 export function verdictCounts(problem: Problem): string {
@@ -94,12 +94,12 @@ export function renderIndex(problem: Problem): string {
   return `- **${problem.id}** [${headerBracket(problem)}]: ${brief(problem.name, BRIEFING_FIELD_LIMIT)}${supersedesSuffix(problem)} -> \`sim find --id ${problem.id}\``;
 }
 
-function formatQueueRule(cfg: SimConfig, fallback: string): string {
+function formatQueueRule(cfg: SimConfig): string {
   const custom = oneLine(cfg.queue_rule ?? "")
     .replace(/^2\.\s+/, "")
     .replace(/<!--/g, "&lt;!--")
     .replace(/-->/g, "--&gt;");
-  return `2. ${custom || fallback}`;
+  return `2. ${custom || DEFAULT_QUEUE_RULE}`;
 }
 
 function buildPointerRules(cfg: SimConfig): string[] {
@@ -108,17 +108,14 @@ function buildPointerRules(cfg: SimConfig): string[] {
     const sd = brief(cfg.skills_dir || ".agents/skills", 200);
     return [
       PULL_RULE,
-      formatQueueRule(
-        cfg,
-        "Queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`), and draft new or updated tool skills in `.sim/skill-drafts/<stem>.md` (matching the script filename stem or tool dir name, with `name` and `description` frontmatter).",
-      ),
-      `3. Check available skills and \`${td}/\` before writing a helper script.`,
+      formatQueueRule(cfg),
+      `3. Check available skills and \`${td}/\` before writing a helper script, and draft new or updated tool skills in \`.sim/skill-drafts/<stem>.md\` (matching the script filename stem or tool dir name, with \`name\` and \`description\` frontmatter).`,
       `4. Workers do not edit \`${sd}/\` or run \`promote\`, \`archive\`, or \`consolidate\`; the coordinator (or solo agent) reviews pending entries via \`summary\` (\`include_queue: true\`), accepts or dismisses queued entries via \`promote\` (\`sim promote\`), and promotes finalized skill drafts before committing tool scripts.`,
     ];
   }
   return [
     PULL_RULE,
-    formatQueueRule(cfg, "Queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`)."),
+    formatQueueRule(cfg),
     "3. Workers do not run `promote`, `archive`, or `consolidate`; the coordinator (or solo agent) reviews pending entries via `summary` (`include_queue: true`) and accepts or dismisses queued entries via `promote` (`sim promote`).",
   ];
 }

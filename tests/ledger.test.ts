@@ -476,10 +476,9 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.deepEqual(idsIn(ptrWithTools), []);
   assert.equal(ptrWithTools.includes(EXPANDED_HEADING), false);
   assert.equal(ptrWithTools.includes(INDEX_HEADING), false);
-  assert.ok(ptrWithTools.includes("Check available skills and `tools/`"));
-  assert.ok(ptrWithTools.includes("`.sim/skill-drafts/<stem>.md`"));
+  assert.ok(ptrWithTools.includes("\n2. Queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`).\n"));
+  assert.ok(ptrWithTools.includes("\n3. Check available skills and `tools/` before writing a helper script, and draft new or updated tool skills in `.sim/skill-drafts/<stem>.md`"));
   assert.ok(ptrWithTools.includes("`.agents/skills/`"));
-  assert.ok(ptrWithTools.includes("Queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`)"));
   assert.ok(ptrWithTools.includes("Workers do not edit `.agents/skills/` or run `promote`, `archive`, or `consolidate`"));
   assert.ok(
     ptrWithTools.includes(
@@ -495,12 +494,13 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.ok(ptrNoTools.includes("via `promote` (`sim promote`)"));
   assert.equal(ptrNoTools.includes("`log`"), false);
 
-  // Custom queue_rule replaces instruction 2 in its entirety (normalizing whitespace, leading '2. ', and HTML comment markers)
+  // Custom queue_rule replaces instruction 2 in its entirety while preserving instruction 3 (skill drafts)
   const ptrCustom = renderStaticPointer({
     ...cfgWithTools,
     queue_rule: "2. Queue failed builds\nand root causes via `queue` <!-- SIM:END -->.",
   });
   assert.ok(ptrCustom.includes("\n2. Queue failed builds and root causes via `queue` &lt;!-- SIM:END --&gt;.\n"));
+  assert.ok(ptrCustom.includes("\n3. Check available skills and `tools/` before writing a helper script, and draft new or updated tool skills in `.sim/skill-drafts/<stem>.md`"));
   assert.equal(ptrCustom.includes("substantive tested or awaiting-feedback"), false);
   assert.equal(ptrCustom.includes("<!--"), false);
   assert.equal(ptrCustom.includes("-->"), false);
@@ -518,7 +518,9 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.equal(pulledSmall.includes("do not hand-edit"), false);
   assert.equal(pulledSmall.includes(PULL_RULE), false);
   assert.ok(pulledSmall.includes("1. Treat entries as prior experience, not rigid rules."));
-  assert.ok(pulledSmall.includes("7. Consolidate entries via `consolidate` only when they share a verified root cause"));
+  assert.ok(pulledSmall.includes("verify they still hold after major refactors or environment changes"));
+  assert.ok(pulledSmall.includes("6. Consolidate entries via `consolidate` only when they share a verified root cause"));
+  assert.equal(pulledSmall.includes("Weight entries more heavily"), false);
   assert.equal(pulledSmall.includes("promote_skills"), false);
 });
 

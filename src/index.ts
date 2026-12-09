@@ -61,6 +61,7 @@ export {
 } from "./ledger/ops.js";
 export {
   BRIEFING_TITLE,
+  DEFAULT_QUEUE_RULE,
   EXPANDED_HEADING,
   headerBracket,
   INDEX_HEADING,

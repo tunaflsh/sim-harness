@@ -5,6 +5,7 @@ export declare const SUMMARY_TITLE = "## SIM Memory Briefing";
 export declare const EXPANDED_HEADING = "### Recorded Problems";
 export declare const INDEX_HEADING = "### Recorded Problems (index)";
 export declare const PULL_RULE = "1. Call `summary` (`sim summary`) at task start and after compaction.";
+export declare const DEFAULT_QUEUE_RULE = "Queue substantive tested or awaiting-feedback attempts via `queue` (`sim queue`).";
 export declare const SUMMARY_RULES: string[];
 export declare function verdictCounts(problem: Problem): string;
 export declare function headerBracket(problem: Problem): string;

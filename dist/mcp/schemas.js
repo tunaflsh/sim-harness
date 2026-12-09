@@ -1,5 +1,6 @@
 import { TOOL_GATE_MODES, VCS_MODES } from "../config.js";
 import { ON_PUSHED_MODES } from "../git/types.js";
+import { DEFAULT_QUEUE_RULE } from "../ledger/render.js";
 import { VERDICTS } from "../ledger/types.js";
 export const SIM_TOOL_NAMES = [
     "summary",
@@ -247,7 +248,7 @@ export const SIM_TOOL_DEFINITIONS = [
                 },
                 queue_rule: {
                     type: "string",
-                    description: "Custom text replacing SIM instruction 2 in synced instruction files (empty string resets to default).",
+                    description: `Custom text replacing SIM instruction 2 in synced instruction files (default: "${DEFAULT_QUEUE_RULE}"; pass "" to reset).`,
                 },
                 install_git_hook: {
                     type: "boolean",

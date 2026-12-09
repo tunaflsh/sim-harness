@@ -30,7 +30,7 @@ export const SUB_HELP: Record<string, string> = {
   --summary-budget-chars N    Char budget before switching to 1-line index (default: 16000)
   --vcs-mode MODE             tracked (default) | local (.git/info/exclude)
   --sync-target PATH          Repeatable; relative instruction file path (default: AGENTS.md)
-  --queue-rule TEXT           Custom text replacing SIM instruction 2 in synced files
+  --queue-rule TEXT           Replace SIM instruction 2 (default: "Queue substantive tested or awaiting-feedback attempts via \`queue\` (\`sim queue\`).")
   --install-git-hook          Idempotently insert staged pre-commit hook (chains POSIX shell hooks)
   -i, --interactive           Interactive setup prompts (requires a TTY)
   --force                     Reset config to defaults (+flags); ledger is kept
