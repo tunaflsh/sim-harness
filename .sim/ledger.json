@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 7,
+  "next_id": 8,
   "problems": [
     {
       "id": "P1",
@@ -223,6 +223,29 @@
             "dist/mcp/schemas.js"
           ],
           "timestamp": "2026-12-09T09:39:53Z"
+        }
+      ]
+    },
+    {
+      "id": "P7",
+      "name": "sim-selector subagent lacks run_command and cannot run unsandboxed eval_cmd in Antigravity",
+      "tags": [
+        "antigravity",
+        "subagents",
+        "sim-selector"
+      ],
+      "updated_at": "2026-12-09T10:03:24Z",
+      "attempts": [
+        {
+          "attempt": 1,
+          "what": "Added explicit tools: [read_file, run_command] and changed commandExecutionPolicy from sandbox to auto in agents/sim-selector.md after observing that omitting tools stripped run_command completely and sandbox blocked host/network eval_cmd runs.",
+          "predicted": "Adding tools: [read_file, run_command] and commandExecutionPolicy: auto in agents/sim-selector.md grants shell execution for git diff and host/network eval_cmd while keeping code files read-only and preserving inheritMcp/send_message.",
+          "observed": "Tailored live agy E2E ($0.0369, 37.3k prompt tok, 20.8s) verified sim-selector ran git diff and an outside-sandbox eval_cmd across both worktrees without write tools, promoted the passing winner, marked the loser falsified, and cleaned up; 72/72 tests pass.",
+          "verdict": "fixed",
+          "files": [
+            "agents/sim-selector.md"
+          ],
+          "timestamp": "2026-12-09T10:03:24Z"
         }
       ]
     }
