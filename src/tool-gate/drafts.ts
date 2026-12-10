@@ -162,7 +162,7 @@ export function checkTools(root: string, cfg?: SimConfig, options: CheckToolsOpt
     }
   }
 
-  const remainingDrafts = staged ? new Map<string, string>() : listDraftFiles(root);
+  const remainingDrafts = listDraftFiles(root);
   const discoveredNames = new Set<string>();
   for (const { name, relPath } of discovered) {
     discoveredNames.add(name);

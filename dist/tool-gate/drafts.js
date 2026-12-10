@@ -129,7 +129,7 @@ export function checkTools(root, cfg, options = {}) {
             }
         }
     }
-    const remainingDrafts = staged ? new Map() : listDraftFiles(root);
+    const remainingDrafts = listDraftFiles(root);
     const discoveredNames = new Set();
     for (const { name, relPath } of discovered) {
         discoveredNames.add(name);

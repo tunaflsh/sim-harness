@@ -201,6 +201,34 @@ test("check-tools --staged ignores unstaged WIP tools and checks only staged too
     ["new-tool"],
   );
 
+  // Ready draft for a staged tool surfaces in --staged output while unrelated standalone drafts stay hidden
+  const draftsDir = path.join(dir, SKILL_DRAFTS_DIR);
+  fs.mkdirSync(draftsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(draftsDir, "new-tool.md"),
+    "---\nname: new-tool\ndescription: Documented staged tool\n---\n",
+    "utf8",
+  );
+  fs.writeFileSync(
+    path.join(draftsDir, "unrelated-standalone.md"),
+    "---\nname: unrelated-standalone\ndescription: Standalone workflow skill\n---\n",
+    "utf8",
+  );
+  const stagedWithDraft = runCliSync(dir, ["check-tools", "--staged", "--strict"]);
+  assert.equal(stagedWithDraft.status, 1);
+  assert.ok(stagedWithDraft.stdout.includes("draft ready: .sim/skill-drafts/new-tool.md"));
+  assert.equal(stagedWithDraft.stdout.includes("unrelated-standalone"), false);
+  const stagedWithDraftJson = JSON.parse(
+    runCliSync(dir, ["check-tools", "--staged", "--strict", "--json"]).stdout,
+  ) as ToolReportDict;
+  assert.deepEqual(stagedWithDraftJson.tools[0].draft, {
+    path: ".sim/skill-drafts/new-tool.md",
+    ok: true,
+    problem: "",
+  });
+  assert.deepEqual(stagedWithDraftJson.standalone_drafts, []);
+  fs.rmSync(draftsDir, { recursive: true, force: true });
+
   // Add SKILL.md for new-tool -> --staged passes even though wip-scratch.py is still undocumented!
   makeSkill(dir, "new-tool", "Documented staged tool");
   const stagedPass = assertOk(runCliSync(dir, ["check-tools", "--staged", "--strict"]));
