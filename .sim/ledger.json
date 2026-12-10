@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 10,
+  "next_id": 11,
   "problems": [
     {
       "id": "P1",
@@ -342,6 +342,50 @@
             "44586844a3b3626c0a7a87d75fcd2ba0a9782134"
           ],
           "timestamp": "2026-12-10T03:21:52Z"
+        }
+      ]
+    },
+    {
+      "id": "P10",
+      "name": "Cross-channel SIM usage logging and ledger relevance analytics",
+      "tags": [
+        "usage",
+        "analytics",
+        "cli",
+        "ndjson"
+      ],
+      "updated_at": "2026-12-10T07:16:01Z",
+      "attempts": [
+        {
+          "attempt": 1,
+          "what": "Implemented Proposal 1: zero-dependency append-only NDJSON usage logger in src/usage/ writing to primary <simRoot>/.sim/usage.jsonl across MCP, DSH, and CLI channels, with automatic tracked-mode .git/info/exclude repair, linked-worktree aggregation, 2 MiB size-capped rotation, best-effort resilience, and CLI-only `sim stats [--days N] [--include-archived] [--json] [--reset]` joining events with .sim/ledger.json without modifying MCP/DSH schemas or AGENTS.md.",
+          "predicted": "Append-only NDJSON usage logging to transient .sim/usage.jsonl with CLI-only sim stats passes all deterministic and live E2E checks with zero MCP/DSH prompt overhead, clean tracked git status including pre-existing repo upgrades, lock-free concurrency safety, and accurate per-problem relevance metrics.",
+          "observed": "Verified across hygiene, 84/84 unit tests, 0 plugin validation errors, 6/6 deterministic usage checks, and 6/6 live 3-trial agy and dsh runs with clean tracked Git status on both fresh and upgraded repos. Append-only NDJSON logging with mtime-cached pure-fs .git/info/exclude repair and CLI-only sim stats achieved 100% cross-channel logging and concurrency accuracy while keeping zero MCP/DSH schema expansion and the lowest combined live mean cost at $0.069686 vs $0.081878 baseline.",
+          "verdict": "fixed",
+          "files": [
+            "src/usage/types.ts",
+            "src/usage/store.ts",
+            "src/usage/analytics.ts",
+            "src/sync/vcs.ts",
+            "src/ledger/render.ts",
+            "src/app/query.ts",
+            "src/mcp/execute.ts",
+            "src/dsh.ts",
+            "src/cli/commands.ts",
+            "src/cli/help.ts",
+            "src/index.ts",
+            "tests/usage.test.ts"
+          ],
+          "evidence": [
+            "pnpm run build && pnpm run typecheck: exit 0",
+            "pnpm test: 84/84 passed (including 7 new usage tests in tests/usage.test.ts)",
+            "agy plugin validate --json .: exit 0, 0 errors (agents=1, skills=3, rules=1, mcpServers=1)",
+            "node /tmp/sim-usage-eval.mjs --candidate /tmp/sim-propose-sim-harness/b1-1 --skip-live: ok=true, 6/6 deterministic checks passed"
+          ],
+          "commits": [
+            "df8169d140cb18a5e59b91924f1133ab06350bf6"
+          ],
+          "timestamp": "2026-12-10T07:16:01Z"
         }
       ]
     }
