@@ -9,7 +9,7 @@ Use `tools/e2e-run.mjs` to run reproducible mock E2E prompts against `agy`, `dsh
 
 ## Common Usage
 
-Run both `agy` and `dsh` against a candidate worktree (remember to run `pnpm run build` in the candidate first):
+Run both `agy` and `dsh` against a candidate worktree after building `dist/` with `pnpm run build`:
 
 ```bash
 tools/e2e-run.mjs \
@@ -20,21 +20,21 @@ tools/e2e-run.mjs \
   --expect-regex "DONE"
 ```
 
-Compare `dsh` baseline (without `sim-harness`) vs candidate in JSON:
+Compare a clean zero-plugin baseline against a candidate in JSON:
 
 ```bash
-tools/e2e-run.mjs --harness dsh --no-plugin --prompt "Reply with OK only." --json
-tools/e2e-run.mjs --harness dsh --plugin-dir . --prompt "Reply with OK only." --json
+tools/e2e-run.mjs --harness both --no-plugin --prompt "Reply with OK only." --json
+tools/e2e-run.mjs --harness both --plugin-dir . --prompt "Reply with OK only." --json
 ```
 
 ## Key Options
 - `--harness agy|dsh|both` (default: `both`): Which harness(es) to execute.
 - `--prompt TEXT` / `--prompt-file PATH`: Prompt to send.
-- `--workspace DIR`: Existing mock repo or workspace; defaults to a fresh temp dir deleted on exit (`--keep-workspace` retains it).
+- `--workspace DIR`: Existing mock repo or workspace; defaults to a fresh temp dir deleted on exit unless `--keep-workspace` is passed.
 - `--plugin-dir DIR`: Candidate `sim-harness` worktree to stage (default: this repo).
-  - For `agy`: copies the built plugin bundle into `<workspace>/.agents/plugins/sim-harness/` (overriding global `~/.gemini/config/plugins/sim-harness/` cleanly without touching global config) and restores `<workspace>` on exit.
+  - For `agy`: provisions an isolated temporary `HOME` containing only `<tmpHome>/.gemini/config/plugins/sim-harness/` so the candidate's MCP server, skills, agent, and rules load without colliding with global `~/.gemini/config/plugins/sim-harness/` or modifying `<workspace>`. Authentication continues via the OS Secret Service keyring over D-Bus.
   - For `dsh`: passes a temporary `--patch` YAML pointing at `<plugin-dir>/dist/index.js`.
-- `--no-plugin`: Skip staging the candidate plugin (clean baseline on `dsh`; note global plugins remain active on `agy`).
+- `--no-plugin`: Run a clean zero-plugin baseline on both `agy` (empty isolated `HOME` plugins dir) and `dsh` (no `--patch`).
 - `--agy-model SLUG` (default: `gemini-4-hydrogen-medium`) / `--dsh-model NAME` (default: `deepseek-flash`): Pin models for apples-to-apples comparisons.
 - `--deepseek-window auto|peak|offpeak` (default: `auto` from UTC clock) & `--price MODEL=in,cacheRead,out[,cacheWrite]`: Override USD/1M rate card.
 - `--allow-tools`: Pass `--dangerously-skip-permissions` (`agy`) and `--approval-policy never` (`dsh`).

@@ -2,8 +2,8 @@
 /**
  * Reproducible mock E2E runner for sim-harness proposals across `agy` and `dsh`.
  *
- * Isolates a candidate plugin worktree per run (staging into
- * `<workspace>/.agents/plugins/sim-harness/` for `agy` and a temporary
+ * Isolates a candidate plugin worktree per run (an isolated temporary `HOME`
+ * with `.gemini/config/plugins/sim-harness/` for `agy` and a temporary
  * `--patch` overlay for `dsh`), parses exact token usage, and estimates USD
  * API cost from an explicit rate card.
  */
@@ -67,7 +67,7 @@ Options:
   --prompt-file PATH   Read prompt text from file
   --workspace DIR      Target workspace/mock repo (default: isolated temp dir)
   --plugin-dir DIR     Candidate sim-harness worktree/repo (default: this repo)
-  --no-plugin          Skip candidate plugin staging (clean baseline on dsh)
+  --no-plugin          Skip candidate plugin staging (clean zero-plugin baseline on agy & dsh)
   --agy-model SLUG     Model for agy (default: ${DEFAULT_AGY_MODEL}; 'default' = account default)
   --dsh-model NAME     Model for dsh headless (default: ${DEFAULT_DSH_MODEL})
   --deepseek-window W  auto | peak | offpeak (default: auto from UTC clock)
@@ -290,54 +290,43 @@ export function buildDshPatchYaml(options = {}) {
 }
 
 /**
- * Copy the candidate plugin payload into `<workspace>/.agents/plugins/sim-harness/`
- * so `agy` overrides any global plugin without modifying `~/.gemini/config/`.
- * Returns a `cleanup()` callback that restores `<workspace>` to its exact prior state.
+ * Provision an isolated temporary `HOME` containing only the candidate plugin
+ * under `<tmpHome>/.gemini/config/plugins/sim-harness/` (or no plugins when
+ * `pluginDir` is null). Avoids global `sim-harness_mcp` name collisions while
+ * keeping `<workspace>` and the user's real `~/.gemini/config/` untouched.
  */
-export function stageAgyPlugin(workspaceDir, pluginDir) {
-  const resolvedPlugin = path.resolve(pluginDir);
-  const manifestPath = path.join(resolvedPlugin, "plugin.json");
-  const mcpEntryPath = path.join(resolvedPlugin, "dist", "mcp.js");
-  if (!fs.existsSync(manifestPath)) {
-    throw new Error(`Candidate plugin.json not found in ${resolvedPlugin}`);
-  }
-  if (!fs.existsSync(mcpEntryPath)) {
-    throw new Error(`Candidate dist/mcp.js not found in ${resolvedPlugin} (run 'pnpm run build' first)`);
-  }
+export function createIsolatedAgyHome(pluginDir) {
+  const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), "sim-e2e-home-"));
+  const pluginsDir = path.join(homeDir, ".gemini", "config", "plugins");
+  fs.mkdirSync(pluginsDir, { recursive: true });
 
-  const agentsDir = path.join(workspaceDir, ".agents");
-  const pluginsDir = path.join(agentsDir, "plugins");
-  const targetDir = path.join(pluginsDir, "sim-harness");
-  const hadAgentsDir = fs.existsSync(agentsDir);
-  const hadPluginsDir = fs.existsSync(pluginsDir);
-  let backupDir = null;
-
-  if (fs.existsSync(targetDir)) {
-    backupDir = fs.mkdtempSync(path.join(os.tmpdir(), "sim-e2e-backup-"));
-    fs.cpSync(targetDir, path.join(backupDir, "sim-harness"), { recursive: true });
-    fs.rmSync(targetDir, { recursive: true, force: true });
-  }
-
-  fs.mkdirSync(targetDir, { recursive: true });
-  for (const item of PLUGIN_PAYLOAD_ITEMS) {
-    const src = path.join(resolvedPlugin, item);
-    if (!fs.existsSync(src)) continue;
-    fs.cpSync(src, path.join(targetDir, item), { recursive: true });
-  }
-
-  return () => {
-    fs.rmSync(targetDir, { recursive: true, force: true });
-    if (backupDir) {
-      fs.cpSync(path.join(backupDir, "sim-harness"), targetDir, { recursive: true });
-      fs.rmSync(backupDir, { recursive: true, force: true });
-      return;
+  if (pluginDir) {
+    const resolvedPlugin = path.resolve(pluginDir);
+    const manifestPath = path.join(resolvedPlugin, "plugin.json");
+    const mcpEntryPath = path.join(resolvedPlugin, "dist", "mcp.js");
+    if (!fs.existsSync(manifestPath)) {
+      fs.rmSync(homeDir, { recursive: true, force: true });
+      throw new Error(`Candidate plugin.json not found in ${resolvedPlugin}`);
     }
-    if (!hadPluginsDir && fs.existsSync(pluginsDir) && fs.readdirSync(pluginsDir).length === 0) {
-      fs.rmdirSync(pluginsDir);
+    if (!fs.existsSync(mcpEntryPath)) {
+      fs.rmSync(homeDir, { recursive: true, force: true });
+      throw new Error(`Candidate dist/mcp.js not found in ${resolvedPlugin} (run 'pnpm run build' first)`);
     }
-    if (!hadAgentsDir && fs.existsSync(agentsDir) && fs.readdirSync(agentsDir).length === 0) {
-      fs.rmdirSync(agentsDir);
+
+    const targetDir = path.join(pluginsDir, "sim-harness");
+    fs.mkdirSync(targetDir, { recursive: true });
+    for (const item of PLUGIN_PAYLOAD_ITEMS) {
+      const src = path.join(resolvedPlugin, item);
+      if (!fs.existsSync(src)) continue;
+      fs.cpSync(src, path.join(targetDir, item), { recursive: true });
     }
+  }
+
+  return {
+    homeDir,
+    cleanup: () => {
+      fs.rmSync(homeDir, { recursive: true, force: true });
+    },
   };
 }
 
@@ -431,15 +420,9 @@ export function parseCliArgs(argv) {
 }
 
 function runAgy(workspaceDir, opts) {
-  let cleanupPlugin = null;
+  const isolated = createIsolatedAgyHome(opts.noPlugin ? null : opts.pluginDir);
   const notes = [];
   try {
-    if (!opts.noPlugin) {
-      cleanupPlugin = stageAgyPlugin(workspaceDir, opts.pluginDir);
-    } else {
-      notes.push("no-plugin mode on agy does not disable globally enabled plugins in ~/.gemini/config/");
-    }
-
     const args = ["-p", opts.prompt, "--output-format", "json", "--print-timeout", `${opts.timeoutSec}s`];
     if (opts.agyModel && opts.agyModel !== "default") {
       args.push("--model", opts.agyModel);
@@ -452,6 +435,7 @@ function runAgy(workspaceDir, opts) {
     const res = spawnSync("agy", args, {
       cwd: workspaceDir,
       encoding: "utf8",
+      env: { ...process.env, HOME: isolated.homeDir },
       timeout: (opts.timeoutSec + 15) * 1000,
     });
     const elapsed = (Date.now() - t0) / 1000;
@@ -482,7 +466,7 @@ function runAgy(workspaceDir, opts) {
       notes,
     };
   } finally {
-    if (cleanupPlugin) cleanupPlugin();
+    isolated.cleanup();
   }
 }
 

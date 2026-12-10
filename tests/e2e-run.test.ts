@@ -4,8 +4,6 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { makeTempDir, rmDir } from "./helpers.js";
-
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const E2E_RUN_URL = pathToFileURL(path.join(REPO_ROOT, "tools", "e2e-run.mjs")).href;
 
@@ -148,25 +146,27 @@ test("e2e-run resolves DeepSeek peak/off-peak windows, Gemini/Claude families, o
   );
 });
 
-test("e2e-run stages and cleans up agy plugin payload and builds dsh patch YAML cleanly", async (t) => {
+test("e2e-run provisions and cleans up isolated agy HOME and builds dsh patch YAML cleanly", async () => {
   const mod = await loadTool();
-  const stageAgyPlugin = mod.stageAgyPlugin as (ws: string, pluginDir: string) => () => void;
+  const createIsolatedAgyHome = mod.createIsolatedAgyHome as (
+    pluginDir: string | null,
+  ) => { homeDir: string; cleanup: () => void };
   const buildDshPatchYaml = mod.buildDshPatchYaml as (opts: Record<string, unknown>) => string;
   const parseCliArgs = mod.parseCliArgs as (argv: string[]) => Record<string, unknown>;
 
-  const ws = makeTempDir();
-  t.after(() => rmDir(ws));
-
-  const cleanup = stageAgyPlugin(ws, REPO_ROOT);
-  const stagedRoot = path.join(ws, ".agents", "plugins", "sim-harness");
+  const staged = createIsolatedAgyHome(REPO_ROOT);
+  const stagedRoot = path.join(staged.homeDir, ".gemini", "config", "plugins", "sim-harness");
   assert.ok(fs.existsSync(path.join(stagedRoot, "plugin.json")));
   assert.ok(fs.existsSync(path.join(stagedRoot, "mcp_config.json")));
   assert.ok(fs.existsSync(path.join(stagedRoot, "dist", "mcp.js")));
   assert.ok(fs.existsSync(path.join(stagedRoot, "skills", "sim", "SKILL.md")));
+  staged.cleanup();
+  assert.equal(fs.existsSync(staged.homeDir), false);
 
-  // Cleanup removes staged directory and empty .agents/ hierarchy completely
-  cleanup();
-  assert.equal(fs.existsSync(path.join(ws, ".agents")), false);
+  const empty = createIsolatedAgyHome(null);
+  assert.deepEqual(fs.readdirSync(path.join(empty.homeDir, ".gemini", "config", "plugins")), []);
+  empty.cleanup();
+  assert.equal(fs.existsSync(empty.homeDir), false);
 
   // DSH patch YAML
   const patch = buildDshPatchYaml({ pluginDir: REPO_ROOT, dshModel: "deepseek-v4-pro" });
