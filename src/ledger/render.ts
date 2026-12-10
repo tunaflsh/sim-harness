@@ -146,18 +146,26 @@ function negTs(ts: string): number {
   return Number.isNaN(ms) ? 0 : -ms;
 }
 
+export interface RenderedSummary {
+  text: string;
+  mode: "expanded" | "index" | "empty";
+  chars: number;
+  budget: number;
+  shownIds: string[];
+}
+
 /**
- * Agent-first pulled briefing of non-archived evaluated problems.
+ * Agent-first pulled briefing of non-archived evaluated problems with render metadata.
  * Optional `tags` filters to problems carrying all requested tags (case-insensitive).
  * Sorted deterministically by `updated_at` descending, then `idNum` descending.
  * Renders all visible problems in full if within `budget`; otherwise renders all
  * visible problems as 1-line index entries with a brief note.
  */
-export function renderSummary(
+export function renderSummaryDetailed(
   ledger: Ledger,
   cfg: SimConfig,
   options: SummaryOptions = {},
-): string {
+): RenderedSummary {
   if (options.budget !== undefined && (!isStrictInt(options.budget) || options.budget <= 0)) {
     throw new SimError("summary budget must be a positive integer");
   }
@@ -183,6 +191,7 @@ export function renderSummary(
     return idNum(b.id) - idNum(a.id);
   });
 
+  const shownIds = visible.map((p) => p.id);
   const header = [SUMMARY_TITLE, "", ...SUMMARY_RULES, ""];
 
   const pendingSuffix =
@@ -201,8 +210,11 @@ export function renderSummary(
   }
   const full = [...fullLines, ...pendingSuffix].join("\n") + "\n";
 
-  if (visible.length === 0 || full.length <= budget) {
-    return full;
+  if (visible.length === 0) {
+    return { text: full, mode: "empty", chars: full.length, budget, shownIds };
+  }
+  if (full.length <= budget) {
+    return { text: full, mode: "expanded", chars: full.length, budget, shownIds };
   }
 
   const problemWord = visible.length === 1 ? "problem" : "problems";
@@ -213,7 +225,19 @@ export function renderSummary(
     ...visible.map((p) => renderIndex(p)),
     ...pendingSuffix,
   ];
-  return indexLines.join("\n") + "\n";
+  const indexText = indexLines.join("\n") + "\n";
+  return { text: indexText, mode: "index", chars: indexText.length, budget, shownIds };
+}
+
+/**
+ * Agent-first pulled briefing of non-archived evaluated problems.
+ */
+export function renderSummary(
+  ledger: Ledger,
+  cfg: SimConfig,
+  options: SummaryOptions = {},
+): string {
+  return renderSummaryDetailed(ledger, cfg, options).text;
 }
 
 export interface RenderShowOptions {

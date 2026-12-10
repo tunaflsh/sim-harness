@@ -193,7 +193,7 @@ export function createDshSimTools(ctx) {
                 const merged = isPlainObject(args) && args.cwd === undefined && defaultCwd
                     ? { ...args, cwd: defaultCwd }
                     : args;
-                const result = await executeSimTool(def.name, merged, { defaultCwd });
+                const result = await executeSimTool(def.name, merged, { defaultCwd, channel: "dsh" });
                 if (result.isError) {
                     throw new SimError(result.text);
                 }

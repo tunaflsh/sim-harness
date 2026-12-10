@@ -7,7 +7,12 @@ import { normalizeSlashes } from "../core/utils.js";
 export const EXCLUDE_LINE = ".sim/";
 export const EXCLUDE_COMMENT = "# sim-harness: keep SIM ledger local (vcs_mode=local)";
 export const TRANSIENT_EXCLUDE_COMMENT = "# sim-harness: exclude transient SIM runtime state";
-export const TRANSIENT_EXCLUDE_LINES = [".sim/queue.json", ".sim/proposals.json", ".sim/.lock"];
+export const TRANSIENT_EXCLUDE_LINES = [
+    ".sim/queue.json",
+    ".sim/proposals.json",
+    ".sim/.lock",
+    ".sim/usage.jsonl",
+];
 export function gitExcludePath(root, options = {}) {
     const useGit = options.useGitBinary ?? true;
     if (useGit) {

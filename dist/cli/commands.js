@@ -9,6 +9,8 @@ import { SimError } from "../core/errors.js";
 import { ON_PUSHED_MODES } from "../git/types.js";
 import { LEDGER_FILE } from "../ledger/store.js";
 import { isVerdict, VERDICTS } from "../ledger/types.js";
+import { computeUsageStats, renderUsageStats } from "../usage/analytics.js";
+import { buildUsageEvent, extractErrorInfo, recordUsageEvent, resetUsageLog } from "../usage/store.js";
 import { parseIntStrict, parsePositiveInt, parseSubArgs, splitCsv, UsageError, } from "./argv.js";
 import { MAIN_HELP, SUB_HELP } from "./help.js";
 import { promptInteractiveInit } from "./interactive.js";
@@ -45,15 +47,24 @@ function projectRoots(projectArg, cwd) {
     }
     return roots;
 }
-function projectRoot(projectArg, cwd) {
-    return projectRoots(projectArg, cwd).simRoot;
-}
 const CLI_PROMOTE_STYLE = {
     observedLabel: "--observed",
     verdictLabel: "--verdict",
     rerunPromoteHint: (id) => `\`sim promote ${id}\` without --continue`,
 };
-async function cmdInit(args, globalProject, io) {
+const CLI_TRACKED_TOOLS = {
+    init: "init",
+    queue: "queue",
+    promote: "promote",
+    propose: "propose",
+    select: "select",
+    archive: "archive",
+    consolidate: "consolidate",
+    summary: "summary",
+    find: "find",
+    "check-tools": "check_tools",
+};
+async function cmdInit(args, globalProject, io, usage) {
     const parsed = parseSubArgs(args, {
         booleans: new Set(["interactive", "force", "install-git-hook"]),
         strings: new Set([
@@ -68,6 +79,7 @@ async function cmdInit(args, globalProject, io) {
         aliases: { "-i": "--interactive" },
     });
     if (parsed.help) {
+        usage.skip = true;
         io.stdout(SUB_HELP.init);
         return 0;
     }
@@ -129,6 +141,13 @@ async function cmdInit(args, globalProject, io) {
             }
             : {}),
     });
+    usage.roots = { simRoot: outcome.root, worktreeRoot: outcome.root };
+    usage.meta.outcome = outcome.existing ? "reconfigured" : "initialized";
+    if (outcome.syncFailed) {
+        usage.ok = false;
+        usage.errorCode = "SyncError";
+        usage.error = outcome.syncError;
+    }
     if (outcome.syncFailed && outcome.syncError) {
         printErr(io, outcome.syncError);
     }
@@ -149,11 +168,12 @@ async function cmdInit(args, globalProject, io) {
     }
     return outcome.syncFailed ? 2 : 0;
 }
-async function cmdArchive(args, globalProject, io) {
+async function cmdArchive(args, globalProject, io, usage) {
     const parsed = parseSubArgs(args, {
         booleans: new Set(["unarchive"]),
     });
     if (parsed.help) {
+        usage.skip = true;
         io.stdout(SUB_HELP.archive);
         return 0;
     }
@@ -162,8 +182,11 @@ async function cmdArchive(args, globalProject, io) {
     }
     const [pid] = parsed.positionals;
     const archived = !parsed.flags.unarchive;
-    const root = projectRoot(parsed.flags.project ?? globalProject, io.cwd);
-    const res = await executeArchive({ simRoot: root, id: pid, archived });
+    const roots = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
+    usage.roots = roots;
+    const res = await executeArchive({ simRoot: roots.simRoot, id: pid, archived });
+    usage.meta.problem_ids = [res.problem.id];
+    usage.meta.outcome = res.state;
     if (res.changed) {
         printLine(io, `${res.problem.id}: ${res.state}`);
         if (res.gitNote) {
@@ -175,12 +198,13 @@ async function cmdArchive(args, globalProject, io) {
     }
     return 0;
 }
-async function cmdConsolidate(args, globalProject, io) {
+async function cmdConsolidate(args, globalProject, io, usage) {
     const parsed = parseSubArgs(args, {
         strings: new Set(["name"]),
         multi: new Set(["tags"]),
     });
     if (parsed.help) {
+        usage.skip = true;
         io.stdout(SUB_HELP.consolidate);
         return 0;
     }
@@ -193,21 +217,25 @@ async function cmdConsolidate(args, globalProject, io) {
         throw new UsageError("--name is required");
     }
     const tags = splitCsv(parsed.flags.tags ?? []);
-    const root = projectRoot(parsed.flags.project ?? globalProject, io.cwd);
-    const res = await executeConsolidate({ simRoot: root, sources, name, tags });
+    const roots = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
+    usage.roots = roots;
+    const res = await executeConsolidate({ simRoot: roots.simRoot, sources, name, tags });
+    usage.meta.problem_ids = [...res.sources, res.created.id];
+    usage.meta.outcome = "consolidated";
     printLine(io, res.summaryLine);
     if (res.gitNote) {
         printLine(io, `  git: ${res.gitNote}`);
     }
     return 0;
 }
-async function cmdSummary(args, globalProject, io) {
+async function cmdSummary(args, globalProject, io, usage) {
     const parsed = parseSubArgs(args, {
         booleans: new Set(["include-queue"]),
         strings: new Set(["budget"]),
         repeatableStrings: new Set(["tag"]),
     });
     if (parsed.help) {
+        usage.skip = true;
         io.stdout(SUB_HELP.summary);
         return 0;
     }
@@ -218,28 +246,42 @@ async function cmdSummary(args, globalProject, io) {
     if (parsed.flags.budget !== undefined) {
         budget = parsePositiveInt(parsed.flags.budget, "--budget");
     }
-    const root = projectRoot(parsed.flags.project ?? globalProject, io.cwd);
+    const roots = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
+    usage.roots = roots;
+    const tags = splitCsv(parsed.flags.tag ?? []);
+    const includeQueue = Boolean(parsed.flags["include-queue"]);
+    usage.meta.include_queue = includeQueue;
+    if (tags.length > 0)
+        usage.meta.tags = tags;
     const res = executeSummary({
-        simRoot: root,
-        tags: splitCsv(parsed.flags.tag ?? []),
+        simRoot: roots.simRoot,
+        tags,
         budget,
-        includeQueue: Boolean(parsed.flags["include-queue"]),
+        includeQueue,
     });
+    usage.meta.mode = res.mode;
+    usage.meta.chars = res.chars;
+    usage.meta.budget = res.budget;
+    usage.meta.shown_ids = res.shownIds;
     io.stdout(res.text);
     return 0;
 }
-async function cmdFind(args, globalProject, io) {
+async function cmdFind(args, globalProject, io, usage) {
     const parsed = parseSubArgs(args, {
         booleans: new Set(["include-archived", "json"]),
         repeatableStrings: new Set(["id", "tag", "verdict"]),
     });
     if (parsed.help) {
+        usage.skip = true;
         io.stdout(SUB_HELP.find);
         return 0;
     }
-    const root = projectRoot(parsed.flags.project ?? globalProject, io.cwd);
+    const roots = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
+    usage.roots = roots;
     const rawIdFlags = parsed.flags.id;
     if (rawIdFlags !== undefined) {
+        usage.meta.find_mode = "id";
+        usage.meta.lookup_ids = splitCsv(rawIdFlags);
         if (parsed.positionals.length > 0 ||
             parsed.flags.tag !== undefined ||
             parsed.flags.verdict !== undefined) {
@@ -248,7 +290,11 @@ async function cmdFind(args, globalProject, io) {
         if (splitCsv(rawIdFlags).length === 0) {
             throw new UsageError("usage: sim find --id <P#|Q#> [--id ...] [--json]");
         }
-        const res = executeFind({ simRoot: root, ids: rawIdFlags });
+        const res = executeFind({ simRoot: roots.simRoot, ids: rawIdFlags });
+        if (res.mode === "id") {
+            usage.meta.lookup_ids = res.lookupIds;
+            usage.meta.match_count = res.matchCount;
+        }
         if (parsed.flags.json) {
             printLine(io, JSON.stringify(res.json, null, 2));
             return 0;
@@ -256,13 +302,24 @@ async function cmdFind(args, globalProject, io) {
         io.stdout(res.text);
         return 0;
     }
+    const query = parsed.positionals.join(" ");
+    const tags = splitCsv(parsed.flags.tag ?? []);
+    usage.meta.find_mode = "search";
+    if (query.trim())
+        usage.meta.query = query;
+    if (tags.length > 0)
+        usage.meta.tags = tags;
     const res = executeFind({
-        simRoot: root,
-        query: parsed.positionals.join(" "),
-        tags: splitCsv(parsed.flags.tag ?? []),
+        simRoot: roots.simRoot,
+        query,
+        tags,
         verdicts: splitCsv(parsed.flags.verdict ?? []),
         includeArchived: Boolean(parsed.flags["include-archived"]),
     });
+    if (res.mode === "search") {
+        usage.meta.matched_ids = res.matchedIds;
+        usage.meta.match_count = res.matchCount;
+    }
     if (parsed.flags.json) {
         printLine(io, JSON.stringify(res.json, null, 2));
     }
@@ -271,11 +328,12 @@ async function cmdFind(args, globalProject, io) {
     }
     return res.matchCount > 0 ? 0 : 1;
 }
-async function cmdCheckTools(args, globalProject, io) {
+async function cmdCheckTools(args, globalProject, io, usage) {
     const parsed = parseSubArgs(args, {
         booleans: new Set(["json", "strict", "staged"]),
     });
     if (parsed.help) {
+        usage.skip = true;
         io.stdout(SUB_HELP["check-tools"]);
         return 0;
     }
@@ -285,12 +343,19 @@ async function cmdCheckTools(args, globalProject, io) {
     const staged = Boolean(parsed.flags.staged);
     const strict = Boolean(parsed.flags.strict);
     const asJson = Boolean(parsed.flags.json);
-    const { simRoot, worktreeRoot } = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
-    const res = executeCheckTools({ simRoot, worktreeRoot, staged, strict });
+    const roots = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
+    usage.roots = roots;
+    const res = executeCheckTools({ simRoot: roots.simRoot, worktreeRoot: roots.worktreeRoot, staged, strict });
+    usage.meta.outcome = res.failed ? "failed" : "ok";
+    if (res.failed) {
+        usage.ok = false;
+        usage.errorCode = "CheckToolsFailed";
+        usage.error = res.text;
+    }
     printLine(io, asJson ? JSON.stringify(res.json, null, 2) : res.text);
     return res.failed ? 1 : 0;
 }
-async function cmdQueue(args, globalProject, io) {
+async function cmdQueue(args, globalProject, io, usage) {
     const parsed = parseSubArgs(args, {
         booleans: new Set(["reverted", "no-reverted", "backfill"]),
         strings: new Set([
@@ -307,6 +372,7 @@ async function cmdQueue(args, globalProject, io) {
         multi: new Set(["files", "evidence", "commits", "tags"]),
     });
     if (parsed.help) {
+        usage.skip = true;
         io.stdout(SUB_HELP.queue);
         return 0;
     }
@@ -332,10 +398,13 @@ async function cmdQueue(args, globalProject, io) {
         throw new UsageError(`--verdict must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(verdict)}`);
     }
     const reverted = parsed.flags.reverted ? true : parsed.flags["no-reverted"] ? false : undefined;
-    const { simRoot, worktreeRoot } = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
+    const roots = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
+    usage.roots = roots;
+    const backfill = Boolean(parsed.flags.backfill);
+    usage.meta.backfill = backfill;
     const res = await executeQueue({
-        simRoot,
-        worktreeRoot,
+        simRoot: roots.simRoot,
+        worktreeRoot: roots.worktreeRoot,
         pid,
         name,
         what: parsed.flags.what,
@@ -350,15 +419,19 @@ async function cmdQueue(args, globalProject, io) {
         timestamp: parsed.flags.timestamp,
         baseCommit: parsed.flags["base-commit"],
         tipCommit: parsed.flags["tip-commit"],
-        backfill: Boolean(parsed.flags.backfill),
+        backfill,
     });
+    if (res.item.problem_id) {
+        usage.meta.problem_ids = [res.item.problem_id];
+    }
+    usage.meta.outcome = "queued";
     for (const w of res.warnings) {
         printErr(io, `warning: ${w}`);
     }
     printLine(io, res.summaryLine);
     return 0;
 }
-async function cmdPromote(args, globalProject, io) {
+async function cmdPromote(args, globalProject, io, usage) {
     const parsed = parseSubArgs(args, {
         booleans: new Set(["skills", "dismiss", "continue", "json", "strict", "reverted", "no-reverted"]),
         strings: new Set([
@@ -372,6 +445,7 @@ async function cmdPromote(args, globalProject, io) {
         multi: new Set(["tags"]),
     });
     if (parsed.help) {
+        usage.skip = true;
         io.stdout(SUB_HELP.promote);
         return 0;
     }
@@ -405,7 +479,9 @@ async function cmdPromote(args, globalProject, io) {
     if (continueOp && onPushed !== undefined) {
         throw new UsageError("cannot combine --continue with --on-pushed");
     }
-    const { simRoot, worktreeRoot } = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
+    const roots = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
+    usage.roots = roots;
+    const { simRoot, worktreeRoot } = roots;
     if (hasQueueTarget) {
         if (parsed.flags.reverted && parsed.flags["no-reverted"]) {
             throw new UsageError("pass either --reverted or --no-reverted, not both");
@@ -445,6 +521,10 @@ async function cmdPromote(args, globalProject, io) {
                     overrides: explicitOverrides,
                     style: CLI_PROMOTE_STYLE,
                 });
+        usage.meta.outcome = res.dismissed ? "dismissed" : "accepted";
+        if (res.logResult) {
+            usage.meta.problem_ids = [res.logResult.problem.id];
+        }
         for (const w of res.warnings) {
             printErr(io, `warning: ${w}`);
         }
@@ -460,22 +540,30 @@ async function cmdPromote(args, globalProject, io) {
             throw new UsageError("pass --skill <stem> with --dismiss (cannot bulk-dismiss with --skills)");
         }
         const res = await executeDismissSkill({ simRoot, worktreeRoot, skill });
+        usage.meta.outcome = "skill_dismissed";
         printLine(io, res.summaryLine);
         return 0;
     }
     const strict = Boolean(parsed.flags.strict);
     const asJson = Boolean(parsed.flags.json);
     const res = await executePromoteSkills({ simRoot, worktreeRoot, skill, strict });
+    usage.meta.outcome = res.failed ? "skills_failed" : "skills_promoted";
+    if (res.failed) {
+        usage.ok = false;
+        usage.errorCode = "CheckToolsFailed";
+        usage.error = res.text;
+    }
     printLine(io, asJson ? JSON.stringify(res.json, null, 2) : res.text);
     return res.failed ? 1 : 0;
 }
-async function cmdPropose(args, globalProject, io) {
+async function cmdPropose(args, globalProject, io, usage) {
     const parsed = parseSubArgs(args, {
         booleans: new Set(["status", "json"]),
         strings: new Set(["goal", "count", "base-dir", "baseline", "eval-cmd", "setup-cmd", "batch"]),
         aliases: { "--batch-id": "--batch" },
     });
     if (parsed.help) {
+        usage.skip = true;
         io.stdout(SUB_HELP.propose);
         return 0;
     }
@@ -492,8 +580,11 @@ async function cmdPropose(args, globalProject, io) {
     }
     const asJson = Boolean(parsed.flags.json);
     const batchId = parsed.flags.batch;
-    const { simRoot, worktreeRoot } = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
+    const roots = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
+    usage.roots = roots;
+    const { simRoot, worktreeRoot } = roots;
     if (statusOnly) {
+        usage.meta.outcome = "status";
         const res = executeProposeStatus({ simRoot, batchId });
         if (asJson) {
             printLine(io, JSON.stringify(res.json, null, 2));
@@ -512,6 +603,7 @@ async function cmdPropose(args, globalProject, io) {
     }
     const countRaw = parsed.flags.count;
     const count = countRaw !== undefined ? parseIntStrict(countRaw, "--count") : undefined;
+    usage.meta.outcome = "prepare";
     const res = await executeProposePrepare({
         simRoot,
         callingDir: worktreeRoot,
@@ -544,7 +636,7 @@ function parseCliFalsifiedEntries(rawList) {
         };
     });
 }
-async function cmdSelect(args, globalProject, io) {
+async function cmdSelect(args, globalProject, io, usage) {
     const parsed = parseSubArgs(args, {
         booleans: new Set(["dismiss-all", "json"]),
         strings: new Set(["batch", "winner", "verdict", "observed"]),
@@ -552,13 +644,16 @@ async function cmdSelect(args, globalProject, io) {
         aliases: { "--batch-id": "--batch" },
     });
     if (parsed.help) {
+        usage.skip = true;
         io.stdout(SUB_HELP.select);
         return 0;
     }
     if (parsed.positionals.length > 0) {
         throw new UsageError(`unexpected positional argument(s): ${parsed.positionals.join(" ")}`);
     }
-    const { simRoot, worktreeRoot } = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
+    const roots = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
+    usage.roots = roots;
+    const { simRoot, worktreeRoot } = roots;
     const res = await executeSelect({
         simRoot,
         callingDir: worktreeRoot,
@@ -570,11 +665,61 @@ async function cmdSelect(args, globalProject, io) {
         falsified: parseCliFalsifiedEntries(parsed.flags.falsified),
         style: CLI_PROMOTE_STYLE,
     });
+    const problemIds = [];
+    if (res.promoted?.logResult)
+        problemIds.push(res.promoted.logResult.problem.id);
+    for (const f of res.falsified) {
+        if (f.logResult)
+            problemIds.push(f.logResult.problem.id);
+    }
+    if (problemIds.length > 0)
+        usage.meta.problem_ids = problemIds;
+    usage.meta.outcome = res.promoted ? "selected" : "dismissed_all";
     if (parsed.flags.json) {
         printLine(io, JSON.stringify(res.json, null, 2));
     }
     else {
         io.stdout(res.text);
+    }
+    return 0;
+}
+async function cmdStats(args, globalProject, io) {
+    const parsed = parseSubArgs(args, {
+        booleans: new Set(["json", "reset", "include-archived"]),
+        strings: new Set(["days"]),
+    });
+    if (parsed.help) {
+        io.stdout(SUB_HELP.stats);
+        return 0;
+    }
+    if (parsed.positionals.length > 0) {
+        throw new UsageError(`unexpected positional argument(s): ${parsed.positionals.join(" ")}`);
+    }
+    const reset = Boolean(parsed.flags.reset);
+    const asJson = Boolean(parsed.flags.json);
+    const includeArchived = Boolean(parsed.flags["include-archived"]);
+    const rawDays = parsed.flags.days;
+    if (reset && (rawDays !== undefined || includeArchived)) {
+        throw new UsageError("cannot combine --reset with --days or --include-archived");
+    }
+    const days = rawDays !== undefined ? parsePositiveInt(rawDays, "--days") : undefined;
+    const { simRoot } = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
+    if (reset) {
+        const res = resetUsageLog(simRoot);
+        if (asJson) {
+            printLine(io, JSON.stringify({ reset: true, removed: res.removed }, null, 2));
+        }
+        else {
+            printLine(io, res.removed ? "Reset usage log (.sim/usage.jsonl removed)." : "Usage log already empty.");
+        }
+        return 0;
+    }
+    const report = computeUsageStats(simRoot, { days, includeArchived });
+    if (asJson) {
+        printLine(io, JSON.stringify(report, null, 2));
+    }
+    else {
+        io.stdout(renderUsageStats(report));
     }
     return 0;
 }
@@ -615,33 +760,86 @@ export async function runCli(argv, ioOverride) {
     }
     const command = argv[i];
     const rest = argv.slice(i + 1);
+    const trackedTool = CLI_TRACKED_TOOLS[command];
+    const startMs = Date.now();
+    const usage = { meta: {}, ok: true };
     try {
+        let code;
         switch (command) {
             case "init":
-                return await cmdInit(rest, globalProject, io);
+                code = await cmdInit(rest, globalProject, io, usage);
+                break;
             case "queue":
-                return await cmdQueue(rest, globalProject, io);
+                code = await cmdQueue(rest, globalProject, io, usage);
+                break;
             case "promote":
-                return await cmdPromote(rest, globalProject, io);
+                code = await cmdPromote(rest, globalProject, io, usage);
+                break;
             case "propose":
-                return await cmdPropose(rest, globalProject, io);
+                code = await cmdPropose(rest, globalProject, io, usage);
+                break;
             case "select":
-                return await cmdSelect(rest, globalProject, io);
+                code = await cmdSelect(rest, globalProject, io, usage);
+                break;
             case "archive":
-                return await cmdArchive(rest, globalProject, io);
+                code = await cmdArchive(rest, globalProject, io, usage);
+                break;
             case "consolidate":
-                return await cmdConsolidate(rest, globalProject, io);
+                code = await cmdConsolidate(rest, globalProject, io, usage);
+                break;
             case "summary":
-                return await cmdSummary(rest, globalProject, io);
+                code = await cmdSummary(rest, globalProject, io, usage);
+                break;
             case "find":
-                return await cmdFind(rest, globalProject, io);
+                code = await cmdFind(rest, globalProject, io, usage);
+                break;
             case "check-tools":
-                return await cmdCheckTools(rest, globalProject, io);
+                code = await cmdCheckTools(rest, globalProject, io, usage);
+                break;
+            case "stats":
+                return await cmdStats(rest, globalProject, io);
             default:
                 throw new UsageError(`unknown command ${JSON.stringify(command)}; run \`sim --help\``);
         }
+        if (trackedTool && !usage.skip && usage.roots) {
+            recordUsageEvent(usage.roots.simRoot, buildUsageEvent({
+                tool: trackedTool,
+                channel: "cli",
+                ok: usage.ok,
+                durationMs: Date.now() - startMs,
+                linkedWorktree: usage.roots.worktreeRoot !== usage.roots.simRoot,
+                errorCode: usage.ok ? undefined : usage.errorCode,
+                error: usage.ok ? undefined : usage.error,
+                meta: usage.meta,
+            }));
+        }
+        return code;
     }
     catch (err) {
+        if (trackedTool && !usage.skip) {
+            let roots = usage.roots;
+            if (!roots) {
+                try {
+                    roots = resolveSimRoots(resolveCwd(io, globalProject)) ?? undefined;
+                }
+                catch {
+                    roots = undefined;
+                }
+            }
+            if (roots) {
+                const info = extractErrorInfo(err);
+                recordUsageEvent(roots.simRoot, buildUsageEvent({
+                    tool: trackedTool,
+                    channel: "cli",
+                    ok: false,
+                    durationMs: Date.now() - startMs,
+                    linkedWorktree: roots.worktreeRoot !== roots.simRoot,
+                    errorCode: info.error_code,
+                    error: info.error,
+                    meta: usage.meta,
+                }));
+            }
+        }
         if (err instanceof SimError) {
             printErr(io, err.message);
             return 2;

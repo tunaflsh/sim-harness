@@ -120,13 +120,13 @@ function negTs(ts) {
     return Number.isNaN(ms) ? 0 : -ms;
 }
 /**
- * Agent-first pulled briefing of non-archived evaluated problems.
+ * Agent-first pulled briefing of non-archived evaluated problems with render metadata.
  * Optional `tags` filters to problems carrying all requested tags (case-insensitive).
  * Sorted deterministically by `updated_at` descending, then `idNum` descending.
  * Renders all visible problems in full if within `budget`; otherwise renders all
  * visible problems as 1-line index entries with a brief note.
  */
-export function renderSummary(ledger, cfg, options = {}) {
+export function renderSummaryDetailed(ledger, cfg, options = {}) {
     if (options.budget !== undefined && (!isStrictInt(options.budget) || options.budget <= 0)) {
         throw new SimError("summary budget must be a positive integer");
     }
@@ -152,6 +152,7 @@ export function renderSummary(ledger, cfg, options = {}) {
             return ta - tb;
         return idNum(b.id) - idNum(a.id);
     });
+    const shownIds = visible.map((p) => p.id);
     const header = [SUMMARY_TITLE, "", ...SUMMARY_RULES, ""];
     const pendingSuffix = options.pendingLines && options.pendingLines.length > 0 ? ["", ...options.pendingLines] : [];
     const fullLines = [...header, EXPANDED_HEADING];
@@ -168,8 +169,11 @@ export function renderSummary(ledger, cfg, options = {}) {
         fullLines.push("- None yet. Queue tested fixes or findings with `queue` and accept them via `promote`.");
     }
     const full = [...fullLines, ...pendingSuffix].join("\n") + "\n";
-    if (visible.length === 0 || full.length <= budget) {
-        return full;
+    if (visible.length === 0) {
+        return { text: full, mode: "empty", chars: full.length, budget, shownIds };
+    }
+    if (full.length <= budget) {
+        return { text: full, mode: "expanded", chars: full.length, budget, shownIds };
     }
     const problemWord = visible.length === 1 ? "problem" : "problems";
     const indexLines = [
@@ -179,7 +183,14 @@ export function renderSummary(ledger, cfg, options = {}) {
         ...visible.map((p) => renderIndex(p)),
         ...pendingSuffix,
     ];
-    return indexLines.join("\n") + "\n";
+    const indexText = indexLines.join("\n") + "\n";
+    return { text: indexText, mode: "index", chars: indexText.length, budget, shownIds };
+}
+/**
+ * Agent-first pulled briefing of non-archived evaluated problems.
+ */
+export function renderSummary(ledger, cfg, options = {}) {
+    return renderSummaryDetailed(ledger, cfg, options).text;
 }
 function formatCommitFileSummary(files) {
     if (files.length === 0)

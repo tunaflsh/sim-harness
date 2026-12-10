@@ -2,7 +2,7 @@ import { loadConfig } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { readCommitMetadata } from "../core/git.js";
 import { find } from "../ledger/ops.js";
-import { renderFind, renderShow, renderSummary } from "../ledger/render.js";
+import { renderFind, renderShow, renderSummaryDetailed } from "../ledger/render.js";
 import { getProblem, loadLedger } from "../ledger/store.js";
 import { getQueueItem, isQueueId, loadQueue, renderQueueShow, renderQueueSummary } from "../queue.js";
 import { checkTools, formatToolReport } from "../tool-gate/drafts.js";
@@ -10,12 +10,11 @@ export function executeSummary(options) {
     const cfg = loadConfig(options.simRoot);
     const ledger = loadLedger(options.simRoot);
     const pendingLines = options.includeQueue ? renderQueueSummary(loadQueue(options.simRoot)) : [];
-    const text = renderSummary(ledger, cfg, {
+    return renderSummaryDetailed(ledger, cfg, {
         tags: options.tags ?? [],
         budget: options.budget,
         pendingLines,
     });
-    return { text };
 }
 export function executeFind(options) {
     const ledger = loadLedger(options.simRoot);
@@ -69,6 +68,7 @@ export function executeFind(options) {
             text: textBlocks.join("\n"),
             json: tokens.length === 1 ? jsonItems[0] : jsonItems,
             matchCount: jsonItems.length,
+            lookupIds: resolvedEntries.map((entry) => (entry.kind === "queue" ? entry.item.id : entry.problem.id)),
         };
     }
     const results = find(ledger, options.query ?? "", {
@@ -81,6 +81,7 @@ export function executeFind(options) {
         text: renderFind(results),
         json: results.map((r) => ({ problem: r.problem, matched_attempts: r.attempts.map((a) => a.attempt) })),
         matchCount: results.length,
+        matchedIds: results.map((r) => r.problem.id),
     };
 }
 export function executeCheckTools(options) {

@@ -18,9 +18,11 @@ import {
 } from "../app/queue-promote.js";
 import {
   CONFIG_FILE,
+  resolveSimRoots,
   SIM_DIR,
   TOOL_GATE_MODES,
   VCS_MODES,
+  type SimRoots,
   type ToolGateMode,
   type VcsMode,
 } from "../config.js";
@@ -29,6 +31,13 @@ import { isPlainObject } from "../core/utils.js";
 import { ON_PUSHED_MODES, type OnPushedMode, type PendingPromoteOverrides } from "../git/types.js";
 import { LEDGER_FILE } from "../ledger/store.js";
 import {
+  buildUsageEvent,
+  extractErrorInfo,
+  isUsageToolName,
+  recordUsageEvent,
+} from "../usage/store.js";
+import type { UsageChannel, UsageEventMeta, UsageToolName } from "../usage/types.js";
+import {
   optBool,
   optInt,
   optNonEmptyString,
@@ -36,7 +45,6 @@ import {
   optStringArray,
   rejectUnknownKeys,
   reqString,
-  requireProjectRoot,
   requireProjectRoots,
   resolveStartCwd,
 } from "./args.js";
@@ -77,8 +85,38 @@ function extractPromoteOverrides(rawArgs: Record<string, unknown>): PendingPromo
 export async function executeSimTool(
   toolName: string,
   rawArgs: unknown,
-  opts: { env?: NodeJS.ProcessEnv; defaultCwd?: string } = {},
+  opts: { env?: NodeJS.ProcessEnv; defaultCwd?: string; channel?: UsageChannel } = {},
 ): Promise<SimToolResult> {
+  const startMs = Date.now();
+  const channel: UsageChannel = opts.channel ?? "mcp";
+  let resolvedCwd: string | undefined;
+  let usageRoots: SimRoots | null = null;
+  const usageMeta: UsageEventMeta = {};
+
+  const emitSuccess = (
+    tool: UsageToolName,
+    roots: SimRoots,
+    result: SimToolResult,
+    errorCode?: string,
+    errorMsg?: string,
+  ): SimToolResult => {
+    const ok = !result.isError;
+    recordUsageEvent(
+      roots.simRoot,
+      buildUsageEvent({
+        tool,
+        channel,
+        ok,
+        durationMs: Date.now() - startMs,
+        linkedWorktree: roots.worktreeRoot !== roots.simRoot,
+        errorCode: ok ? undefined : errorCode,
+        error: ok ? undefined : errorMsg,
+        meta: usageMeta,
+      }),
+    );
+    return result;
+  };
+
   try {
     const toolDef = TOOL_BY_NAME.get(toolName);
     if (!toolDef) {
@@ -90,6 +128,7 @@ export async function executeSimTool(
     rejectUnknownKeys(toolDef, rawArgs);
 
     const cwd = resolveStartCwd(rawArgs, opts.defaultCwd);
+    resolvedCwd = cwd;
 
     switch (toolDef.name) {
       case "init": {
@@ -132,6 +171,9 @@ export async function executeSimTool(
           },
         });
 
+        usageRoots = { simRoot: outcome.root, worktreeRoot: outcome.root };
+        usageMeta.outcome = outcome.existing ? "reconfigured" : "initialized";
+
         const ledgerStatus = outcome.ledgerCreated ? "created" : "kept existing";
         const lines: string[] = [
           `${outcome.existing ? "Reconfigured" : "Initialized"} sim-harness in ${outcome.root}`,
@@ -152,21 +194,37 @@ export async function executeSimTool(
         }
         if (outcome.syncFailed) {
           lines.push(`error: ${outcome.syncError}`);
-          return { text: lines.join("\n"), isError: true };
+          return emitSuccess(
+            "init",
+            usageRoots,
+            { text: lines.join("\n"), isError: true },
+            "SyncError",
+            outcome.syncError,
+          );
         }
-        return { text: lines.join("\n") };
+        return emitSuccess("init", usageRoots, { text: lines.join("\n") });
       }
 
       case "summary": {
-        const root = requireProjectRoot(cwd);
+        const roots = requireProjectRoots(cwd);
+        usageRoots = roots;
         const tags = optStringArray(rawArgs, "tags") ?? [];
         const includeQueue = optBool(rawArgs, "include_queue") ?? false;
-        const res = executeSummary({ simRoot: root, tags, includeQueue });
-        return { text: res.text.trimEnd() };
+        usageMeta.include_queue = includeQueue;
+        if (tags.length > 0) usageMeta.tags = tags;
+
+        const res = executeSummary({ simRoot: roots.simRoot, tags, includeQueue });
+        usageMeta.mode = res.mode;
+        usageMeta.chars = res.chars;
+        usageMeta.budget = res.budget;
+        usageMeta.shown_ids = res.shownIds;
+        return emitSuccess("summary", roots, { text: res.text.trimEnd() });
       }
 
       case "queue": {
-        const { simRoot, worktreeRoot } = requireProjectRoots(cwd);
+        const roots = requireProjectRoots(cwd);
+        usageRoots = roots;
+        const { simRoot, worktreeRoot } = roots;
         const pid = optNonEmptyString(rawArgs, "id");
         const name = optNonEmptyString(rawArgs, "name");
         const what = reqString(rawArgs, "what");
@@ -182,6 +240,7 @@ export async function executeSimTool(
         const baseCommit = optString(rawArgs, "base_commit");
         const tipCommit = optString(rawArgs, "tip_commit");
         const backfill = optBool(rawArgs, "backfill") ?? false;
+        usageMeta.backfill = backfill;
 
         const res = await executeQueue({
           simRoot,
@@ -202,12 +261,18 @@ export async function executeSimTool(
           tipCommit,
           backfill,
         });
+        if (res.item.problem_id) {
+          usageMeta.problem_ids = [res.item.problem_id];
+        }
+        usageMeta.outcome = "queued";
         const lines = [res.summaryLine, ...res.warnings.map((w) => `warning: ${w}`)];
-        return { text: lines.join("\n") };
+        return emitSuccess("queue", roots, { text: lines.join("\n") });
       }
 
       case "promote": {
-        const { simRoot, worktreeRoot } = requireProjectRoots(cwd);
+        const roots = requireProjectRoots(cwd);
+        usageRoots = roots;
+        const { simRoot, worktreeRoot } = roots;
         const qid = optNonEmptyString(rawArgs, "id");
         const skillsAll = optBool(rawArgs, "skills") ?? false;
         const skill = optNonEmptyString(rawArgs, "skill");
@@ -257,12 +322,16 @@ export async function executeSimTool(
                   style: MCP_PROMOTE_STYLE,
                 });
 
+          usageMeta.outcome = res.dismissed ? "dismissed" : "accepted";
+          if (res.logResult) {
+            usageMeta.problem_ids = [res.logResult.problem.id];
+          }
           const lines = [
             res.summaryLine,
             ...res.gitNotes.map((n) => `  git: ${n}`),
             ...res.warnings.map((w) => `warning: ${w}`),
           ];
-          return { text: lines.join("\n") };
+          return emitSuccess("promote", roots, { text: lines.join("\n") });
         }
 
         if (dismiss) {
@@ -270,25 +339,33 @@ export async function executeSimTool(
             throw new SimError("pass 'skill' (<stem>) with dismiss=true (cannot bulk-dismiss with skills=true)");
           }
           const res = await executeDismissSkill({ simRoot, worktreeRoot, skill });
-          return { text: res.summaryLine };
+          usageMeta.outcome = "skill_dismissed";
+          return emitSuccess("promote", roots, { text: res.summaryLine });
         }
 
         const strict = optBool(rawArgs, "strict") ?? false;
         const res = await executePromoteSkills({ simRoot, worktreeRoot, skill, strict });
-        return {
-          text: res.text,
-          isError: res.failed,
-        };
+        usageMeta.outcome = res.failed ? "skills_failed" : "skills_promoted";
+        return emitSuccess(
+          "promote",
+          roots,
+          { text: res.text, isError: res.failed },
+          res.failed ? "CheckToolsFailed" : undefined,
+          res.failed ? res.text : undefined,
+        );
       }
 
       case "propose": {
-        const { simRoot, worktreeRoot } = requireProjectRoots(cwd);
+        const roots = requireProjectRoots(cwd);
+        usageRoots = roots;
+        const { simRoot, worktreeRoot } = roots;
         const statusOnly = optBool(rawArgs, "status") ?? false;
         const batchId = optNonEmptyString(rawArgs, "batch_id");
 
         if (statusOnly) {
+          usageMeta.outcome = "status";
           const res = executeProposeStatus({ simRoot, batchId });
-          return { text: res.text.trimEnd() };
+          return emitSuccess("propose", roots, { text: res.text.trimEnd() });
         }
 
         if (batchId !== undefined) {
@@ -304,6 +381,7 @@ export async function executeSimTool(
         const evalCmd = optString(rawArgs, "eval_cmd");
         const setupCmd = optString(rawArgs, "setup_cmd");
 
+        usageMeta.outcome = "prepare";
         const res = await executeProposePrepare({
           simRoot,
           callingDir: worktreeRoot,
@@ -314,11 +392,13 @@ export async function executeSimTool(
           evalCmd,
           setupCmd,
         });
-        return { text: res.text.trimEnd() };
+        return emitSuccess("propose", roots, { text: res.text.trimEnd() });
       }
 
       case "select": {
-        const { simRoot, worktreeRoot } = requireProjectRoots(cwd);
+        const roots = requireProjectRoots(cwd);
+        usageRoots = roots;
+        const { simRoot, worktreeRoot } = roots;
         const batchId = optNonEmptyString(rawArgs, "batch_id");
         const winner = optNonEmptyString(rawArgs, "winner");
         const verdict = optString(rawArgs, "verdict");
@@ -360,11 +440,19 @@ export async function executeSimTool(
           falsified,
           style: MCP_PROMOTE_STYLE,
         });
-        return { text: res.text.trimEnd() };
+        const problemIds: string[] = [];
+        if (res.promoted?.logResult) problemIds.push(res.promoted.logResult.problem.id);
+        for (const f of res.falsified) {
+          if (f.logResult) problemIds.push(f.logResult.problem.id);
+        }
+        if (problemIds.length > 0) usageMeta.problem_ids = problemIds;
+        usageMeta.outcome = res.promoted ? "selected" : "dismissed_all";
+        return emitSuccess("select", roots, { text: res.text.trimEnd() });
       }
 
       case "find": {
-        const root = requireProjectRoot(cwd);
+        const roots = requireProjectRoots(cwd);
+        usageRoots = roots;
         const rawId = optString(rawArgs, "id");
         const query = optString(rawArgs, "query") ?? "";
         const tags = optStringArray(rawArgs, "tags") ?? [];
@@ -372,51 +460,105 @@ export async function executeSimTool(
         const includeArchived = optBool(rawArgs, "include_archived") ?? false;
 
         if (rawId !== undefined) {
+          usageMeta.find_mode = "id";
+          usageMeta.lookup_ids = rawId
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
           if (query.trim() || tags.length > 0 || verdicts.length > 0) {
             throw new SimError("cannot combine 'id' lookup with 'query', 'tags', or 'verdicts'");
           }
-          const res = executeFind({ simRoot: root, ids: [rawId] });
-          return { text: res.text.trimEnd() };
+          const res = executeFind({ simRoot: roots.simRoot, ids: [rawId] });
+          if (res.mode === "id") {
+            usageMeta.lookup_ids = res.lookupIds;
+            usageMeta.match_count = res.matchCount;
+          }
+          return emitSuccess("find", roots, { text: res.text.trimEnd() });
         }
 
-        const res = executeFind({ simRoot: root, query, tags, verdicts, includeArchived });
-        return { text: res.text.trimEnd() };
+        usageMeta.find_mode = "search";
+        if (query.trim()) usageMeta.query = query;
+        if (tags.length > 0) usageMeta.tags = tags;
+        const res = executeFind({ simRoot: roots.simRoot, query, tags, verdicts, includeArchived });
+        if (res.mode === "search") {
+          usageMeta.matched_ids = res.matchedIds;
+          usageMeta.match_count = res.matchCount;
+        }
+        return emitSuccess("find", roots, { text: res.text.trimEnd() });
       }
 
       case "archive": {
-        const root = requireProjectRoot(cwd);
+        const roots = requireProjectRoots(cwd);
+        usageRoots = roots;
         const pid = reqString(rawArgs, "id");
         const archived = optBool(rawArgs, "archived") ?? true;
-        const res = await executeArchive({ simRoot: root, id: pid, archived });
+        const res = await executeArchive({ simRoot: roots.simRoot, id: pid, archived });
+        usageMeta.problem_ids = [res.problem.id];
+        usageMeta.outcome = res.state;
         const msg = res.changed ? `${res.problem.id}: ${res.state}` : `${res.problem.id}: already ${res.state}`;
         const lines = res.gitNote ? [msg, `  git: ${res.gitNote}`] : [msg];
-        return { text: lines.join("\n") };
+        return emitSuccess("archive", roots, { text: lines.join("\n") });
       }
 
       case "consolidate": {
-        const root = requireProjectRoot(cwd);
+        const roots = requireProjectRoots(cwd);
+        usageRoots = roots;
         const sources = optStringArray(rawArgs, "sources");
         if (!sources || sources.length === 0) {
           throw new SimError("'sources' is required and must contain at least one problem ID");
         }
         const name = reqString(rawArgs, "name");
         const tags = optStringArray(rawArgs, "tags") ?? [];
-        const res = await executeConsolidate({ simRoot: root, sources, name, tags });
+        const res = await executeConsolidate({ simRoot: roots.simRoot, sources, name, tags });
+        usageMeta.problem_ids = [...res.sources, res.created.id];
+        usageMeta.outcome = "consolidated";
         const lines = res.gitNote ? [res.summaryLine, `  git: ${res.gitNote}`] : [res.summaryLine];
-        return { text: lines.join("\n") };
+        return emitSuccess("consolidate", roots, { text: lines.join("\n") });
       }
 
       case "check_tools": {
-        const { simRoot, worktreeRoot } = requireProjectRoots(cwd);
+        const roots = requireProjectRoots(cwd);
+        usageRoots = roots;
+        const { simRoot, worktreeRoot } = roots;
         const strict = optBool(rawArgs, "strict") ?? false;
         const res = executeCheckTools({ simRoot, worktreeRoot, staged: false, strict });
-        return {
-          text: res.text,
-          isError: res.failed,
-        };
+        usageMeta.outcome = res.failed ? "failed" : "ok";
+        return emitSuccess(
+          "check_tools",
+          roots,
+          { text: res.text, isError: res.failed },
+          res.failed ? "CheckToolsFailed" : undefined,
+          res.failed ? res.text : undefined,
+        );
       }
     }
   } catch (err) {
+    if (isUsageToolName(toolName)) {
+      let roots = usageRoots;
+      if (!roots && resolvedCwd) {
+        try {
+          roots = resolveSimRoots(resolvedCwd);
+        } catch {
+          roots = null;
+        }
+      }
+      if (roots) {
+        const info = extractErrorInfo(err);
+        recordUsageEvent(
+          roots.simRoot,
+          buildUsageEvent({
+            tool: toolName,
+            channel,
+            ok: false,
+            durationMs: Date.now() - startMs,
+            linkedWorktree: roots.worktreeRoot !== roots.simRoot,
+            errorCode: info.error_code,
+            error: info.error,
+            meta: usageMeta,
+          }),
+        );
+      }
+    }
     const message = err instanceof Error ? err.message : String(err);
     return { text: `error: ${message}`, isError: true };
   }

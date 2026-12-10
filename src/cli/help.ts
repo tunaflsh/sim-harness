@@ -15,6 +15,7 @@ Commands:
   summary      Print the SIM briefing of accepted problems (--include-queue for coordinator)
   find         Search accepted problems, or pass --id P#|Q# for full details
   check-tools  Read-only check verifying tools_dir scripts have SKILL.md docs
+  stats        Inspect local SIM usage metrics and per-problem ledger relevance
 
 Global options:
   -C, --project DIR  Project root (default: nearest parent with .sim/config.json)
@@ -71,5 +72,12 @@ export const SUB_HELP: Record<string, string> = {
        sim find --id <P#|Q#> [--id ...] [--json]
 `,
   "check-tools": `Usage: sim check-tools [--staged] [--strict] [--json]
+`,
+  stats: `Usage: sim stats [--days N] [--include-archived] [--json]
+       sim stats --reset [--json]
+  --days N                    Limit metrics to the last N days
+  --include-archived          Include archived problems in per-problem relevance
+  --json                      Print machine-readable JSON report
+  --reset                     Clear .sim/usage.jsonl
 `,
 };

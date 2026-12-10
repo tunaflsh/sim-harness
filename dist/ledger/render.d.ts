@@ -14,12 +14,23 @@ export declare function headerBracket(problem: Problem): string;
 export declare function renderExpanded(problem: Problem): string[];
 export declare function renderIndex(problem: Problem): string;
 export declare function renderStaticPointer(cfg: SimConfig): string;
+export interface RenderedSummary {
+    text: string;
+    mode: "expanded" | "index" | "empty";
+    chars: number;
+    budget: number;
+    shownIds: string[];
+}
 /**
- * Agent-first pulled briefing of non-archived evaluated problems.
+ * Agent-first pulled briefing of non-archived evaluated problems with render metadata.
  * Optional `tags` filters to problems carrying all requested tags (case-insensitive).
  * Sorted deterministically by `updated_at` descending, then `idNum` descending.
  * Renders all visible problems in full if within `budget`; otherwise renders all
  * visible problems as 1-line index entries with a brief note.
+ */
+export declare function renderSummaryDetailed(ledger: Ledger, cfg: SimConfig, options?: SummaryOptions): RenderedSummary;
+/**
+ * Agent-first pulled briefing of non-archived evaluated problems.
  */
 export declare function renderSummary(ledger: Ledger, cfg: SimConfig, options?: SummaryOptions): string;
 export interface RenderShowOptions {

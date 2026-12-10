@@ -2,12 +2,13 @@ import { loadConfig, type SimConfig } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { readCommitMetadata } from "../core/git.js";
 import { find } from "../ledger/ops.js";
-import { renderFind, renderShow, renderSummary } from "../ledger/render.js";
+import { renderFind, renderShow, renderSummaryDetailed } from "../ledger/render.js";
 import { getProblem, loadLedger } from "../ledger/store.js";
 import type { Problem } from "../ledger/types.js";
 import { getQueueItem, isQueueId, loadQueue, renderQueueShow, renderQueueSummary, type QueueItem } from "../queue.js";
 import { checkTools, formatToolReport } from "../tool-gate/drafts.js";
 import type { ToolReport, ToolReportDict } from "../tool-gate/types.js";
+import type { SummaryRenderMode } from "../usage/types.js";
 
 export interface ExecuteSummaryOptions {
   simRoot: string;
@@ -18,18 +19,21 @@ export interface ExecuteSummaryOptions {
 
 export interface SummaryResult {
   text: string;
+  mode: SummaryRenderMode;
+  chars: number;
+  budget: number;
+  shownIds: string[];
 }
 
 export function executeSummary(options: ExecuteSummaryOptions): SummaryResult {
   const cfg = loadConfig(options.simRoot);
   const ledger = loadLedger(options.simRoot);
   const pendingLines = options.includeQueue ? renderQueueSummary(loadQueue(options.simRoot)) : [];
-  const text = renderSummary(ledger, cfg, {
+  return renderSummaryDetailed(ledger, cfg, {
     tags: options.tags ?? [],
     budget: options.budget,
     pendingLines,
   });
-  return { text };
 }
 
 export interface ExecuteFindOptions {
@@ -47,12 +51,14 @@ export type FindResult =
       text: string;
       json: Problem | QueueItem | Array<Problem | QueueItem>;
       matchCount: number;
+      lookupIds: string[];
     }
   | {
       mode: "search";
       text: string;
       json: Array<{ problem: Problem; matched_attempts: number[] }>;
       matchCount: number;
+      matchedIds: string[];
     };
 
 export function executeFind(options: ExecuteFindOptions): FindResult {
@@ -111,6 +117,7 @@ export function executeFind(options: ExecuteFindOptions): FindResult {
       text: textBlocks.join("\n"),
       json: tokens.length === 1 ? jsonItems[0] : jsonItems,
       matchCount: jsonItems.length,
+      lookupIds: resolvedEntries.map((entry) => (entry.kind === "queue" ? entry.item.id : entry.problem.id)),
     };
   }
 
@@ -125,6 +132,7 @@ export function executeFind(options: ExecuteFindOptions): FindResult {
     text: renderFind(results),
     json: results.map((r) => ({ problem: r.problem, matched_attempts: r.attempts.map((a) => a.attempt) })),
     matchCount: results.length,
+    matchedIds: results.map((r) => r.problem.id),
   };
 }
 

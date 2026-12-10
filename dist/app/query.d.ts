@@ -2,6 +2,7 @@ import { type SimConfig } from "../config.js";
 import type { Problem } from "../ledger/types.js";
 import { type QueueItem } from "../queue.js";
 import type { ToolReport, ToolReportDict } from "../tool-gate/types.js";
+import type { SummaryRenderMode } from "../usage/types.js";
 export interface ExecuteSummaryOptions {
     simRoot: string;
     tags?: string[];
@@ -10,6 +11,10 @@ export interface ExecuteSummaryOptions {
 }
 export interface SummaryResult {
     text: string;
+    mode: SummaryRenderMode;
+    chars: number;
+    budget: number;
+    shownIds: string[];
 }
 export declare function executeSummary(options: ExecuteSummaryOptions): SummaryResult;
 export interface ExecuteFindOptions {
@@ -25,6 +30,7 @@ export type FindResult = {
     text: string;
     json: Problem | QueueItem | Array<Problem | QueueItem>;
     matchCount: number;
+    lookupIds: string[];
 } | {
     mode: "search";
     text: string;
@@ -33,6 +39,7 @@ export type FindResult = {
         matched_attempts: number[];
     }>;
     matchCount: number;
+    matchedIds: string[];
 };
 export declare function executeFind(options: ExecuteFindOptions): FindResult;
 export interface ExecuteCheckToolsOptions {
