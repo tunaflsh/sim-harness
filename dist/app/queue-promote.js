@@ -1,7 +1,8 @@
 import { loadConfig, withProjectLock } from "../config.js";
 import { SimError } from "../core/errors.js";
+import { detectGitWorktree } from "../core/git.js";
 import { applyPromoteGitAction, commitLedgerIfTracked, continuePromoteGitAction } from "../git/promote.js";
-import { resolveQueueGitProvenance } from "../git/provenance.js";
+import { resolveQueueCommits, resolveQueueGitProvenance } from "../git/provenance.js";
 import { PromoteConflictError } from "../git/types.js";
 import { logAttempt } from "../ledger/ops.js";
 import { loadLedger, resolveId, saveLedger } from "../ledger/store.js";
@@ -17,6 +18,7 @@ export async function executeQueue(options) {
             throw new SimError("cannot combine 'backfill' with 'base_commit' or 'tip_commit'");
         }
         const queue = loadQueue(options.simRoot);
+        const resolvedCommits = resolveQueueCommits(options.worktreeRoot, options.commits);
         const gitProv = options.backfill
             ? {}
             : resolveQueueGitProvenance(options.worktreeRoot, { baseCommit: options.baseCommit, tipCommit: options.tipCommit }, queue.items, options.simRoot);
@@ -30,16 +32,24 @@ export async function executeQueue(options) {
             reverted: options.reverted,
             files: options.files ?? [],
             evidence: options.evidence ?? [],
+            commits: resolvedCommits,
             tags: options.tags ?? [],
             timestamp: options.timestamp,
             ...gitProv,
         });
+        const warnings = [...res.warnings];
+        if (options.backfill &&
+            resolvedCommits.length === 0 &&
+            res.item.evidence.length === 0 &&
+            detectGitWorktree(options.worktreeRoot) !== null) {
+            warnings.push("backfill entry inside a Git repo omits both 'commits' and 'evidence'; pass 'commits' with the relevant Git commit SHA(s) so future sessions can trace it directly with git show");
+        }
         saveQueue(options.simRoot, queue);
         const target = res.item.problem_id ? `-> ${res.item.problem_id}` : `new: ${res.item.name}`;
         const state = res.item.verdict ?? "awaiting feedback";
         return {
             item: res.item,
-            warnings: res.warnings,
+            warnings,
             summaryLine: `Queued ${res.item.id} (${target} | ${state})`,
         };
     });
@@ -67,9 +77,24 @@ export function buildLogInputFromQueueItem(item, overrides, style = {}) {
         reverted: overrides.reverted !== undefined ? overrides.reverted : item.reverted,
         files: item.files,
         evidence: item.evidence,
+        ...(item.commits && item.commits.length > 0 ? { commits: item.commits } : {}),
         tags: overrides.tags ? [...item.tags, ...overrides.tags] : item.tags,
         timestamp: item.timestamp || undefined,
     };
+}
+function mergeCommitLists(explicit, landed) {
+    const out = [];
+    for (const list of [explicit, landed]) {
+        if (!list)
+            continue;
+        for (const sha of list) {
+            const lower = sha.trim().toLowerCase();
+            if (lower && !out.includes(lower)) {
+                out.push(lower);
+            }
+        }
+    }
+    return out;
 }
 function formatPromoteSuccess(qid, res) {
     const revertedNote = res.attempt.reverted ? " (reverted)" : "";
@@ -132,7 +157,9 @@ export async function executePromoteContinue(options) {
             };
         }
         const ledger = loadLedger(options.simRoot);
-        const res = logAttempt(ledger, logInput);
+        const mergedCommits = mergeCommitLists(logInput.commits, gitRes.landedCommits);
+        const finalLogInput = mergedCommits.length > 0 ? { ...logInput, commits: mergedCommits } : logInput;
+        const res = logAttempt(ledger, finalLogInput);
         saveLedger(options.simRoot, ledger);
         removeQueueItem(queue, canonicalQid);
         saveQueue(options.simRoot, queue);
@@ -218,7 +245,9 @@ export async function executePromoteAccept(options) {
         }
         applyQueueRemap(queue, gitRes.remappedCommits);
         const ledger = loadLedger(options.simRoot);
-        const res = logAttempt(ledger, logInput);
+        const mergedCommits = mergeCommitLists(logInput.commits, gitRes.landedCommits);
+        const finalLogInput = mergedCommits.length > 0 ? { ...logInput, commits: mergedCommits } : logInput;
+        const res = logAttempt(ledger, finalLogInput);
         saveLedger(options.simRoot, ledger);
         removeQueueItem(queue, canonicalQid);
         saveQueue(options.simRoot, queue);

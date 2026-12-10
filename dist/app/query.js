@@ -1,5 +1,6 @@
 import { loadConfig } from "../config.js";
 import { SimError } from "../core/errors.js";
+import { readCommitMetadata } from "../core/git.js";
 import { find } from "../ledger/ops.js";
 import { renderFind, renderShow, renderSummary } from "../ledger/render.js";
 import { getProblem, loadLedger } from "../ledger/store.js";
@@ -34,7 +35,8 @@ export function executeFind(options) {
         const queue = loadQueue(options.simRoot);
         const seen = new Set();
         const jsonItems = [];
-        const textBlocks = [];
+        const resolvedEntries = [];
+        const commitShas = [];
         for (const tok of tokens) {
             if (isQueueId(tok)) {
                 const item = getQueueItem(queue, tok);
@@ -42,7 +44,7 @@ export function executeFind(options) {
                     continue;
                 seen.add(item.id);
                 jsonItems.push(item);
-                textBlocks.push(renderQueueShow(item));
+                resolvedEntries.push({ kind: "queue", item });
             }
             else {
                 const problem = getProblem(ledger, tok);
@@ -50,9 +52,18 @@ export function executeFind(options) {
                     continue;
                 seen.add(problem.id);
                 jsonItems.push(problem);
-                textBlocks.push(renderShow(ledger, problem));
+                resolvedEntries.push({ kind: "problem", problem });
+                for (const a of problem.attempts) {
+                    if (a.commits) {
+                        commitShas.push(...a.commits);
+                    }
+                }
             }
         }
+        const commitMetadata = commitShas.length > 0 ? readCommitMetadata(options.simRoot, commitShas) : undefined;
+        const textBlocks = resolvedEntries.map((entry) => entry.kind === "queue"
+            ? renderQueueShow(entry.item)
+            : renderShow(ledger, entry.problem, { commitMetadata }));
         return {
             mode: "id",
             text: textBlocks.join("\n"),

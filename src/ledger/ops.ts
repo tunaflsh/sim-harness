@@ -1,4 +1,5 @@
 import { SimError } from "../core/errors.js";
+import { normalizeCommitShas } from "../core/git.js";
 import { cleanList, cleanPaths, nowIso, oneLine } from "../core/utils.js";
 import {
   findByName,
@@ -126,6 +127,7 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
 
   const maxAttempt = problem.attempts.reduce((mx, a) => Math.max(mx, a.attempt ?? 0), 0);
   const reverted = input.reverted !== undefined ? Boolean(input.reverted) : input.verdict === "falsified";
+  const commits = normalizeCommitShas(input.commits, "commits");
   const attempt: Attempt = {
     attempt: maxAttempt + 1,
     what: requiredTexts.what.trim(),
@@ -135,6 +137,7 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
     reverted,
     files: cleanPaths(input.files),
     evidence: cleanPaths(input.evidence),
+    ...(commits.length > 0 ? { commits } : {}),
     timestamp: now,
   };
 
@@ -223,6 +226,7 @@ export function consolidateProblems(ledger: Ledger, input: ConsolidateInput): Pr
         ...a,
         files: [...(a.files ?? [])],
         evidence: [...(a.evidence ?? [])],
+        ...(a.commits && a.commits.length > 0 ? { commits: [...a.commits] } : {}),
       };
       if (!copied.origin) {
         copied.origin = `${s.id}#${a.attempt ?? idx + 1}`;
@@ -289,6 +293,7 @@ function attemptText(a: Attempt): string {
     a.verdict ?? "",
     ...(a.files ?? []),
     ...(a.evidence ?? []),
+    ...(a.commits ?? []),
   ];
   return parts.join(" ").toLowerCase();
 }

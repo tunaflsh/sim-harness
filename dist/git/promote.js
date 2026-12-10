@@ -3,11 +3,20 @@ import * as path from "node:path";
 import { SIM_DIR } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { realpathSafe } from "../core/fs.js";
-import { detectGitWorktree, listConflictedFiles, resolveGitDir, runGit, verifyGitCommit } from "../core/git.js";
+import { COMMIT_HASH_RE, detectGitWorktree, listConflictedFiles, resolveGitDir, runGit, verifyGitCommit, } from "../core/git.js";
 import { normalizeSlashes } from "../core/utils.js";
 import { LEDGER_FILE } from "../ledger/store.js";
 import { PromoteConflictError, } from "./types.js";
 import { checkNoUnfinishedGitOp, cleanupLandedLinkedWorktree, computeRebaseRemap, currentBranchLabel, dirtyNonSimFiles, formatRangeShort, formatRebaseRemapNote, removeUnsharedBranch, removeWorktreeDir, resolveWorktreeContext, restoreTrackedSimSnapshot, snapshotAndCleanTrackedSim, } from "./worktree-helpers.js";
+function listCommitRangeChronological(repoDir, fromExclusive, toInclusive) {
+    const res = runGit(repoDir, ["rev-list", "--reverse", `${fromExclusive}..${toInclusive}`]);
+    if (!res.ok || !res.stdout)
+        return [];
+    return res.stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim().toLowerCase())
+        .filter((sha) => COMMIT_HASH_RE.test(sha));
+}
 function formatConflictMessage(params) {
     const { title, conflicts, qid, abortCmd, retryVerb = "call" } = params;
     const filesBlock = `  conflicted files:\n${conflicts.map((f) => `    - ${f}`).join("\n")}`;
@@ -209,6 +218,7 @@ export function applyPromoteGitAction(options) {
             }
         }
         let verifiedTip;
+        let landedCommits = [];
         if (provenance.tip_commit) {
             const tipCommit = verifyGitCommit(primaryTop, provenance.tip_commit, "tip_commit");
             verifiedTip = tipCommit;
@@ -252,8 +262,18 @@ export function applyPromoteGitAction(options) {
                         }
                         throw new SimError(`git cherry-pick failed while landing ${qid}: ${cpRes.stderr || cpRes.stdout || "unknown error"}`);
                     }
+                    landedCommits = listCommitRangeChronological(primaryTop, headBefore, "HEAD");
                     notes.push(`cherry-picked ${rangeLabel || tipCommit.slice(0, 7)} onto ${primaryBranch ?? "HEAD"}`);
                 }
+            }
+            else if (provenance.base_commit) {
+                const baseCommit = verifyGitCommit(primaryTop, provenance.base_commit, "base_commit");
+                if (baseCommit !== tipCommit) {
+                    landedCommits = listCommitRangeChronological(primaryTop, baseCommit, tipCommit);
+                }
+            }
+            else {
+                landedCommits = [tipCommit];
             }
         }
         if (isLinkedSource) {
@@ -268,7 +288,10 @@ export function applyPromoteGitAction(options) {
                 sharedBranchIds,
             }));
         }
-        return { notes };
+        return {
+            notes,
+            ...(landedCommits.length > 0 ? { landedCommits } : {}),
+        };
     }
     // mode === "drop" (dismiss or reverted: true)
     if (isLinkedSource) {
@@ -381,6 +404,7 @@ export function continuePromoteGitAction(options) {
         if (aborted) {
             return { notes: [], aborted: true };
         }
+        const landedCommits = listCommitRangeChronological(targetDir, pendingOp.head_before, "HEAD");
         notes.push(`cherry-picked ${rangeLabel || pendingOp.tip_commit.slice(0, 7)} onto ${primaryBranch ?? "HEAD"}`);
         if (isLinkedSource) {
             notes.push(...cleanupLandedLinkedWorktree({
@@ -394,7 +418,10 @@ export function continuePromoteGitAction(options) {
                 sharedBranchIds,
             }));
         }
-        return { notes };
+        return {
+            notes,
+            ...(landedCommits.length > 0 ? { landedCommits } : {}),
+        };
     }
     if (pendingOp.kind === "revert") {
         const { aborted } = continueGitConflictOp({

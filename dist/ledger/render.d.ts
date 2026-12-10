@@ -1,4 +1,5 @@
 import { type SimConfig } from "../config.js";
+import { type CommitMetadata } from "../core/git.js";
 import { type FindMatch, type Ledger, type Problem, type SummaryOptions } from "./types.js";
 export declare const BRIEFING_TITLE = "## SIM Instructions";
 export declare const CLI_FALLBACK_LINE = "Use SIM tools, or the `sim` CLI if MCP is unavailable:";
@@ -21,5 +22,8 @@ export declare function renderStaticPointer(cfg: SimConfig): string;
  * visible problems as 1-line index entries with a brief note.
  */
 export declare function renderSummary(ledger: Ledger, cfg: SimConfig, options?: SummaryOptions): string;
-export declare function renderShow(_ledger: Ledger, problem: Problem): string;
+export interface RenderShowOptions {
+    commitMetadata?: ReadonlyMap<string, CommitMetadata>;
+}
+export declare function renderShow(_ledger: Ledger, problem: Problem, options?: RenderShowOptions): string;
 export declare function renderFind(results: FindMatch[]): string;

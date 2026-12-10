@@ -65,6 +65,8 @@ export interface PromoteGitActionResult {
   notes: string[];
   /** Updated `base_commit` / `tip_commit` for remaining pending queue items remapped by a rebase. */
   remappedCommits?: Map<string, { base_commit?: string; tip_commit?: string }>;
+  /** Exact landed primary commit SHA(s) in chronological order (oldest -> newest) for non-reverted promotes. */
+  landedCommits?: string[];
 }
 
 export interface ContinuePromoteGitOptions {

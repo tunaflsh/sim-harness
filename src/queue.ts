@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { SIM_DIR } from "./config.js";
 import { SimError } from "./core/errors.js";
 import { readJson, writeJson } from "./core/fs.js";
-import { COMMIT_SHA_RE } from "./core/git.js";
+import { COMMIT_SHA_RE, normalizeCommitShas } from "./core/git.js";
 import { brief, cleanList, cleanPaths, isPlainObject, isStrictInt, nowIso, oneLine } from "./core/utils.js";
 import { type PendingGitOp } from "./git/types.js";
 import { collectFieldLengthWarnings } from "./ledger/ops.js";
@@ -28,6 +28,7 @@ export interface QueueItem {
   reverted?: boolean;
   files: string[];
   evidence: string[];
+  commits?: string[];
   tags: string[];
   timestamp: string;
   worktree?: string;
@@ -53,6 +54,7 @@ export interface EnqueueInput {
   reverted?: boolean;
   files?: string[];
   evidence?: string[];
+  commits?: string[];
   tags?: string[];
   timestamp?: string;
   now?: string;
@@ -148,6 +150,12 @@ export function normalizeQueue(data: unknown): Queue {
     if (typeof raw.reverted === "boolean") {
       item.reverted = raw.reverted;
     }
+    if (Array.isArray(raw.commits)) {
+      const commits = normalizeCommitShas(raw.commits, `${id} 'commits'`);
+      if (commits.length > 0) {
+        item.commits = commits;
+      }
+    }
     if (typeof raw.worktree === "string" && raw.worktree.trim()) {
       item.worktree = raw.worktree.trim();
     }
@@ -226,6 +234,7 @@ function serializeQueueItem(item: QueueItem): Record<string, unknown> {
     ...(item.reverted !== undefined ? { reverted: item.reverted } : {}),
     ...(item.files.length > 0 ? { files: item.files } : {}),
     ...(item.evidence.length > 0 ? { evidence: item.evidence } : {}),
+    ...(item.commits && item.commits.length > 0 ? { commits: item.commits } : {}),
     ...(item.tags.length > 0 ? { tags: item.tags } : {}),
     timestamp: item.timestamp,
     ...(item.worktree ? { worktree: item.worktree } : {}),
@@ -349,6 +358,8 @@ export function enqueueAttempt(queue: Queue, input: EnqueueInput): EnqueueResult
     throw new SimError(`'tip_commit' must be a valid hex commit hash, got ${JSON.stringify(input.tip_commit)}`);
   }
 
+  const commits = normalizeCommitShas(input.commits, "commits");
+
   const id = `Q${queue.next_id}`;
   queue.next_id += 1;
 
@@ -363,6 +374,7 @@ export function enqueueAttempt(queue: Queue, input: EnqueueInput): EnqueueResult
     ...(input.reverted !== undefined ? { reverted: Boolean(input.reverted) } : {}),
     files: cleanPaths(input.files),
     evidence: cleanPaths(input.evidence),
+    ...(commits.length > 0 ? { commits } : {}),
     tags: cleanList(input.tags),
     timestamp: ts,
     ...(worktree ? { worktree } : {}),
@@ -401,7 +413,14 @@ export function renderQueueSummary(queue: Queue): string[] {
         ? ` | predicted: ${brief(item.predicted, BRIEFING_FIELD_LIMIT)}`
         : "";
     const range = formatCommitRange(item);
-    const gitBits = [item.branch ? brief(item.branch, 60) : "", range].filter(Boolean).join(" ");
+    const commitPreview =
+      !range && item.commits && item.commits.length > 0
+        ? item.commits
+            .slice(0, 3)
+            .map((c) => `@${c.slice(0, 7)}`)
+            .join(", ") + (item.commits.length > 3 ? `, +${item.commits.length - 3} more` : "")
+        : "";
+    const gitBits = [item.branch ? brief(item.branch, 60) : "", range || commitPreview].filter(Boolean).join(" ");
     const gitSuffix = gitBits ? ` | git: ${gitBits}` : "";
     const conflictSuffix = item.pending_git_op ? ` | conflict pending: ${item.pending_git_op.kind}` : "";
     lines.push(
@@ -447,6 +466,9 @@ export function renderQueueShow(item: QueueItem): string {
   }
   if (item.evidence.length > 0) {
     lines.push(`evidence: ${item.evidence.join(", ")}`);
+  }
+  if (item.commits && item.commits.length > 0) {
+    lines.push(`commits: ${item.commits.join(", ")}`);
   }
   return lines.join("\n") + "\n";
 }

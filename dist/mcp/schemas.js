@@ -26,10 +26,10 @@ const CWD_PROP = {
 export const SIM_TOOL_DEFINITIONS = [
     {
         name: "summary",
-        description: "Pull the SIM briefing of accepted problems (full attempts when within budget, or a 1-line index when over budget). " +
-            "Call once at task start and after compaction—do not re-call after queueing your own entry or after promote. " +
-            "Pending Q# entries are hidden by default; only coordinators reviewing worker/delayed entries need include_queue=true. " +
-            "For keyword search or full P#/Q# files and details, use find instead.",
+        description: "Pull the SIM briefing of accepted problems, showing full attempts with inline short commit SHAs when within budget or a 1-line index when over budget. " +
+            "Call once at task start and after compaction; do not re-call after queueing your own entry or after promote. " +
+            "Pending Q# entries are hidden by default; only coordinators reviewing worker or delayed entries need include_queue=true. " +
+            "Jump straight to git show <sha> from inline SHAs, or use find for keyword search and enriched P#/Q# details.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -50,8 +50,8 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "find",
-        description: "Search accepted SIM problems (by query, tags, verdicts, or include_archived), or pass id for exact P# or Q# details including full attempt history, files, predicted, evidence, and lineage. " +
-            'When summary already showed expanded entries, call find only for relevant IDs whose files/details you need (batch multiple IDs as "P1,P3"); do not combine id with query, tags, or verdicts.',
+        description: "Search accepted SIM problems by query, tags, verdicts, or include_archived, or pass id for exact P# or Q# details including full attempt history, files, predicted, evidence, lineage, and live Git commit metadata with changed files. " +
+            'When summary already showed expanded entries, call find only for relevant IDs whose files or commit details you need, batching multiple IDs as "P1,P3"; do not combine id with query, tags, or verdicts.',
         inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -96,9 +96,10 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "queue",
-        description: "Queue a candidate Q# problem fix, failed approach, or experiment into .sim/queue.json (Git-excluded; does not dirty git status). " +
-            "Commit code changes on a linear non-merge commit BEFORE calling queue so it auto-captures base_commit..HEAD (pass backfill=true only for non-code/historical entries). " +
-            "Pass id (existing P#) whenever a problem from summary matches to avoid duplicates, or name for a new problem (never both). " +
+        description: "Queue a candidate Q# problem fix, failed approach, or experiment into .sim/queue.json without dirtying git status. " +
+            "Commit code changes on a linear non-merge commit BEFORE calling queue so promote auto-captures landed commit SHAs. " +
+            "Pass backfill=true only for historical or non-code entries, and include commits with the relevant Git commit SHA(s) whenever a historical entry maps to Git commits. " +
+            "Pass id for a matching existing P# to avoid duplicates, or name for a new problem, never both. " +
             "Include observed and verdict if already tested locally so promote needs only id; omit both when awaiting delayed feedback.",
         inputSchema: {
             type: "object",
@@ -134,6 +135,11 @@ export const SIM_TOOL_DEFINITIONS = [
                     items: { type: "string" },
                     description: "Repo-relative paths to logs, diffs, or captures.",
                 },
+                commits: {
+                    type: "array",
+                    items: { type: "string" },
+                    description: "Git commit SHA(s) or revisions associated with this attempt; verified against Git when inside a repo. Always pass on backfill=true historical entries that correspond to Git commits.",
+                },
                 tags: { type: "array", items: { type: "string" }, description: "Tags to attach on promotion." },
                 timestamp: { type: "string", description: "ISO-8601 timestamp." },
                 base_commit: {
@@ -146,7 +152,7 @@ export const SIM_TOOL_DEFINITIONS = [
                 },
                 backfill: {
                     type: "boolean",
-                    description: "Mark as a historical or non-code entry with no Git commit range; mutually exclusive with base_commit and tip_commit.",
+                    description: "Mark as a historical or non-code entry with no live Git commit range; mutually exclusive with base_commit and tip_commit. Pair with commits when backfilling historical Git commits.",
                 },
             },
             required: ["cwd", "what"],

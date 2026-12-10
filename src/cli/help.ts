@@ -39,7 +39,8 @@ export const SUB_HELP: Record<string, string> = {
   queue: `Usage: sim queue (--id P# | --name "...") --what "..." [--predicted "..."]
                  [--observed "..."] [--verdict falsified|partial|fixed|regressed]
                  [--reverted | --no-reverted] [--files ...] [--evidence ...]
-                 [--tags ...] [--backfill | --base-commit REV --tip-commit REV]
+                 [--commits ...] [--tags ...]
+                 [--backfill | --base-commit REV --tip-commit REV]
                  [--timestamp ISO]
 `,
   promote: `Usage: sim promote <Q#> [--dismiss] [--continue] [--on-pushed revert|rewrite]

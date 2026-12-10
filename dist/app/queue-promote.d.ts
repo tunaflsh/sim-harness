@@ -15,6 +15,7 @@ export interface ExecuteQueueOptions {
     reverted?: boolean;
     files?: string[];
     evidence?: string[];
+    commits?: string[];
     tags?: string[];
     timestamp?: string;
     baseCommit?: string;

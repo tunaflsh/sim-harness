@@ -3,7 +3,13 @@ import * as path from "node:path";
 import { SIM_DIR } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { realpathSafe } from "../core/fs.js";
-import { COMMIT_HASH_RE, detectGitWorktree, runGitReadOnly, verifyGitCommit } from "../core/git.js";
+import {
+  COMMIT_HASH_RE,
+  detectGitWorktree,
+  normalizeCommitShas,
+  runGitReadOnly,
+  verifyGitCommit,
+} from "../core/git.js";
 import { normalizeSlashes } from "../core/utils.js";
 import type { QueueGitProvenance } from "./types.js";
 
@@ -22,6 +28,30 @@ function isSimOnlyCommit(worktreeTop: string, commitSha: string, simRoot?: strin
   const simRelPrefix = simRoot ? path.relative(realpathSafe(worktreeTop), realpathSafe(simRoot)) : "";
   const simPrefix = simRelPrefix && !simRelPrefix.startsWith("..") ? `${normalizeSlashes(simRelPrefix).replace(/\/+$/, "")}/${SIM_DIR}` : SIM_DIR;
   return files.every((f) => f === simPrefix || f.startsWith(`${simPrefix}/`));
+}
+
+/**
+ * Validate and normalize `commits` passed to `queue`.
+ * Inside a Git repository, resolves every revision via `git rev-parse --verify <rev>^{commit}`
+ * to its full lowercase SHA, deduplicating while preserving order.
+ * Outside a Git repository, accepts valid hex commit hashes (7..64 chars).
+ */
+export function resolveQueueCommits(callingDir: string, rawCommits?: string[]): string[] {
+  if (!rawCommits || rawCommits.length === 0) {
+    return [];
+  }
+  const wt = detectGitWorktree(callingDir);
+  if (!wt) {
+    return normalizeCommitShas(rawCommits, "commits");
+  }
+  const resolved: string[] = [];
+  for (const raw of rawCommits) {
+    const sha = verifyGitCommit(wt.worktreeTop, raw, "commits");
+    if (!resolved.includes(sha)) {
+      resolved.push(sha);
+    }
+  }
+  return resolved;
 }
 
 /**

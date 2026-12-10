@@ -4,7 +4,14 @@ import * as path from "node:path";
 import { SIM_DIR, type SimConfig } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { realpathSafe } from "../core/fs.js";
-import { detectGitWorktree, listConflictedFiles, resolveGitDir, runGit, verifyGitCommit } from "../core/git.js";
+import {
+  COMMIT_HASH_RE,
+  detectGitWorktree,
+  listConflictedFiles,
+  resolveGitDir,
+  runGit,
+  verifyGitCommit,
+} from "../core/git.js";
 import { normalizeSlashes } from "../core/utils.js";
 import { LEDGER_FILE } from "../ledger/store.js";
 import {
@@ -30,6 +37,15 @@ import {
   restoreTrackedSimSnapshot,
   snapshotAndCleanTrackedSim,
 } from "./worktree-helpers.js";
+
+function listCommitRangeChronological(repoDir: string, fromExclusive: string, toInclusive: string): string[] {
+  const res = runGit(repoDir, ["rev-list", "--reverse", `${fromExclusive}..${toInclusive}`]);
+  if (!res.ok || !res.stdout) return [];
+  return res.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim().toLowerCase())
+    .filter((sha) => COMMIT_HASH_RE.test(sha));
+}
 
 function formatConflictMessage(params: {
   title: string;
@@ -306,6 +322,7 @@ export function applyPromoteGitAction(options: PromoteGitActionOptions): Promote
     }
 
     let verifiedTip: string | undefined;
+    let landedCommits: string[] = [];
     if (provenance.tip_commit) {
       const tipCommit = verifyGitCommit(primaryTop, provenance.tip_commit, "tip_commit");
       verifiedTip = tipCommit;
@@ -355,8 +372,16 @@ export function applyPromoteGitAction(options: PromoteGitActionOptions): Promote
               `git cherry-pick failed while landing ${qid}: ${cpRes.stderr || cpRes.stdout || "unknown error"}`,
             );
           }
+          landedCommits = listCommitRangeChronological(primaryTop, headBefore, "HEAD");
           notes.push(`cherry-picked ${rangeLabel || tipCommit.slice(0, 7)} onto ${primaryBranch ?? "HEAD"}`);
         }
+      } else if (provenance.base_commit) {
+        const baseCommit = verifyGitCommit(primaryTop, provenance.base_commit, "base_commit");
+        if (baseCommit !== tipCommit) {
+          landedCommits = listCommitRangeChronological(primaryTop, baseCommit, tipCommit);
+        }
+      } else {
+        landedCommits = [tipCommit];
       }
     }
 
@@ -375,7 +400,10 @@ export function applyPromoteGitAction(options: PromoteGitActionOptions): Promote
       );
     }
 
-    return { notes };
+    return {
+      notes,
+      ...(landedCommits.length > 0 ? { landedCommits } : {}),
+    };
   }
 
   // mode === "drop" (dismiss or reverted: true)
@@ -504,6 +532,7 @@ export function continuePromoteGitAction(options: ContinuePromoteGitOptions): Co
       return { notes: [], aborted: true };
     }
 
+    const landedCommits = listCommitRangeChronological(targetDir, pendingOp.head_before, "HEAD");
     notes.push(`cherry-picked ${rangeLabel || pendingOp.tip_commit.slice(0, 7)} onto ${primaryBranch ?? "HEAD"}`);
     if (isLinkedSource) {
       notes.push(
@@ -519,7 +548,10 @@ export function continuePromoteGitAction(options: ContinuePromoteGitOptions): Co
         }),
       );
     }
-    return { notes };
+    return {
+      notes,
+      ...(landedCommits.length > 0 ? { landedCommits } : {}),
+    };
   }
 
   if (pendingOp.kind === "revert") {

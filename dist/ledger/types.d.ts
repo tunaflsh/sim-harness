@@ -13,6 +13,7 @@ export interface Attempt {
     reverted: boolean;
     files: string[];
     evidence: string[];
+    commits?: string[];
     timestamp: string;
     origin?: string;
 }
@@ -42,6 +43,7 @@ export interface LogAttemptInput {
     reverted?: boolean;
     files?: string[];
     evidence?: string[];
+    commits?: string[];
     tags?: string[];
     timestamp?: string;
     now?: string;

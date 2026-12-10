@@ -3,7 +3,15 @@ export * from "./queue.js";
 export * from "./proposals.js";
 export { SimError, SyncError } from "./core/errors.js";
 export { atomicWrite, readJson, realpathSafe, safeRelpath, writeJson } from "./core/fs.js";
-export { detectGitWorktree, type GitWorktreeInfo } from "./core/git.js";
+export {
+  detectGitWorktree,
+  FIND_COMMIT_FILES_LIMIT,
+  normalizeCommitShas,
+  parseGitShowMetadata,
+  readCommitMetadata,
+  type CommitMetadata,
+  type GitWorktreeInfo,
+} from "./core/git.js";
 export { type LockOptions } from "./core/lock.js";
 export { nowIso } from "./core/utils.js";
 export { applyPromoteGitAction, commitLedgerIfTracked, continuePromoteGitAction } from "./git/promote.js";
@@ -35,7 +43,7 @@ export {
   type SelectFalsifiedEntry,
   type SelectResult,
 } from "./app/propose.js";
-export { resolveQueueGitProvenance } from "./git/provenance.js";
+export { resolveQueueCommits, resolveQueueGitProvenance } from "./git/provenance.js";
 export {
   ON_PUSHED_MODES,
   PromoteConflictError,
@@ -105,6 +113,7 @@ export {
   SUMMARY_RULES,
   SUMMARY_TITLE,
   verdictCounts,
+  type RenderShowOptions,
 } from "./ledger/render.js";
 export {
   applyFenced,

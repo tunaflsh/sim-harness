@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { SIM_DIR } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { readJson, writeJson } from "../core/fs.js";
+import { COMMIT_SHA_RE } from "../core/git.js";
 import { isPlainObject, isStrictInt } from "../core/utils.js";
 import { isVerdict, LEDGER_VERSION } from "./types.js";
 export const LEDGER_FILE = "ledger.json";
@@ -54,6 +55,21 @@ function normalizeAttempt(raw, fallbackNum) {
         evidence: Array.isArray(a.evidence) ? a.evidence.map((e) => String(e)) : [],
         timestamp: typeof a.timestamp === "string" ? a.timestamp : "",
     };
+    if (Array.isArray(a.commits)) {
+        const commits = [];
+        for (const c of a.commits) {
+            const trimmed = String(c).trim();
+            if (!trimmed)
+                continue;
+            const norm = COMMIT_SHA_RE.test(trimmed) ? trimmed.toLowerCase() : trimmed;
+            if (!commits.includes(norm)) {
+                commits.push(norm);
+            }
+        }
+        if (commits.length > 0) {
+            attempt.commits = commits;
+        }
+    }
     if (typeof a.predicted === "string" && a.predicted.trim()) {
         attempt.predicted = a.predicted.trim();
     }
@@ -148,6 +164,7 @@ function serializeAttempt(a) {
         ...(a.reverted ? { reverted: true } : {}),
         ...(a.files.length > 0 ? { files: a.files } : {}),
         ...(a.evidence.length > 0 ? { evidence: a.evidence } : {}),
+        ...(a.commits && a.commits.length > 0 ? { commits: a.commits } : {}),
         timestamp: a.timestamp,
         ...(a.origin ? { origin: a.origin } : {}),
     };

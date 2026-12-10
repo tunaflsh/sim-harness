@@ -1,5 +1,6 @@
 import {} from "../config.js";
 import { SimError } from "../core/errors.js";
+import { FIND_COMMIT_FILES_LIMIT } from "../core/git.js";
 import { brief, cleanList, isStrictInt, oneLine } from "../core/utils.js";
 import { idNum } from "./store.js";
 import { BRIEFING_FIELD_LIMIT, isVerdict, VERDICT_MARK, } from "./types.js";
@@ -13,12 +14,12 @@ export const DEFAULT_QUEUE_RULE = "Queue problems with non-obvious root causes a
 export const SUMMARY_RULES = [
     "How to use these entries:",
     "1. Treat entries as prior experience, not rigid rules.",
-    "2. Expanded entries already show each attempt's `what`, `observed`, and `evidence`; call `find` by ID only for relevant entries when you need their full `files`, `predicted`, or details (or from a 1-line index), and verify prior claims still hold after major refactors or environment changes.",
+    "2. Expanded entries already show each attempt's `what`, `observed`, inline commit SHAs like `[@abc1234]`, and `evidence`. Jump straight to `git show <sha>` when an inline SHA is shown, or call `find` by ID for relevant entries to get full `files`, `predicted`, and live commit metadata with changed files, and verify prior claims still hold after major refactors or environment changes.",
     "3. Reuse an existing problem by passing `id: \"P#\"` to `queue` whenever it explains the current failure; open a new problem via `name` only when no existing entry applies (avoid duplicates).",
     "4. Revisit a `falsified` approach only when new evidence, code changes, or context justify it.",
     "5. Revise, replace, or override a `fixed` solution when new evidence warrants it, and record the new outcome against the same `P#`.",
     "6. Use `consolidate` only for a shared verified root cause or drifted framing, not broad categories; use `archive` only when a problem is obsolete, not merely because it is `fixed`.",
-    "7. Recording workflow: commit code fixes first (unless using `backfill: true`), then call `queue` with `id: \"P#\"` (or `name` if new), `what`, `observed`, and `verdict`. Solo agents immediately call `promote` on the returned `Q#` (no need to re-run `summary` with `include_queue: true`, re-pass `observed`/`verdict`, or manually commit `.sim/ledger.json`—`promote` auto-commits it in tracked mode). Subagents stop after `queue` and let the top-level coordinator review via `summary` with `include_queue: true` and `promote`.",
+    "7. Recording workflow: commit code fixes first unless using `backfill: true`, then call `queue` with `id: \"P#\"` or `name`, `what`, `observed`, and `verdict`. Pass `commits` with the exact commit SHA(s) when using `backfill: true`; normal non-reverted `promote` auto-records landed commit SHAs. Solo agents immediately call `promote` on the returned `Q#` without re-running `summary` or manually committing `.sim/ledger.json`, since `promote` auto-commits it in tracked mode. Subagents stop after `queue` and let the top-level coordinator review via `summary` with `include_queue: true` and `promote`.",
 ];
 export function verdictCounts(problem) {
     const counts = {
@@ -52,6 +53,17 @@ function supersedesSuffix(problem) {
         return "";
     return ` (supersedes ${problem.supersedes.join(", ")})`;
 }
+const MAX_SUMMARY_COMMITS = 3;
+function commitsSuffix(a) {
+    const commits = a.commits ?? [];
+    if (commits.length === 0)
+        return "";
+    const shown = commits.slice(0, MAX_SUMMARY_COMMITS).map((c) => `@${brief(c.slice(0, 7), 16)}`);
+    if (commits.length > MAX_SUMMARY_COMMITS) {
+        shown.push(`+${commits.length - MAX_SUMMARY_COMMITS} more`);
+    }
+    return ` [${shown.join(", ")}]`;
+}
 function evidenceSuffix(a) {
     const ev = a.evidence ?? [];
     if (ev.length === 0)
@@ -67,7 +79,7 @@ export function renderExpanded(problem) {
         const mark = isVerdict(verdict) ? VERDICT_MARK[verdict] : "?";
         const flags = a.reverted ? " (reverted)" : "";
         lines.push(`  - A${a.attempt ?? "?"} ${mark} ${verdict}${flags}: ` +
-            `${brief(a.what, BRIEFING_FIELD_LIMIT)} | observed: ${brief(a.observed, BRIEFING_FIELD_LIMIT)}${evidenceSuffix(a)}`);
+            `${brief(a.what, BRIEFING_FIELD_LIMIT)} | observed: ${brief(a.observed, BRIEFING_FIELD_LIMIT)}${commitsSuffix(a)}${evidenceSuffix(a)}`);
     }
     return lines;
 }
@@ -169,7 +181,16 @@ export function renderSummary(ledger, cfg, options = {}) {
     ];
     return indexLines.join("\n") + "\n";
 }
-export function renderShow(_ledger, problem) {
+function formatCommitFileSummary(files) {
+    if (files.length === 0)
+        return "";
+    const shown = files.slice(0, FIND_COMMIT_FILES_LIMIT).map((f) => brief(f, 160));
+    if (files.length > FIND_COMMIT_FILES_LIMIT) {
+        shown.push(`+${files.length - FIND_COMMIT_FILES_LIMIT} more`);
+    }
+    return ` | files: ${shown.join(", ")}`;
+}
+export function renderShow(_ledger, problem, options = {}) {
     const arch = problem.archived
         ? problem.superseded_by
             ? ` [archived -> ${problem.superseded_by}]`
@@ -191,6 +212,7 @@ export function renderShow(_ledger, problem) {
     lines.push(`updated: ${problem.updated_at || ""}`);
     lines.push(`verdicts: ${verdictCounts(problem)}`);
     lines.push("attempts:");
+    const commitMeta = options.commitMetadata;
     for (const a of problem.attempts) {
         const flags = a.reverted ? " (reverted)" : "";
         const origin = a.origin ? ` (from ${a.origin})` : "";
@@ -206,6 +228,26 @@ export function renderShow(_ledger, problem) {
         if (a.evidence && a.evidence.length > 0) {
             lines.push(`     evidence: ${a.evidence.join(", ")}`);
         }
+        if (a.commits && a.commits.length > 0) {
+            const hasAnyMeta = commitMeta !== undefined && a.commits.some((sha) => commitMeta.has(sha.toLowerCase()));
+            if (!hasAnyMeta) {
+                lines.push(`     commits: ${a.commits.join(", ")}`);
+            }
+            else {
+                lines.push("     commits:");
+                for (const sha of a.commits) {
+                    const meta = commitMeta.get(sha.toLowerCase());
+                    if (meta) {
+                        const subjectPart = meta.subject ? ` ${brief(meta.subject, 120)}` : "";
+                        const datePart = meta.date ? ` ${meta.date}` : "";
+                        lines.push(`       - ${meta.shortSha}${datePart}${subjectPart}${formatCommitFileSummary(meta.files)}`);
+                    }
+                    else {
+                        lines.push(`       - ${sha}`);
+                    }
+                }
+            }
+        }
     }
     return lines.join("\n") + "\n";
 }
@@ -217,7 +259,7 @@ export function renderFind(results) {
     for (const { problem: p, attempts } of results) {
         lines.push(`${p.id} [${headerBracket(p)}]: ${p.name}`);
         for (const a of attempts) {
-            lines.push(`  #${a.attempt} ${a.verdict}: ${oneLine(a.what)}`);
+            lines.push(`  #${a.attempt} ${a.verdict}: ${oneLine(a.what)}${commitsSuffix(a)}`);
         }
     }
     return lines.join("\n") + "\n";

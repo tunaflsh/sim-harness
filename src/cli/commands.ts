@@ -371,7 +371,7 @@ async function cmdQueue(args: string[], globalProject: string | undefined, io: C
       "tip-commit",
       "timestamp",
     ]),
-    multi: new Set(["files", "evidence", "tags"]),
+    multi: new Set(["files", "evidence", "commits", "tags"]),
   });
   if (parsed.help) {
     io.stdout(SUB_HELP.queue);
@@ -415,6 +415,7 @@ async function cmdQueue(args: string[], globalProject: string | undefined, io: C
     reverted,
     files: (parsed.flags.files as string[] | undefined) ?? [],
     evidence: (parsed.flags.evidence as string[] | undefined) ?? [],
+    commits: splitCsv((parsed.flags.commits as string[] | undefined) ?? []),
     tags: splitCsv((parsed.flags.tags as string[] | undefined) ?? []),
     timestamp: parsed.flags.timestamp as string | undefined,
     baseCommit: parsed.flags["base-commit"] as string | undefined,

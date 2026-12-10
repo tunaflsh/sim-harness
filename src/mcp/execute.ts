@@ -176,6 +176,7 @@ export async function executeSimTool(
         const reverted = optBool(rawArgs, "reverted");
         const files = optStringArray(rawArgs, "files") ?? [];
         const evidence = optStringArray(rawArgs, "evidence") ?? [];
+        const commits = optStringArray(rawArgs, "commits") ?? [];
         const tags = optStringArray(rawArgs, "tags") ?? [];
         const timestamp = optString(rawArgs, "timestamp");
         const baseCommit = optString(rawArgs, "base_commit");
@@ -194,6 +195,7 @@ export async function executeSimTool(
           reverted,
           files,
           evidence,
+          commits,
           tags,
           timestamp,
           baseCommit,

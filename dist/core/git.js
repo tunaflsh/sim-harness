@@ -119,6 +119,110 @@ export function verifyGitCommit(gitDir, ref, fieldName) {
     }
     return res.stdout.toLowerCase();
 }
+export function normalizeCommitShas(values, fieldName = "commits") {
+    const out = [];
+    if (!values)
+        return out;
+    for (const raw of values) {
+        const trimmed = String(raw).trim();
+        if (!trimmed || !COMMIT_SHA_RE.test(trimmed)) {
+            throw new SimError(`invalid ${fieldName} entry ${JSON.stringify(raw)}: expected a valid hex commit hash`);
+        }
+        const lower = trimmed.toLowerCase();
+        if (!out.includes(lower)) {
+            out.push(lower);
+        }
+    }
+    return out;
+}
+export const FIND_COMMIT_FILES_LIMIT = 8;
+export function parseGitShowMetadata(stdout) {
+    const sepIdx = stdout.indexOf("\x1e");
+    if (sepIdx === -1)
+        return null;
+    const header = stdout.slice(0, sepIdx);
+    const fields = header.split("\x1f");
+    if (fields.length < 4)
+        return null;
+    const fullSha = fields[0].trim().toLowerCase();
+    const shortSha = fields[1].trim();
+    const date = fields[2].trim();
+    const subject = fields.slice(3).join("\x1f").replace(/\s+/g, " ").trim();
+    if (!fullSha || !shortSha)
+        return null;
+    const body = stdout.slice(sepIdx + 1).replace(/^[\x00\r\n]+/, "");
+    const files = [];
+    if (body.length > 0) {
+        const tokens = body.split("\x00");
+        for (let i = 0; i < tokens.length; i++) {
+            const statusRaw = tokens[i].trim();
+            if (!statusRaw)
+                continue;
+            const code = statusRaw[0];
+            if (code === "R" || code === "C") {
+                const oldPath = tokens[i + 1];
+                const newPath = tokens[i + 2];
+                i += 2;
+                if (oldPath && newPath) {
+                    files.push(`${code} ${oldPath} -> ${newPath}`);
+                }
+            }
+            else {
+                const filePath = tokens[i + 1];
+                i += 1;
+                if (filePath) {
+                    files.push(`${code} ${filePath}`);
+                }
+            }
+        }
+    }
+    return { sha: fullSha, shortSha, date, subject, files };
+}
+export function readCommitMetadata(gitDir, shas) {
+    const result = new Map();
+    const wt = detectGitWorktree(gitDir);
+    if (!wt)
+        return result;
+    const unique = [];
+    const seen = new Set();
+    for (const raw of shas) {
+        const trimmed = raw.trim();
+        if (!trimmed || trimmed.startsWith("-"))
+            continue;
+        const key = trimmed.toLowerCase();
+        if (!seen.has(key)) {
+            seen.add(key);
+            unique.push(trimmed);
+        }
+    }
+    if (unique.length === 0)
+        return result;
+    for (const sha of unique) {
+        const res = runGitReadOnly(wt.primaryTop, [
+            "show",
+            "--format=tformat:%H%x1f%h%x1f%cs%x1f%s%x1e",
+            "--name-status",
+            "-z",
+            "-m",
+            "--first-parent",
+            sha,
+        ], { trim: false, timeout: 3000 });
+        if (res.missingGit) {
+            return result;
+        }
+        if (!res.ok || !res.stdout) {
+            continue;
+        }
+        const parsed = parseGitShowMetadata(res.stdout);
+        if (parsed) {
+            result.set(sha.toLowerCase(), parsed);
+            if (parsed.sha !== sha.toLowerCase()) {
+                result.set(parsed.sha, parsed);
+            }
+        }
+    }
+    return result;
+}
 export function listConflictedFiles(gitDir) {
     const res = runGit(gitDir, ["diff", "--name-only", "--diff-filter=U"]);
     if (!res.ok || !res.stdout)

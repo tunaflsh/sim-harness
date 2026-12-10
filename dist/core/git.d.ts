@@ -40,6 +40,17 @@ export declare function resolveGitDirFromDotGit(worktreeDir: string): ResolvedDo
 export declare function detectGitWorktree(start?: string): GitWorktreeInfo | null;
 export declare function resolveGitDir(worktreeDir: string): string;
 export declare function verifyGitCommit(gitDir: string, ref: string, fieldName: string): string;
+export declare function normalizeCommitShas(values?: Iterable<string> | null, fieldName?: string): string[];
+export interface CommitMetadata {
+    sha: string;
+    shortSha: string;
+    date: string;
+    subject: string;
+    files: string[];
+}
+export declare const FIND_COMMIT_FILES_LIMIT = 8;
+export declare function parseGitShowMetadata(stdout: string): CommitMetadata | null;
+export declare function readCommitMetadata(gitDir: string, shas: Iterable<string>): Map<string, CommitMetadata>;
 export declare function listConflictedFiles(gitDir: string): string[];
 export declare function commitPatchId(worktreeDir: string, sha: string): string;
 export declare function parsePorcelainZPaths(stdout: string): string[];

@@ -1,4 +1,5 @@
 import { SimError } from "../core/errors.js";
+import { normalizeCommitShas } from "../core/git.js";
 import { cleanList, cleanPaths, nowIso, oneLine } from "../core/utils.js";
 import { findByName, getProblem, idNum, normalizeName, problemMatchesName, resolveId, } from "./store.js";
 import { isVerdict, SOFT_LIMIT_CHARS, VERDICTS, } from "./types.js";
@@ -93,6 +94,7 @@ export function logAttempt(ledger, input) {
     }
     const maxAttempt = problem.attempts.reduce((mx, a) => Math.max(mx, a.attempt ?? 0), 0);
     const reverted = input.reverted !== undefined ? Boolean(input.reverted) : input.verdict === "falsified";
+    const commits = normalizeCommitShas(input.commits, "commits");
     const attempt = {
         attempt: maxAttempt + 1,
         what: requiredTexts.what.trim(),
@@ -102,6 +104,7 @@ export function logAttempt(ledger, input) {
         reverted,
         files: cleanPaths(input.files),
         evidence: cleanPaths(input.evidence),
+        ...(commits.length > 0 ? { commits } : {}),
         timestamp: now,
     };
     problem.attempts.push(attempt);
@@ -177,6 +180,7 @@ export function consolidateProblems(ledger, input) {
                 ...a,
                 files: [...(a.files ?? [])],
                 evidence: [...(a.evidence ?? [])],
+                ...(a.commits && a.commits.length > 0 ? { commits: [...a.commits] } : {}),
             };
             if (!copied.origin) {
                 copied.origin = `${s.id}#${a.attempt ?? idx + 1}`;
@@ -239,6 +243,7 @@ function attemptText(a) {
         a.verdict ?? "",
         ...(a.files ?? []),
         ...(a.evidence ?? []),
+        ...(a.commits ?? []),
     ];
     return parts.join(" ").toLowerCase();
 }

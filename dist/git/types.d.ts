@@ -57,6 +57,8 @@ export interface PromoteGitActionResult {
         base_commit?: string;
         tip_commit?: string;
     }>;
+    /** Exact landed primary commit SHA(s) in chronological order (oldest -> newest) for non-reverted promotes. */
+    landedCommits?: string[];
 }
 export interface ContinuePromoteGitOptions {
     simRoot: string;
