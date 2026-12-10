@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 13,
+  "next_id": 14,
   "problems": [
     {
       "id": "P1",
@@ -477,6 +477,44 @@
             "095ee8504874c28ab197492f1e35461a29748629"
           ],
           "timestamp": "2026-12-10T22:11:16Z"
+        }
+      ]
+    },
+    {
+      "id": "P13",
+      "name": "Document hub plus focused standalone capability skills pattern for multi-capability tool subprojects",
+      "tags": [
+        "skills",
+        "agent-guidance",
+        "mcp-schemas",
+        "subprojects",
+        "skill-drafts"
+      ],
+      "updated_at": "2026-12-10T23:18:32Z",
+      "attempts": [
+        {
+          "attempt": 1,
+          "what": "Implemented Proposal 2: documented the slim hub plus focused standalone capability skills pattern with no 1:1 script requirement in skills/sim/SKILL.md Step 2 and Step 3, added a surgical +99-char clarification to check_tools in src/mcp/schemas.ts for mid-session MCP/DSH visibility without touching AGENTS.md or renderStaticPointer, rebuilt dist/, and added assertions in tests/packaging.test.ts and tests/mcp.test.ts.",
+          "predicted": "Future agents onboarding or working mid-session immediately know a multi-capability tool subproject can pair a slim hub skill with focused standalone capability skills in .sim/skill-drafts/<name>.md without inspecting drafts.ts, while adding +0 AGENTS.md chars and only +99 always-on MCP/DSH schema chars.",
+          "observed": "Passed typecheck, 89/89 unit tests, 0 plugin validation errors, deterministic hub-pattern and writing-style checks, and 6/6 live 3-trial agy and dsh E2E runs with 0 promote errors. Documenting the pattern in skills/sim/SKILL.md (+465 chars) plus a +99-char check_tools schema note achieved mid-session visibility across MCP and DSH with zero AGENTS.md churn and the lowest combined live E2E cost at $0.088049 mean and $0.084588 median vs $0.108421 mean and $0.101789 median baseline.",
+          "verdict": "fixed",
+          "files": [
+            "skills/sim/SKILL.md",
+            "src/mcp/schemas.ts",
+            "dist/mcp/schemas.js",
+            "tests/packaging.test.ts",
+            "tests/mcp.test.ts"
+          ],
+          "evidence": [
+            "PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false pnpm run build && pnpm run typecheck && pnpm test: exit 0, 89/89 pass",
+            "agy plugin validate --json .: exit 0, 0 errors, agents 1, skills 3, rules 1, mcpServers 1",
+            "node /tmp/sim-hub-eval.mjs --candidate /tmp/sim-propose-sim-harness/b1-2 --report /tmp/sim-hub-eval-reports/slot-2.json: exit 0, ok=true, hub_pattern_documented=true, writing_style_clean=true, mid_session_visible_without_sim_skill=true",
+            "surface char deltas vs baseline: skills/sim/SKILL.md 5307->5772 (+465), AGENTS.md pointer enabled 1200->1200 (+0), AGENTS.md pointer disabled 1163->1163 (+0), MCP schemas 15082->15181 (+99 via check_tools 279->378, promote 488->488 +0), always-on total 16282->16381 (+99)"
+          ],
+          "commits": [
+            "636fe9e84d112881d6ea9072017467427ddc8884"
+          ],
+          "timestamp": "2026-12-10T23:18:32Z"
         }
       ]
     }
