@@ -286,6 +286,34 @@
             "tests/traceability.test.ts"
           ],
           "timestamp": "2026-12-10T02:50:20Z"
+        },
+        {
+          "attempt": 2,
+          "what": "Add optional Attempt/QueueItem commits[] with Git revision verification on queue, deterministic landed SHA auto-capture on promote, full-SHA rendering in find without bloating summary, and passive schema/rule/skill guidance for historical backfills.",
+          "predicted": "Auto-capturing landed primary SHAs on promote, verifying explicit commits on queue, and guiding agents to pass commits on backfill and inspect them via find should achieve reliable backfill SHA recording and fast single-step git show backtracking without runtime warnings or summary bloat.",
+          "observed": "Hiding commit SHAs from summary to avoid briefing bloat regressed Phase 2 backtracking despite 6/6 structured SHAs and 75/75 tests. AGY Phase 2 prompt tokens spiked +65% to 86,014 mean, Phase 2 cost rose +26.6% to $0.064477, and combined cost reached $0.162915, the highest of all evaluated approaches.",
+          "verdict": "falsified",
+          "reverted": true,
+          "files": [
+            "src/core/git.ts",
+            "src/ledger/types.ts",
+            "src/ledger/store.ts",
+            "src/ledger/ops.ts",
+            "src/ledger/render.ts",
+            "src/queue.ts",
+            "src/git/types.ts",
+            "src/git/provenance.ts",
+            "src/git/promote.ts",
+            "src/app/queue-promote.ts",
+            "src/mcp/schemas.ts",
+            "src/mcp/execute.ts",
+            "src/cli/commands.ts",
+            "src/cli/help.ts",
+            "src/index.ts",
+            "skills/sim/SKILL.md",
+            "tests/traceability.test.ts"
+          ],
+          "timestamp": "2026-12-10T02:48:43Z"
         }
       ]
     }
