@@ -169,10 +169,15 @@ test("e2e-run provisions and cleans up isolated agy HOME and builds dsh patch YA
   assert.equal(fs.existsSync(empty.homeDir), false);
 
   // DSH patch YAML
-  const patch = buildDshPatchYaml({ pluginDir: REPO_ROOT, dshModel: "deepseek-v4-pro" });
+  const patch = buildDshPatchYaml({ pluginDir: REPO_ROOT, dshModel: "deepseek-v4-pro", stateDir: "/tmp/dsh-state" });
   assert.ok(patch.includes("id: sim-harness"));
   assert.ok(patch.includes(path.join(REPO_ROOT, "dist", "index.js")));
   assert.ok(patch.includes("deepseek-v4-pro"));
+  assert.ok(patch.includes("id: session-persistence-jsonl"));
+  assert.ok(patch.includes("/tmp/dsh-state/sessions"));
+  assert.ok(patch.includes("id: storage-json"));
+  assert.ok(patch.includes("/tmp/dsh-state/storages"));
+  assert.ok(patch.includes("id: session-title-llm"));
   assert.equal(buildDshPatchYaml({ pluginDir: null, dshModel: "deepseek-flash" }), "");
 
   // CLI arg validation

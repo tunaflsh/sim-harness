@@ -274,7 +274,7 @@ export function parseDshOutput(stdout, elapsedSeconds = null) {
 }
 
 export function buildDshPatchYaml(options = {}) {
-  const { pluginDir = null, dshModel = DEFAULT_DSH_MODEL } = options;
+  const { pluginDir = null, dshModel = DEFAULT_DSH_MODEL, stateDir = null } = options;
   const entries = [];
   if (pluginDir) {
     const entryPath = path.resolve(pluginDir, "dist", "index.js");
@@ -285,6 +285,16 @@ export function buildDshPatchYaml(options = {}) {
   }
   if (dshModel && dshModel !== DEFAULT_DSH_MODEL) {
     entries.push(`- id: agent-default-model\n  config:\n    model: ${JSON.stringify(dshModel)}`);
+  }
+  if (stateDir) {
+    const resolvedState = path.resolve(stateDir);
+    entries.push(
+      `- id: session-persistence-jsonl\n  config:\n    root: ${JSON.stringify(path.join(resolvedState, "sessions"))}`,
+    );
+    entries.push(
+      `- id: storage-json\n  config:\n    root: ${JSON.stringify(path.join(resolvedState, "storages"))}`,
+    );
+    entries.push(`- id: session-title-llm\n  disabled: true`);
   }
   return entries.length > 0 ? `${entries.join("\n")}\n` : "";
 }
@@ -471,17 +481,16 @@ function runAgy(workspaceDir, opts) {
 }
 
 function runDsh(workspaceDir, opts) {
-  const patchContent = buildDshPatchYaml({
-    pluginDir: opts.noPlugin ? null : opts.pluginDir,
-    dshModel: opts.dshModel,
-  });
-  let tmpPatchDir = null;
-  let patchFile = null;
+  const tmpPatchDir = fs.mkdtempSync(path.join(os.tmpdir(), "sim-e2e-dsh-"));
   try {
+    const patchContent = buildDshPatchYaml({
+      pluginDir: opts.noPlugin ? null : opts.pluginDir,
+      dshModel: opts.dshModel,
+      stateDir: tmpPatchDir,
+    });
     const args = ["headless"];
     if (patchContent) {
-      tmpPatchDir = fs.mkdtempSync(path.join(os.tmpdir(), "sim-e2e-dsh-"));
-      patchFile = path.join(tmpPatchDir, "patch.yml");
+      const patchFile = path.join(tmpPatchDir, "patch.yml");
       fs.writeFileSync(patchFile, patchContent, "utf8");
       args.push("--patch", patchFile);
     }
