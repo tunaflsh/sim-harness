@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 11,
+  "next_id": 12,
   "problems": [
     {
       "id": "P1",
@@ -386,6 +386,48 @@
             "df8169d140cb18a5e59b91924f1133ab06350bf6"
           ],
           "timestamp": "2026-12-10T07:16:01Z"
+        }
+      ]
+    },
+    {
+      "id": "P11",
+      "name": "Discover standalone manifest tool subprojects and broaden agent tool guidance",
+      "tags": [
+        "tool-gate",
+        "discovery",
+        "skills",
+        "subprojects",
+        "agent-guidance"
+      ],
+      "updated_at": "2026-12-10T21:33:31Z",
+      "attempts": [
+        {
+          "attempt": 1,
+          "what": "Implemented Proposal 1: exported static PROJECT_MANIFESTS allowlist (Gradle, Maven, Cargo, Go, CMake, Meson, Python, Node; excluding Makefile) in src/tool-gate/discovery.ts and src/index.ts, checked it in isToolDir(), broadened /sim SKILL.md, renderStaticPointer, MCP/DSH schemas, and CLI help concisely, and ensured single-skill promote (--skill <stem>) succeeds without --strict when the targeted skill promotes cleanly.",
+          "predicted": "All standalone manifest tool subprojects under tools_dir are discovered, staged-checked, and promotable as skills while plain dirs, Makefile docs folders, and top-level non-script files stay ignored automatically, and agents reliably import standalone dev/diagnostic subprojects alongside scripts during live agy and dsh trials with minimal token overhead.",
+          "observed": "Passed typecheck, 86/86 unit tests, 0 plugin validation errors, 5/5 deterministic tool-gate checks across all 8 manifest ecosystems, and 6/6 live 3-trial agy and dsh runs vs 5/6 baseline. Delivered the lowest combined median cost at $0.098401 (-33.2% vs $0.147208 baseline) and $0.099365 mean (-34.7% vs $0.152146), cutting agy mean prompt tokens by 41.1% and dsh median prompt tokens by 67.2% while adding only 79 chars to always-on AGENTS.md and MCP/DSH schemas with no BUILD.bazel or non-executable subdirectory shebang false-positive risk.",
+          "verdict": "fixed",
+          "files": [
+            "src/tool-gate/discovery.ts",
+            "src/index.ts",
+            "src/app/queue-promote.ts",
+            "src/ledger/render.ts",
+            "src/mcp/schemas.ts",
+            "src/cli/help.ts",
+            "skills/sim/SKILL.md",
+            "tests/tool-gate.test.ts",
+            "tests/ledger.test.ts"
+          ],
+          "evidence": [
+            "PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false pnpm run build && pnpm run typecheck: exit 0",
+            "PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false pnpm test: 86/86 passed (including 2 new manifest-subproject and staged-promote tests in tests/tool-gate.test.ts)",
+            "agy plugin validate --json .: exit 0, 0 errors (agents=1, skills=3, rules=1, mcpServers=1)",
+            "node /tmp/sim-tools-eval.mjs --candidate /tmp/sim-propose-sim-harness/b1-1 --skip-live: ok=true, 5/5 deterministic checks passed on c348d79"
+          ],
+          "commits": [
+            "ac59d25ffa694bb37a360be02b8f10c2d0ad19c5"
+          ],
+          "timestamp": "2026-12-10T21:33:31Z"
         }
       ]
     }
