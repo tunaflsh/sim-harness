@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 9,
+  "next_id": 10,
   "problems": [
     {
       "id": "P1",
@@ -314,6 +314,34 @@
             "tests/traceability.test.ts"
           ],
           "timestamp": "2026-12-10T02:48:43Z"
+        }
+      ]
+    },
+    {
+      "id": "P9",
+      "name": "Workspace .agents/plugins/sim-harness fails to override global MCP server in agy E2E runs",
+      "tags": [
+        "antigravity",
+        "mcp",
+        "e2e"
+      ],
+      "updated_at": "2026-12-10T03:21:52Z",
+      "attempts": [
+        {
+          "attempt": 1,
+          "what": "Replaced workspace .agents/plugins/sim-harness staging in tools/e2e-run.mjs with an isolated temp HOME containing only <tmpHome>/.gemini/config/plugins/sim-harness/.",
+          "predicted": "agy loads the candidate MCP server, skills, agent, and rules without global sim-harness_mcp collisions while authenticating via D-Bus keyring.",
+          "observed": "Verified across 36 isolated agy+dsh traceability runs: agy loaded candidate commits schema and all 5 slots reached 3/3 structured SHAs vs 0/3 under workspace staging; 77/77 tests pass.",
+          "verdict": "fixed",
+          "files": [
+            "tools/e2e-run.mjs",
+            ".agents/skills/e2e-run/SKILL.md",
+            "tests/e2e-run.test.ts"
+          ],
+          "commits": [
+            "44586844a3b3626c0a7a87d75fcd2ba0a9782134"
+          ],
+          "timestamp": "2026-12-10T03:21:52Z"
         }
       ]
     }
