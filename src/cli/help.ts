@@ -14,7 +14,7 @@ Commands:
   consolidate  Non-destructively generalize or re-scope problems into a new entry
   summary      Print the SIM briefing of accepted problems (--include-queue for coordinator)
   find         Search accepted problems, or pass --id P#|Q# for full details
-  check-tools  Read-only check verifying tools_dir scripts and tool subprojects have SKILL.md docs
+  check-tools  Read-only check for tools_dir coverage and pending .sim/skill-drafts/*.md
   stats        Inspect local SIM usage metrics and per-problem ledger relevance
 
 Global options:
@@ -33,6 +33,7 @@ export const SUB_HELP: Record<string, string> = {
   --vcs-mode MODE             tracked (default) | local (.git/info/exclude)
   --sync-target PATH          Repeatable; relative instruction file path (default: AGENTS.md)
   --queue-rule TEXT           Replace SIM instruction 2; pass '' to reset to default
+  --tool-rule TEXT            Replace SIM instruction 3; pass '' to reset to default
   --install-git-hook          Idempotently insert staged pre-commit hook (chains POSIX shell hooks)
   -i, --interactive           Interactive setup prompts (requires a TTY)
   --force                     Reset config to defaults plus passed flags; keeps ledger
@@ -48,7 +49,7 @@ export const SUB_HELP: Record<string, string> = {
                    [--observed "..."] [--verdict V] [--problem-id P# | --name "..."]
                    [--reverted | --no-reverted] [--tags ...]
        sim promote --skills [--strict] [--json]
-       sim promote --skill <stem> [--dismiss] [--strict] [--json]
+       sim promote --skill <name> [--dismiss] [--strict] [--json]
 `,
   propose: `Usage: sim propose --goal TEXT [--count N] [--base-dir DIR]
                    [--eval-cmd CMD] [--baseline TEXT] [--setup-cmd CMD] [--json]

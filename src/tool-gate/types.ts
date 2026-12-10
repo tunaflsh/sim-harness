@@ -4,6 +4,14 @@ export interface DraftStatus {
   problem: string;
 }
 
+export interface StandaloneDraftStatus {
+  name: string;
+  path: string; // relative to project root, posix separators
+  skill_path: string; // relative to project root, posix separators
+  ok: boolean;
+  problem: string;
+}
+
 export interface PromotedSkill {
   name: string;
   from: string; // relative to project root, posix separators
@@ -28,7 +36,7 @@ export interface ToolReportDict {
   skills_dir: string;
   tools: ToolStatus[];
   promoted: PromotedSkill[];
-  orphan_drafts: string[];
+  standalone_drafts: StandaloneDraftStatus[];
 }
 
 export interface CheckToolsOptions {
@@ -44,7 +52,7 @@ export class ToolReport {
   readonly skills_dir: string;
   readonly tools: ToolStatus[];
   readonly promoted: PromotedSkill[];
-  readonly orphan_drafts: string[];
+  readonly standalone_drafts: StandaloneDraftStatus[];
 
   constructor(opts: {
     enabled: boolean;
@@ -53,7 +61,7 @@ export class ToolReport {
     staged?: boolean;
     tools?: ToolStatus[];
     promoted?: PromotedSkill[];
-    orphan_drafts?: string[];
+    standalone_drafts?: StandaloneDraftStatus[];
   }) {
     this.enabled = opts.enabled;
     this.staged = Boolean(opts.staged);
@@ -61,7 +69,7 @@ export class ToolReport {
     this.skills_dir = opts.skills_dir;
     this.tools = opts.tools ? [...opts.tools] : [];
     this.promoted = opts.promoted ? [...opts.promoted] : [];
-    this.orphan_drafts = opts.orphan_drafts ? [...opts.orphan_drafts] : [];
+    this.standalone_drafts = opts.standalone_drafts ? [...opts.standalone_drafts] : [];
   }
 
   get ok(): boolean {
@@ -95,7 +103,7 @@ export class ToolReport {
         ...(t.draft ? { draft: { ...t.draft } } : {}),
       })),
       promoted: this.promoted.map((p) => ({ ...p })),
-      orphan_drafts: [...this.orphan_drafts],
+      standalone_drafts: this.standalone_drafts.map((d) => ({ ...d })),
     };
   }
 }

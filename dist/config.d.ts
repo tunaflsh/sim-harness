@@ -18,6 +18,7 @@ export interface SimConfig {
     vcs_mode: VcsMode;
     sync_targets: string[];
     queue_rule: string;
+    tool_rule?: string;
 }
 export declare const DEFAULT_SYNC_TARGETS: string[];
 export declare const DEFAULT_CONFIG: SimConfig;

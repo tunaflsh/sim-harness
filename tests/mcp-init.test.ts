@@ -38,6 +38,7 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
     vcs_mode: "local",
     sync_targets: ["AGENTS.md", "CLAUDE.md"],
     queue_rule: "Queue failed builds and regressions via `queue`.",
+    tool_rule: "Prefer in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md`.",
   });
   assert.equal(Boolean(initAll.isError), false, initAll.text);
   const cfg1 = JSON.parse(fs.readFileSync(path.join(project, ".sim", "config.json"), "utf8"));
@@ -50,11 +51,19 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
   assert.equal(cfg1.vcs_mode, "local");
   assert.deepEqual(cfg1.sync_targets, ["AGENTS.md", "CLAUDE.md"]);
   assert.equal(cfg1.queue_rule, "Queue failed builds and regressions via `queue`.");
+  assert.equal(
+    cfg1.tool_rule,
+    "Prefer in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md`.",
+  );
+  const agentsText1 = fs.readFileSync(path.join(project, "AGENTS.md"), "utf8");
+  assert.ok(agentsText1.includes("2. Queue failed builds and regressions via `queue`."));
   assert.ok(
-    fs.readFileSync(path.join(project, "AGENTS.md"), "utf8").includes("2. Queue failed builds and regressions via `queue`."),
+    agentsText1.includes(
+      "3. Prefer in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md`.",
+    ),
   );
 
-  // Record an entry, then re-init preserves existing ledger and merges updated options
+  // Record an entry, then re-init preserves existing ledger and merges updated options; tool_rule="" resets and omits key
   await recordDirect({
     cwd: project,
     name: "Survives reinit",
@@ -62,18 +71,35 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
     observed: "Kept ledger",
     verdict: "fixed",
   });
-  const merged = await executeSimTool("init", {
+  const keepToolRule = await executeSimTool("init", {
     cwd: project,
     tools_dir: "tools",
     queue_rule: "",
   });
+  assert.equal(Boolean(keepToolRule.isError), false, keepToolRule.text);
+  assert.ok(keepToolRule.text.includes("kept existing"));
+  const cfgKeep = JSON.parse(fs.readFileSync(path.join(project, ".sim", "config.json"), "utf8"));
+  assert.equal(
+    cfgKeep.tool_rule,
+    "Prefer in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md`.",
+  );
+
+  const merged = await executeSimTool("init", {
+    cwd: project,
+    tool_rule: "",
+  });
   assert.equal(Boolean(merged.isError), false, merged.text);
-  assert.ok(merged.text.includes("kept existing"));
   const cfg2 = JSON.parse(fs.readFileSync(path.join(project, ".sim", "config.json"), "utf8"));
   assert.equal(cfg2.tools_dir, "tools");
   assert.equal(cfg2.summary_budget_chars, 8192);
   assert.equal(cfg2.vcs_mode, "local");
   assert.equal(cfg2.queue_rule, "");
+  assert.equal("tool_rule" in cfg2, false);
+  assert.ok(
+    fs
+      .readFileSync(path.join(project, "AGENTS.md"), "utf8")
+      .includes("in-process commands, live client APIs, helper mods, or scripts"),
+  );
 
   // Removed params like project_name and force are rejected cleanly on MCP init
   const badProjectName = await executeSimTool("init", { cwd: project, project_name: "legacy" });
@@ -246,4 +272,55 @@ test("MCP init emits a non-fatal warning when tools_dir has undocumented scripts
   const docInit = await executeSimTool("init", { cwd: project, tools_dir: "tools" });
   assert.equal(Boolean(docInit.isError), false, docInit.text);
   assert.equal(docInit.text.includes("warning:"), false);
+});
+
+test("MCP check_tools and promote govern standalone skill drafts with tools_dir enabled and disabled", async (t) => {
+  const project = makeTempDir("sim-mcp-standalone-skills-");
+  t.after(() => rmDir(project));
+  copyToyProject(project, false);
+
+  const initDisabled = await executeSimTool("init", { cwd: project, tools_dir: "" });
+  assert.equal(Boolean(initDisabled.isError), false, initDisabled.text);
+
+  const draftsDir = path.join(project, ".sim", "skill-drafts");
+  fs.mkdirSync(draftsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(draftsDir, "rtx-console.md"),
+    "---\nname: rtx-console\ndescription: Invoke live in-process /rtx console commands.\n---\n\n# rtx-console\n",
+    "utf8",
+  );
+  fs.writeFileSync(
+    path.join(draftsDir, "http-bridge.md"),
+    "---\nname: http-bridge\ndescription: Send commands over the client localhost HTTP bridge.\n---\n\n# http-bridge\n",
+    "utf8",
+  );
+  fs.writeFileSync(
+    path.join(draftsDir, "broken-skill.md"),
+    "---\nname: wrong-stem\ndescription: Invalid name.\n---\n",
+    "utf8",
+  );
+
+  // check_tools surfaces all standalone drafts even when tools_dir is disabled
+  const checkRes = await executeSimTool("check_tools", { cwd: project });
+  assert.equal(Boolean(checkRes.isError), false, checkRes.text);
+  assert.ok(checkRes.text.includes("[draft] .sim/skill-drafts/rtx-console.md -> .agents/skills/rtx-console/SKILL.md: ready"));
+  assert.ok(checkRes.text.includes("[draft] .sim/skill-drafts/broken-skill.md: invalid draft:"));
+
+  // Targeted promote succeeds for valid standalone skill, rejects invalid standalone skill
+  const promoOne = await executeSimTool("promote", { cwd: project, skill: "rtx-console" });
+  assert.equal(Boolean(promoOne.isError), false, promoOne.text);
+  assert.ok(promoOne.text.includes("Promoted .sim/skill-drafts/rtx-console.md -> .agents/skills/rtx-console/SKILL.md"));
+  assert.equal(fs.existsSync(path.join(project, ".agents", "skills", "rtx-console", "SKILL.md")), true);
+
+  const promoBad = await executeSimTool("promote", { cwd: project, skill: "broken-skill" });
+  assert.equal(promoBad.isError, true);
+  assert.equal(fs.existsSync(path.join(project, ".agents", "skills", "broken-skill", "SKILL.md")), false);
+
+  // Dismiss invalid draft then bulk promote remaining standalone draft
+  const dismissBad = await executeSimTool("promote", { cwd: project, skill: "broken-skill", dismiss: true });
+  assert.equal(Boolean(dismissBad.isError), false, dismissBad.text);
+  const promoBulk = await executeSimTool("promote", { cwd: project, skills: true });
+  assert.equal(Boolean(promoBulk.isError), false, promoBulk.text);
+  assert.ok(promoBulk.text.includes("Promoted .sim/skill-drafts/http-bridge.md -> .agents/skills/http-bridge/SKILL.md"));
+  assert.equal(fs.existsSync(draftsDir), false);
 });

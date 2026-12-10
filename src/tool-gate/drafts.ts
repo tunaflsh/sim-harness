@@ -129,12 +129,12 @@ export function checkTools(root: string, cfg?: SimConfig, options: CheckToolsOpt
     skills_dir: skillsDir,
   });
 
-  if (!toolsDir) {
+  if (staged && !toolsDir) {
     return report;
   }
 
-  const onlyEntries = staged ? getStagedToolEntries(root, toolsDir) : undefined;
-  const discovered = discoverTools(root, config, onlyEntries);
+  const onlyEntries = toolsDir && staged ? getStagedToolEntries(root, toolsDir) : undefined;
+  const discovered = toolsDir ? discoverTools(root, config, onlyEntries) : [];
 
   if (promote) {
     const drafts = listDraftFiles(root);
@@ -144,18 +144,10 @@ export function checkTools(root: string, cfg?: SimConfig, options: CheckToolsOpt
       if (!draftRel) {
         throw new SimError(`no skill draft found at ${SKILL_DRAFTS_DIR}/${targetSkill}.md`);
       }
-      if (!discovered.some((d) => d.name === targetSkill)) {
-        throw new SimError(`orphan skill draft ${draftRel} has no matching tool in ${toolsDir}/`);
-      }
       report.promoted.push(promoteDraftFile(root, skillsDir, targetSkill, draftRel));
     } else {
-      const seen = new Set<string>();
-      for (const { name } of discovered) {
-        if (seen.has(name)) continue;
-        seen.add(name);
-        const draftRel = drafts.get(name);
-        if (!draftRel) continue;
-        const promoted = promoteDraftFile(root, skillsDir, name, draftRel, { skipInvalid: true });
+      for (const [stem, draftRel] of drafts) {
+        const promoted = promoteDraftFile(root, skillsDir, stem, draftRel, { skipInvalid: true });
         if (promoted) {
           report.promoted.push(promoted);
         }
@@ -165,12 +157,12 @@ export function checkTools(root: string, cfg?: SimConfig, options: CheckToolsOpt
       try {
         fs.rmdirSync(path.join(root, SKILL_DRAFTS_DIR));
       } catch {
-        // Leave directory if non-empty (e.g. invalid or orphan drafts remain).
+        // Leave directory if non-empty because other drafts remain.
       }
     }
   }
 
-  const remainingDrafts = listDraftFiles(root);
+  const remainingDrafts = staged ? new Map<string, string>() : listDraftFiles(root);
   const discoveredNames = new Set<string>();
   for (const { name, relPath } of discovered) {
     discoveredNames.add(name);
@@ -196,7 +188,14 @@ export function checkTools(root: string, cfg?: SimConfig, options: CheckToolsOpt
   if (!staged) {
     for (const [stem, draftRel] of remainingDrafts) {
       if (!discoveredNames.has(stem)) {
-        report.orphan_drafts.push(draftRel);
+        const dRes = validateDraft(path.join(root, draftRel), stem);
+        report.standalone_drafts.push({
+          name: stem,
+          path: draftRel,
+          skill_path: `${skillsDir}/${stem}/${SKILL_FILE}`,
+          ok: dRes.ok,
+          problem: dRes.problem,
+        });
       }
     }
   }
@@ -204,20 +203,48 @@ export function checkTools(root: string, cfg?: SimConfig, options: CheckToolsOpt
   return report;
 }
 
-export function formatToolReport(report: ToolReport): string {
-  if (!report.enabled) {
-    return "Tool gate disabled: tools_dir is empty.";
+function appendStandaloneDraftLines(lines: string[], report: ToolReport): void {
+  for (const d of report.standalone_drafts) {
+    if (d.ok) {
+      lines.push(`[draft] ${d.path} -> ${d.skill_path}: ready`);
+    } else {
+      lines.push(`[draft] ${d.path}: ${d.problem}`);
+    }
   }
+}
+
+function appendStandaloneDraftHints(
+  lines: string[],
+  report: ToolReport,
+  includeReadyHint: boolean,
+): void {
+  const hasReadyStandalone = report.standalone_drafts.some((d) => d.ok);
+  const hasInvalidStandalone = report.standalone_drafts.some((d) => !d.ok);
+  if (includeReadyHint && hasReadyStandalone) {
+    lines.push("Promote ready drafts via `promote` with `skills: true` or `sim promote --skills`.");
+  }
+  if (hasInvalidStandalone) {
+    lines.push(
+      "Fix invalid drafts or dismiss via `promote` with `skill` and `dismiss: true`, or `sim promote --skill <name> --dismiss`.",
+    );
+  }
+}
+
+export function formatToolReport(report: ToolReport): string {
   const lines: string[] = [];
   for (const p of report.promoted) {
     lines.push(`Promoted ${p.from} -> ${p.to}`);
   }
-  const orphanLabel = report.orphan_drafts.length === 1 ? "Orphan draft" : "Orphan drafts";
+  if (!report.enabled) {
+    appendStandaloneDraftLines(lines, report);
+    lines.push("Tool gate disabled: tools_dir is empty.");
+    appendStandaloneDraftHints(lines, report, true);
+    return lines.join("\n");
+  }
   if (report.tools.length === 0) {
+    appendStandaloneDraftLines(lines, report);
     lines.push(`OK: no ${report.staged ? "staged " : ""}tools in ${report.tools_dir}/.`);
-    if (report.orphan_drafts.length > 0) {
-      lines.push(`${orphanLabel}: ${report.orphan_drafts.join(", ")}`);
-    }
+    appendStandaloneDraftHints(lines, report, true);
     return lines.join("\n");
   }
   for (const t of report.tools) {
@@ -234,23 +261,25 @@ export function formatToolReport(report: ToolReport): string {
       lines.push(`[ok  ] ${t.path}: ${status}`);
     }
   }
-  if (report.orphan_drafts.length > 0) {
-    lines.push(`${orphanLabel}: ${report.orphan_drafts.join(", ")}`);
-  }
+  appendStandaloneDraftLines(lines, report);
   if (report.ok) {
     const noun = report.tools.length === 1 ? "tool" : "tools";
     const scope = report.staged ? `staged ${noun}` : noun;
     lines.push(`OK: ${report.tools.length} ${scope} documented in ${report.tools_dir}/.`);
+    appendStandaloneDraftHints(lines, report, true);
   } else {
     const readyCount = report.failing.filter((t) => t.draft?.ok).length;
     if (readyCount === report.failing.length) {
       lines.push("Promote ready drafts via `promote` with `skills: true` or `sim promote --skills`.");
+      appendStandaloneDraftHints(lines, report, false);
     } else if (readyCount > 0) {
       lines.push("Promote ready drafts via `promote` with `skills: true` or `sim promote --skills`, or add missing SKILL.md files.");
+      appendStandaloneDraftHints(lines, report, false);
     } else {
       lines.push(
         `Add missing ${report.skills_dir}/<stem>/SKILL.md, or draft it in ${SKILL_DRAFTS_DIR}/<stem>.md and run \`promote\`.`,
       );
+      appendStandaloneDraftHints(lines, report, true);
     }
   }
   return lines.join("\n");

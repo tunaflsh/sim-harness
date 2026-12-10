@@ -8,6 +8,7 @@ export interface InitPatch {
     vcsMode?: VcsMode;
     syncTargets?: string[];
     queueRule?: string;
+    toolRule?: string;
 }
 export interface ExecuteInitOptions {
     root: string;

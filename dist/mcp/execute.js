@@ -77,6 +77,7 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const vcsMode = optString(rawArgs, "vcs_mode");
                 const syncTargets = optStringArray(rawArgs, "sync_targets", "sync_targets must be a list of relative file path strings");
                 const queueRule = optString(rawArgs, "queue_rule");
+                const toolRule = optString(rawArgs, "tool_rule");
                 if (toolGateMode !== undefined && !TOOL_GATE_MODES.includes(toolGateMode)) {
                     throw new SimError(`tool_gate_mode must be one of ${TOOL_GATE_MODES.join(", ")}`);
                 }
@@ -98,6 +99,7 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                         ...(vcsMode !== undefined ? { vcsMode: vcsMode } : {}),
                         ...(syncTargets !== undefined ? { syncTargets } : {}),
                         ...(queueRule !== undefined ? { queueRule } : {}),
+                        ...(toolRule !== undefined ? { toolRule } : {}),
                     },
                 });
                 usageRoots = { simRoot: outcome.root, worktreeRoot: outcome.root };
@@ -204,7 +206,7 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const hasQueueTarget = qid !== undefined;
                 const hasSkillTarget = skillsAll || skill !== undefined;
                 if (!hasQueueTarget && !hasSkillTarget) {
-                    throw new SimError("pass 'id' (Q#), 'skills: true', or 'skill' (<stem>) to promote or dismiss");
+                    throw new SimError("pass 'id' (Q#), 'skills: true', or 'skill' (<name>) to promote or dismiss");
                 }
                 if (hasQueueTarget && hasSkillTarget) {
                     throw new SimError("cannot combine queue 'id' with 'skills'/'skill' in one promote call");
@@ -250,7 +252,7 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 }
                 if (dismiss) {
                     if (!skill) {
-                        throw new SimError("pass 'skill' (<stem>) with dismiss=true (cannot bulk-dismiss with skills=true)");
+                        throw new SimError("pass 'skill' (<name>) with dismiss=true (cannot bulk-dismiss with skills=true)");
                     }
                     const res = await executeDismissSkill({ simRoot, worktreeRoot, skill });
                     usageMeta.outcome = "skill_dismissed";

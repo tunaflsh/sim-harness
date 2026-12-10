@@ -146,7 +146,9 @@ test("skills/sim/SKILL.md validates and stays focused on /sim onboarding", () =>
   );
   assert.ok(body.includes("`queue`") && body.includes("`timestamp`") && body.includes("`consolidate`") && body.includes("`archive`"));
   assert.ok(
-    body.includes(".sim/skill-drafts/<stem>.md") &&
+    body.includes(".sim/skill-drafts/<name>.md") &&
+      body.includes("`tool_rule`") &&
+      body.includes("standalone skills") &&
       body.includes("`promote`") &&
       body.includes("`skills: true`") &&
       body.includes("`include_queue: true`") &&

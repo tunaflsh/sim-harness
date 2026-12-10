@@ -515,7 +515,7 @@ test("CLI rejects unknown flags and strips unrecognized extra keys from .sim/con
   assert.equal("extra_unknown_key" in loaded, false);
   assertOk(runCliSync(p, ["summary"]));
 
-  // Re-running `sim init` rewrites config.json without extra unknown keys and supports --tools-ignore and --queue-rule
+  // Re-running `sim init` rewrites config.json without extra unknown keys and supports --tools-ignore, --queue-rule, and --tool-rule
   assertOk(
     runCliSync(p, [
       "init",
@@ -525,13 +525,36 @@ test("CLI rejects unknown flags and strips unrecognized extra keys from .sim/con
       "*.tmp",
       "--queue-rule",
       "Queue failed tests and root causes via `queue` (`sim queue`).",
+      "--tool-rule",
+      "Use in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md`.",
     ]),
   );
   const rewritten = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as Record<string, unknown>;
   assert.equal("extra_unknown_key" in rewritten, false);
   assert.deepEqual(rewritten.tools_ignore, ["common_*", "*.tmp"]);
   assert.equal(rewritten.queue_rule, "Queue failed tests and root causes via `queue` (`sim queue`).");
+  assert.equal(
+    rewritten.tool_rule,
+    "Use in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md`.",
+  );
   assert.ok(blockOf(p).includes("2. Queue failed tests and root causes via `queue` (`sim queue`)."));
+  assert.ok(
+    blockOf(p).includes(
+      "3. Use in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md`.",
+    ),
+  );
+
+  // Re-running `sim init` without --tool-rule preserves tool_rule; passing --tool-rule '' resets and omits it from config.json
+  assertOk(runCliSync(p, ["init", "--summary-budget-chars", "12000"]));
+  const kept = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as Record<string, unknown>;
+  assert.equal(
+    kept.tool_rule,
+    "Use in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md`.",
+  );
+  assertOk(runCliSync(p, ["init", "--tool-rule", ""]));
+  const reset = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as Record<string, unknown>;
+  assert.equal("tool_rule" in reset, false);
+  assert.ok(blockOf(p).includes("in-process commands, live client APIs, helper mods, or scripts"));
 });
 
 test("CLI init emits a non-fatal warning for undocumented tools and no warning when clean", (t) => {

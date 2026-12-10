@@ -74,6 +74,7 @@ async function cmdInit(args, globalProject, io, usage) {
             "summary-budget-chars",
             "vcs-mode",
             "queue-rule",
+            "tool-rule",
         ]),
         repeatableStrings: new Set(["sync-target", "tools-ignore"]),
         aliases: { "-i": "--interactive" },
@@ -119,6 +120,9 @@ async function cmdInit(args, globalProject, io, usage) {
     }
     if (parsed.flags["queue-rule"] !== undefined) {
         patch.queueRule = parsed.flags["queue-rule"];
+    }
+    if (parsed.flags["tool-rule"] !== undefined) {
+        patch.toolRule = parsed.flags["tool-rule"];
     }
     const interactive = Boolean(parsed.flags.interactive);
     const outcome = await executeInit({
@@ -465,7 +469,7 @@ async function cmdPromote(args, globalProject, io, usage) {
     const hasQueueTarget = qid !== undefined;
     const hasSkillTarget = skillsAll || skill !== undefined;
     if (!hasQueueTarget && !hasSkillTarget) {
-        throw new UsageError("usage: sim promote <Q#> [--dismiss] ... | sim promote --skills | sim promote --skill <stem> [--dismiss]");
+        throw new UsageError("usage: sim promote <Q#> [--dismiss] ... | sim promote --skills | sim promote --skill <name> [--dismiss]");
     }
     if (hasQueueTarget && hasSkillTarget) {
         throw new UsageError("cannot combine <Q#> with --skills/--skill");
@@ -537,7 +541,7 @@ async function cmdPromote(args, globalProject, io, usage) {
     // Skill draft promotion or dismissal
     if (dismiss) {
         if (!skill) {
-            throw new UsageError("pass --skill <stem> with --dismiss (cannot bulk-dismiss with --skills)");
+            throw new UsageError("pass --skill <name> with --dismiss (cannot bulk-dismiss with --skills)");
         }
         const res = await executeDismissSkill({ simRoot, worktreeRoot, skill });
         usage.meta.outcome = "skill_dismissed";

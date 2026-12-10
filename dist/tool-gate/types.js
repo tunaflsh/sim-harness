@@ -5,7 +5,7 @@ export class ToolReport {
     skills_dir;
     tools;
     promoted;
-    orphan_drafts;
+    standalone_drafts;
     constructor(opts) {
         this.enabled = opts.enabled;
         this.staged = Boolean(opts.staged);
@@ -13,7 +13,7 @@ export class ToolReport {
         this.skills_dir = opts.skills_dir;
         this.tools = opts.tools ? [...opts.tools] : [];
         this.promoted = opts.promoted ? [...opts.promoted] : [];
-        this.orphan_drafts = opts.orphan_drafts ? [...opts.orphan_drafts] : [];
+        this.standalone_drafts = opts.standalone_drafts ? [...opts.standalone_drafts] : [];
     }
     get ok() {
         return this.tools.every((t) => t.ok);
@@ -43,7 +43,7 @@ export class ToolReport {
                 ...(t.draft ? { draft: { ...t.draft } } : {}),
             })),
             promoted: this.promoted.map((p) => ({ ...p })),
-            orphan_drafts: [...this.orphan_drafts],
+            standalone_drafts: this.standalone_drafts.map((d) => ({ ...d })),
         };
     }
 }

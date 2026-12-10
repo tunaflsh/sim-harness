@@ -106,14 +106,14 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "check_tools",
     description:
-      "Read-only check verifying each script or standalone tool subproject in tools_dir has a matching <skills_dir>/<stem>/SKILL.md " +
-      "with valid name and description frontmatter, and reporting pending, invalid, or orphan drafts in .sim/skill-drafts/.",
+      "Read-only check verifying each script or tool subproject in tools_dir has a matching <skills_dir>/<stem>/SKILL.md " +
+      "with valid name and description frontmatter, and reporting pending or invalid tool and standalone skill drafts in .sim/skill-drafts/ even when tools_dir is disabled.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         cwd: CWD_PROP,
-        strict: { type: "boolean", description: "Fail on undocumented tools even in warn or off mode." },
+        strict: { type: "boolean", description: "Fail on undocumented tools in tools_dir even in warn or off mode." },
       },
       required: ["cwd"],
     },
@@ -190,10 +190,10 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "promote",
     description:
-      "Accept or dismiss a queued Q# entry or finalized tool skill drafts (solo agents and top-level coordinators only). " +
+      "Accept or dismiss a queued Q# entry or finalized tool and standalone skill drafts; solo agents and top-level coordinators only. " +
       "For Q# entries, deterministically lands or drops recorded Git commits and auto-commits .sim/ledger.json in tracked mode—no manual ledger commit or follow-up git status check is needed. " +
-      "If observed and verdict were already supplied in queue, call promote with only id (no need to re-run summary first). " +
-      "Pass exactly one target: id (Q#), skills=true, or skill (<stem>).",
+      "If observed and verdict were already supplied in queue, call promote with only id without re-running summary. " +
+      "Pass exactly one target: id (Q#), skills=true, or skill (<name>).",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -205,11 +205,11 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         },
         skills: {
           type: "boolean",
-          description: "Promote all valid finalized tool skill drafts in .sim/skill-drafts/; mutually exclusive with id, skill, and dismiss.",
+          description: "Promote all valid tool and standalone skill drafts in .sim/skill-drafts/; mutually exclusive with id, skill, and dismiss.",
         },
         skill: {
           type: "string",
-          description: "Single tool skill draft stem to promote, or delete when dismiss is true; mutually exclusive with id and skills.",
+          description: "Single skill draft name to promote, or delete when dismiss is true; works for both tools_dir and standalone skills and is mutually exclusive with id and skills.",
         },
         dismiss: {
           type: "boolean",
@@ -390,8 +390,14 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       additionalProperties: false,
       properties: {
         cwd: CWD_PROP,
-        tools_dir: { type: "string", description: 'Developer tools and scripts directory; defaults to "tools". Pass "" to disable tool checks.' },
-        skills_dir: { type: "string", description: 'Tool skills directory; defaults to ".agents/skills".' },
+        tools_dir: {
+          type: "string",
+          description: 'Optional directory for CLI scripts and standalone tool subprojects; defaults to "tools". Pass "" to disable tools_dir coverage checks while keeping .sim/skill-drafts/ promotion enabled.',
+        },
+        skills_dir: {
+          type: "string",
+          description: 'Skills directory for promoted tool and standalone skills; defaults to ".agents/skills".',
+        },
         tool_gate_mode: { type: "string", enum: [...TOOL_GATE_MODES], description: 'Tool check mode; defaults to "enforce".' },
         tools_ignore: {
           type: "array",
@@ -412,6 +418,10 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         queue_rule: {
           type: "string",
           description: `Custom text replacing SIM instruction 2 in synced files; pass "" to restore the default: "${DEFAULT_QUEUE_RULE}"`,
+        },
+        tool_rule: {
+          type: "string",
+          description: 'Custom text replacing SIM instruction 3 in synced files to match repo runtime tooling conventions; pass "" to restore the default.',
         },
         install_git_hook: {
           type: "boolean",

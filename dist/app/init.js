@@ -30,6 +30,14 @@ export function applyInitPatch(base, patch = {}) {
         cfg.sync_targets = [...patch.syncTargets];
     if (patch.queueRule !== undefined)
         cfg.queue_rule = patch.queueRule;
+    if (patch.toolRule !== undefined) {
+        if (patch.toolRule.trim()) {
+            cfg.tool_rule = patch.toolRule;
+        }
+        else {
+            delete cfg.tool_rule;
+        }
+    }
     return cfg;
 }
 export async function executeInit(options) {

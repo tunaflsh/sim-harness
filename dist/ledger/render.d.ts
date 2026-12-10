@@ -8,6 +8,8 @@ export declare const EXPANDED_HEADING = "### Recorded Problems";
 export declare const INDEX_HEADING = "### Problem Index";
 export declare const PULL_RULE = "1. Call `summary` at task start and after compaction.";
 export declare const DEFAULT_QUEUE_RULE = "Queue problems with non-obvious root causes and recurring regressions via `queue`. Skip routine fixes, features, and refactors.";
+export declare function defaultToolRule(toolsDir?: string): string;
+export declare const DEFAULT_TOOL_RULE: string;
 export declare const SUMMARY_RULES: string[];
 export declare function verdictCounts(problem: Problem): string;
 export declare function headerBracket(problem: Problem): string;

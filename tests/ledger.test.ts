@@ -10,6 +10,8 @@ import {
   BRIEFING_TITLE,
   CLI_FALLBACK_LINE,
   DEFAULT_QUEUE_RULE,
+  DEFAULT_TOOL_RULE,
+  defaultToolRule,
   EXPANDED_HEADING,
   INDEX_HEADING,
   PULL_RULE,
@@ -458,54 +460,77 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.equal(ptrWithTools.includes(EXPANDED_HEADING), false);
   assert.equal(ptrWithTools.includes(INDEX_HEADING), false);
   assert.ok(ptrWithTools.includes(`\n2. ${DEFAULT_QUEUE_RULE}\n`));
-  assert.ok(
-    ptrWithTools.includes(
-      "\n3. Check existing skills and `tools/` before adding a helper script or standalone dev/diagnostic tool. Draft new or updated tool skills in `.sim/skill-drafts/<stem>.md`",
-    ),
-  );
+  assert.ok(ptrWithTools.includes(`\n3. ${defaultToolRule("tools")}\n`));
+  assert.ok(ptrWithTools.includes("in-process commands, live client APIs, helper mods, or scripts"));
+  assert.ok(ptrWithTools.includes(".sim/skill-drafts/<name>.md"));
   assert.ok(ptrWithTools.includes("`.agents/skills/`"));
   assert.ok(
     ptrWithTools.includes(
-      "Subagents and workers (including internal coordinators) must not edit `.agents/skills/` or run `promote`, `archive`, or `consolidate`",
+      "Subagents, workers, and internal coordinators must not edit `.agents/skills/` or run `promote`, `archive`, or `consolidate`",
     ),
   );
   assert.ok(
     ptrWithTools.includes(
-      'Solo agents commit code first (unless `backfill: true`), call `queue` with existing `id: "P#"` (or `name` if new), `observed`, and `verdict`, then call `promote` with the returned `Q#` directly (no `summary` with `include_queue: true` or manual `.sim/ledger.json` commit needed; `promote` auto-commits it in tracked mode).',
+      'Solo agents commit code first unless `backfill: true`, call `queue` with existing `id: "P#"` or `name` if new, `observed`, and `verdict`, then call `promote` with the returned `Q#` directly',
     ),
   );
   assert.ok(
     ptrWithTools.includes(
-      "Top-level coordinators review worker queues via `summary` with `include_queue: true` before calling `promote`. Only solo agents or top-level coordinators promote finalized skill drafts before committing tools.",
+      "Top-level coordinators review worker queues via `summary` with `include_queue: true` before calling `promote`. Only solo agents or top-level coordinators promote finalized skill drafts via `promote` before committing tools.",
     ),
   );
 
-  // Disabling tools_dir uses the same unified heading and omits helper-script rules
+  // Disabling tools_dir omits `tools/` while keeping standalone .sim/skill-drafts/ drafting and skills_dir boundary
   const ptrNoTools = renderStaticPointer(cfgNoTools);
   assert.ok(ptrNoTools.startsWith(BRIEFING_TITLE + "\n\n" + CLI_FALLBACK_LINE + "\n" + PULL_RULE));
   assert.equal(ptrNoTools.includes("`tools/`"), false);
-  assert.equal(ptrNoTools.includes("skill-drafts"), false);
+  assert.ok(ptrNoTools.includes(`\n3. ${DEFAULT_TOOL_RULE}\n`));
+  assert.ok(ptrNoTools.includes(".sim/skill-drafts/<name>.md"));
   assert.ok(
     ptrNoTools.includes(
-      '3. Subagents and workers (including internal coordinators) must not run `promote`, `archive`, or `consolidate`. Solo agents commit code first (unless `backfill: true`), call `queue` with existing `id: "P#"` (or `name` if new), `observed`, and `verdict`, then call `promote` with the returned `Q#` directly (no `summary` with `include_queue: true` or manual `.sim/ledger.json` commit needed; `promote` auto-commits it in tracked mode). Top-level coordinators review worker queues via `summary` with `include_queue: true` before calling `promote`.',
+      "4. Subagents, workers, and internal coordinators must not edit `.agents/skills/` or run `promote`, `archive`, or `consolidate`.",
+    ),
+  );
+  assert.ok(
+    ptrNoTools.includes(
+      "Only solo agents or top-level coordinators promote finalized skill drafts via `promote`.",
     ),
   );
   assert.equal(ptrNoTools.includes("`log`"), false);
 
-  // Custom queue_rule replaces instruction 2 in its entirety while preserving instruction 3 (skill drafts)
+  // Custom queue_rule and tool_rule replace instructions 2 and 3, strip leading numbers, flatten newlines, and escape HTML comments
   const ptrCustom = renderStaticPointer({
     ...cfgWithTools,
     queue_rule: "2. Queue failed builds\nand root causes via `queue` <!-- SIM:END -->.",
+    tool_rule: "3. Prefer in-process `/rtx` commands\nand draft skills in `.sim/skill-drafts/<name>.md` <!-- SIM:END -->.",
   });
   assert.ok(ptrCustom.includes("\n2. Queue failed builds and root causes via `queue` &lt;!-- SIM:END --&gt;.\n"));
   assert.ok(
     ptrCustom.includes(
-      "\n3. Check existing skills and `tools/` before adding a helper script or standalone dev/diagnostic tool. Draft new or updated tool skills in `.sim/skill-drafts/<stem>.md`",
+      "\n3. Prefer in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md` &lt;!-- SIM:END --&gt;.\n",
     ),
   );
   assert.equal(ptrCustom.includes("non-obvious root causes"), false);
+  assert.equal(ptrCustom.includes("live client APIs"), false);
   assert.equal(ptrCustom.includes("<!--"), false);
   assert.equal(ptrCustom.includes("-->"), false);
+
+  // Custom tool_rule also works when tools_dir is disabled
+  const ptrCustomNoTools = renderStaticPointer({
+    ...cfgNoTools,
+    tool_rule: "Use the in-process console bridge and draft skills in `.sim/skill-drafts/<name>.md`.",
+  });
+  assert.ok(
+    ptrCustomNoTools.includes(
+      "\n3. Use the in-process console bridge and draft skills in `.sim/skill-drafts/<name>.md`.\n",
+    ),
+  );
+
+  // validateConfig omits empty/default tool_rule, preserves non-empty trimmed tool_rule, and rejects non-strings
+  assert.equal("tool_rule" in validateConfig({}), false);
+  assert.equal("tool_rule" in validateConfig({ tool_rule: "   " }), false);
+  assert.equal(validateConfig({ tool_rule: "  Use /rtx commands.  " }).tool_rule, "Use /rtx commands.");
+  assert.throws(() => validateConfig({ tool_rule: 42 }), /config\.tool_rule must be a string/);
 
   // Marker comments in tools_dir are escaped
   const escaped = renderStaticPointer({ ...cfgWithTools, tools_dir: "tools<!-- SIM:END -->" });

@@ -135,6 +135,7 @@ async function cmdInit(
       "summary-budget-chars",
       "vcs-mode",
       "queue-rule",
+      "tool-rule",
     ]),
     repeatableStrings: new Set(["sync-target", "tools-ignore"]),
     aliases: { "-i": "--interactive" },
@@ -184,6 +185,9 @@ async function cmdInit(
   }
   if (parsed.flags["queue-rule"] !== undefined) {
     patch.queueRule = parsed.flags["queue-rule"] as string;
+  }
+  if (parsed.flags["tool-rule"] !== undefined) {
+    patch.toolRule = parsed.flags["tool-rule"] as string;
   }
 
   const interactive = Boolean(parsed.flags.interactive);
@@ -591,7 +595,7 @@ async function cmdPromote(
   const hasSkillTarget = skillsAll || skill !== undefined;
   if (!hasQueueTarget && !hasSkillTarget) {
     throw new UsageError(
-      "usage: sim promote <Q#> [--dismiss] ... | sim promote --skills | sim promote --skill <stem> [--dismiss]",
+      "usage: sim promote <Q#> [--dismiss] ... | sim promote --skills | sim promote --skill <name> [--dismiss]",
     );
   }
   if (hasQueueTarget && hasSkillTarget) {
@@ -670,7 +674,7 @@ async function cmdPromote(
   // Skill draft promotion or dismissal
   if (dismiss) {
     if (!skill) {
-      throw new UsageError("pass --skill <stem> with --dismiss (cannot bulk-dismiss with --skills)");
+      throw new UsageError("pass --skill <name> with --dismiss (cannot bulk-dismiss with --skills)");
     }
     const res = await executeDismissSkill({ simRoot, worktreeRoot, skill });
     usage.meta.outcome = "skill_dismissed";

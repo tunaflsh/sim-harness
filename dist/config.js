@@ -167,6 +167,10 @@ export function validateConfig(cfg) {
     if (typeof raw.queue_rule !== "string") {
         throw new SimError("config.queue_rule must be a string");
     }
+    if (raw.tool_rule !== undefined && typeof raw.tool_rule !== "string") {
+        throw new SimError("config.tool_rule must be a string");
+    }
+    const toolRule = typeof raw.tool_rule === "string" ? raw.tool_rule.trim() : "";
     return {
         version,
         tools_dir: toolsDir,
@@ -177,6 +181,7 @@ export function validateConfig(cfg) {
         vcs_mode: raw.vcs_mode,
         sync_targets: normTargets,
         queue_rule: raw.queue_rule.trim(),
+        ...(toolRule ? { tool_rule: toolRule } : {}),
     };
 }
 export function loadConfig(root) {

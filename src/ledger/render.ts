@@ -25,6 +25,16 @@ export const PULL_RULE = "1. Call `summary` at task start and after compaction."
 export const DEFAULT_QUEUE_RULE =
   "Queue problems with non-obvious root causes and recurring regressions via `queue`. Skip routine fixes, features, and refactors.";
 
+export function defaultToolRule(toolsDir = ""): string {
+  const scope = toolsDir ? `existing skills and \`${brief(toolsDir, 200)}/\`` : "existing skills";
+  return (
+    `Check ${scope} before adding tooling; match the repo's runtime model such as in-process commands, live client APIs, helper mods, or scripts. ` +
+    `Draft tool or standalone skills in \`.sim/skill-drafts/<name>.md\` with matching \`name\` and \`description\` frontmatter.`
+  );
+}
+
+export const DEFAULT_TOOL_RULE = defaultToolRule("");
+
 export const SUMMARY_RULES = [
   "How to use these entries:",
   "1. Treat entries as prior experience, not rigid rules.",
@@ -118,21 +128,24 @@ function formatQueueRule(cfg: SimConfig): string {
   return `2. ${custom || DEFAULT_QUEUE_RULE}`;
 }
 
+function formatToolRule(cfg: SimConfig): string {
+  const custom = oneLine(cfg.tool_rule ?? "")
+    .replace(/^3\.\s+/, "")
+    .replace(/<!--/g, "&lt;!--")
+    .replace(/-->/g, "--&gt;");
+  return `3. ${custom || defaultToolRule(cfg.tools_dir)}`;
+}
+
 function buildPointerRules(cfg: SimConfig): string[] {
-  if (cfg.tools_dir) {
-    const td = brief(cfg.tools_dir, 200);
-    const sd = brief(cfg.skills_dir || ".agents/skills", 200);
-    return [
-      PULL_RULE,
-      formatQueueRule(cfg),
-      `3. Check existing skills and \`${td}/\` before adding a helper script or standalone dev/diagnostic tool. Draft new or updated tool skills in \`.sim/skill-drafts/<stem>.md\` with \`name\` and \`description\` frontmatter matching the script stem or tool dir name.`,
-      `4. Subagents and workers (including internal coordinators) must not edit \`${sd}/\` or run \`promote\`, \`archive\`, or \`consolidate\`. Solo agents commit code first (unless \`backfill: true\`), call \`queue\` with existing \`id: "P#"\` (or \`name\` if new), \`observed\`, and \`verdict\`, then call \`promote\` with the returned \`Q#\` directly (no \`summary\` with \`include_queue: true\` or manual \`.sim/ledger.json\` commit needed; \`promote\` auto-commits it in tracked mode). Top-level coordinators review worker queues via \`summary\` with \`include_queue: true\` before calling \`promote\`. Only solo agents or top-level coordinators promote finalized skill drafts before committing tools.`,
-    ];
-  }
+  const sd = brief(cfg.skills_dir || ".agents/skills", 200);
+  const draftCommitClause = cfg.tools_dir
+    ? "Only solo agents or top-level coordinators promote finalized skill drafts via `promote` before committing tools."
+    : "Only solo agents or top-level coordinators promote finalized skill drafts via `promote`.";
   return [
     PULL_RULE,
     formatQueueRule(cfg),
-    `3. Subagents and workers (including internal coordinators) must not run \`promote\`, \`archive\`, or \`consolidate\`. Solo agents commit code first (unless \`backfill: true\`), call \`queue\` with existing \`id: "P#"\` (or \`name\` if new), \`observed\`, and \`verdict\`, then call \`promote\` with the returned \`Q#\` directly (no \`summary\` with \`include_queue: true\` or manual \`.sim/ledger.json\` commit needed; \`promote\` auto-commits it in tracked mode). Top-level coordinators review worker queues via \`summary\` with \`include_queue: true\` before calling \`promote\`.`,
+    formatToolRule(cfg),
+    `4. Subagents, workers, and internal coordinators must not edit \`${sd}/\` or run \`promote\`, \`archive\`, or \`consolidate\`. Solo agents commit code first unless \`backfill: true\`, call \`queue\` with existing \`id: "P#"\` or \`name\` if new, \`observed\`, and \`verdict\`, then call \`promote\` with the returned \`Q#\` directly; \`promote\` auto-commits \`.sim/ledger.json\` in tracked mode so no extra \`summary\` or manual ledger commit is needed. Top-level coordinators review worker queues via \`summary\` with \`include_queue: true\` before calling \`promote\`. ${draftCommitClause}`,
   ];
 }
 

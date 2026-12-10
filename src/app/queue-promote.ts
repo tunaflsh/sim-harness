@@ -428,10 +428,17 @@ export async function executePromoteSkills(options: ExecutePromoteSkillsOptions)
     options.skill !== undefined && options.skill.trim() !== ""
       ? report.promoted[0]?.name ?? options.skill.trim().replace(/\.md$/i, "")
       : null;
-  const targetOk = targetName ? (report.tools.find((t) => t.name === targetName)?.ok ?? false) : report.ok;
+  const matchedTool = targetName ? report.tools.find((t) => t.name === targetName) : undefined;
+  const targetOk = targetName
+    ? matchedTool !== undefined
+      ? matchedTool.ok
+      : report.promoted.some((p) => p.name === targetName)
+    : report.ok;
+  const hasInvalidDraft =
+    report.standalone_drafts.some((d) => !d.ok) || report.tools.some((t) => t.draft !== undefined && !t.draft.ok);
   const failed = targetName
     ? !targetOk || (!report.ok && Boolean(options.strict))
-    : !report.ok && (Boolean(options.strict) || cfg.tool_gate_mode === "enforce");
+    : hasInvalidDraft || (!report.ok && (Boolean(options.strict) || cfg.tool_gate_mode === "enforce"));
   return {
     config: cfg,
     report,

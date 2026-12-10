@@ -28,6 +28,7 @@ export interface SimConfig {
   vcs_mode: VcsMode;
   sync_targets: string[];
   queue_rule: string;
+  tool_rule?: string;
 }
 
 export const DEFAULT_SYNC_TARGETS: string[] = ["AGENTS.md"];
@@ -218,6 +219,10 @@ export function validateConfig(cfg: unknown): SimConfig {
   if (typeof raw.queue_rule !== "string") {
     throw new SimError("config.queue_rule must be a string");
   }
+  if (raw.tool_rule !== undefined && typeof raw.tool_rule !== "string") {
+    throw new SimError("config.tool_rule must be a string");
+  }
+  const toolRule = typeof raw.tool_rule === "string" ? raw.tool_rule.trim() : "";
 
   return {
     version,
@@ -229,6 +234,7 @@ export function validateConfig(cfg: unknown): SimConfig {
     vcs_mode: raw.vcs_mode as VcsMode,
     sync_targets: normTargets,
     queue_rule: raw.queue_rule.trim(),
+    ...(toolRule ? { tool_rule: toolRule } : {}),
   };
 }
 
