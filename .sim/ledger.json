@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 12,
+  "next_id": 13,
   "problems": [
     {
       "id": "P1",
@@ -428,6 +428,55 @@
             "ac59d25ffa694bb37a360be02b8f10c2d0ad19c5"
           ],
           "timestamp": "2026-12-10T21:33:31Z"
+        }
+      ]
+    },
+    {
+      "id": "P12",
+      "name": "Standalone skill draft governance and configurable runtime tool_rule",
+      "tags": [
+        "skill-drafts",
+        "tool-gate",
+        "tool-rule",
+        "onboarding"
+      ],
+      "updated_at": "2026-12-10T22:11:16Z",
+      "attempts": [
+        {
+          "attempt": 1,
+          "what": "Decoupled .sim/skill-drafts/ inspection and promotion from tools_dir via StandaloneDraftStatus/standalone_drafts across checkTools, formatToolReport, and executePromoteSkills; added optional repo-tailored tool_rule mirroring queue_rule across config, init, CLI, MCP, and renderStaticPointer, and updated /sim onboarding and tool schemas to match repo runtime models.",
+          "predicted": "Agents can draft, inspect via check_tools, and promote standalone capability/workflow skills outside tools_dir even when tools_dir is disabled while keeping tools_dir coverage enforcement intact, and repos can persist domain-specific runtime tooling conventions via optional tool_rule without bloating always-on prompts.",
+          "observed": "Passed typecheck, 89/89 unit tests, 0 plugin validation errors, 5/5 deterministic standalone-skill checks, and 6/6 live 3-trial agy and dsh E2E runs vs 0/6 baseline with 0 extra tools scripts and 100% SIM promotion. Delivered the lowest combined live cost at $0.07022 mean and $0.07268 median, the leanest synced AGENTS.md pointer at 1,200 chars, non-silent bulk-promote failure on invalid drafts, and optional repo-tailored tool_rule config omitted when unset.",
+          "verdict": "fixed",
+          "files": [
+            "src/tool-gate/types.ts",
+            "src/tool-gate/drafts.ts",
+            "src/app/queue-promote.ts",
+            "src/config.ts",
+            "src/app/init.ts",
+            "src/ledger/render.ts",
+            "src/cli/commands.ts",
+            "src/cli/help.ts",
+            "src/mcp/schemas.ts",
+            "src/mcp/execute.ts",
+            "src/index.ts",
+            "skills/sim/SKILL.md",
+            "rules/subagents.md",
+            "tests/tool-gate.test.ts",
+            "tests/ledger.test.ts",
+            "tests/cli-e2e.test.ts",
+            "tests/mcp-init.test.ts",
+            "tests/packaging.test.ts"
+          ],
+          "evidence": [
+            "pnpm run build && pnpm run typecheck && pnpm test: 89/89 pass",
+            "agy plugin validate --json .: 0 errors (1 agent, 3 skills, 1 rule, 1 mcpServer)",
+            "node /tmp/sim-skills-eval.mjs --candidate /tmp/sim-propose-sim-harness/b1-3 --skip-live: 5/5 deterministic checks pass"
+          ],
+          "commits": [
+            "095ee8504874c28ab197492f1e35461a29748629"
+          ],
+          "timestamp": "2026-12-10T22:11:16Z"
         }
       ]
     }
