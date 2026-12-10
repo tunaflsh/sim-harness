@@ -460,7 +460,7 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.ok(ptrWithTools.includes(`\n2. ${DEFAULT_QUEUE_RULE}\n`));
   assert.ok(
     ptrWithTools.includes(
-      "\n3. Check existing skills and `tools/` before writing a helper script. Draft new or updated tool skills in `.sim/skill-drafts/<stem>.md`",
+      "\n3. Check existing skills and `tools/` before adding a helper script or standalone dev/diagnostic tool. Draft new or updated tool skills in `.sim/skill-drafts/<stem>.md`",
     ),
   );
   assert.ok(ptrWithTools.includes("`.agents/skills/`"));
@@ -476,7 +476,7 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   );
   assert.ok(
     ptrWithTools.includes(
-      "Top-level coordinators review worker queues via `summary` with `include_queue: true` before calling `promote`. Only solo agents or top-level coordinators promote finalized skill drafts before committing tool scripts.",
+      "Top-level coordinators review worker queues via `summary` with `include_queue: true` before calling `promote`. Only solo agents or top-level coordinators promote finalized skill drafts before committing tools.",
     ),
   );
 
@@ -500,7 +500,7 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.ok(ptrCustom.includes("\n2. Queue failed builds and root causes via `queue` &lt;!-- SIM:END --&gt;.\n"));
   assert.ok(
     ptrCustom.includes(
-      "\n3. Check existing skills and `tools/` before writing a helper script. Draft new or updated tool skills in `.sim/skill-drafts/<stem>.md`",
+      "\n3. Check existing skills and `tools/` before adding a helper script or standalone dev/diagnostic tool. Draft new or updated tool skills in `.sim/skill-drafts/<stem>.md`",
     ),
   );
   assert.equal(ptrCustom.includes("non-obvious root causes"), false);

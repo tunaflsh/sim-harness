@@ -424,7 +424,14 @@ export async function executePromoteSkills(options: ExecutePromoteSkillsOptions)
       report: checkTools(options.worktreeRoot, loaded, { promote: true, skill: options.skill }),
     };
   });
-  const failed = !report.ok && (Boolean(options.strict) || cfg.tool_gate_mode === "enforce");
+  const targetName =
+    options.skill !== undefined && options.skill.trim() !== ""
+      ? report.promoted[0]?.name ?? options.skill.trim().replace(/\.md$/i, "")
+      : null;
+  const targetOk = targetName ? (report.tools.find((t) => t.name === targetName)?.ok ?? false) : report.ok;
+  const failed = targetName
+    ? !targetOk || (!report.ok && Boolean(options.strict))
+    : !report.ok && (Boolean(options.strict) || cfg.tool_gate_mode === "enforce");
   return {
     config: cfg,
     report,

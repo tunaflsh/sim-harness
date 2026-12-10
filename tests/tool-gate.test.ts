@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import { defaultConfig, loadConfig, validateConfig, writeConfig } from "../src/config.js";
 import { SimError } from "../src/core/errors.js";
+import { PROJECT_MANIFESTS } from "../src/index.js";
 import { checkTools, formatToolReport, SKILL_DRAFTS_DIR } from "../src/tool-gate/drafts.js";
 import { ToolReport, type ToolReportDict, type ToolStatus } from "../src/tool-gate/types.js";
 import { assertOk, copyToyProject, gitAvailable, initGitRepo, makeSkill, makeTempDir, makeTool, rmDir, runCliSync } from "./helpers.js";
@@ -318,4 +319,144 @@ test("check-tools reports drafts in .sim/skill-drafts/ and promote --skills / --
   // Low-level library guard still rejects staged + promote combination; CLI check-tools rejects --promote
   assert.throws(() => checkTools(dir, loadConfig(dir), { staged: true, promote: true }), SimError);
   assert.equal(runCliSync(dir, ["check-tools", "--promote"]).status, 2);
+});
+
+test("detects standalone manifest subprojects across ecosystems while ignoring Makefile, plain dirs, and top-level manifests", (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmDir(dir));
+  setupProj(dir);
+
+  assert.equal(PROJECT_MANIFESTS.has("Makefile"), false);
+
+  const manifestCases: Array<[string, string]> = [
+    ["gradle-groovy", "build.gradle"],
+    ["gradle-kts", "build.gradle.kts"],
+    ["gradle-settings-groovy", "settings.gradle"],
+    ["gradle-settings-kts", "settings.gradle.kts"],
+    ["maven-tool", "pom.xml"],
+    ["rust-inspector", "Cargo.toml"],
+    ["go-dumper", "go.mod"],
+    ["cmake-probe", "CMakeLists.txt"],
+    ["meson-probe", "meson.build"],
+    ["py-analyzer", "pyproject.toml"],
+    ["node-viewer", "package.json"],
+  ];
+
+  assert.equal(manifestCases.length, PROJECT_MANIFESTS.size);
+  for (const [subdir, manifest] of manifestCases) {
+    assert.equal(PROJECT_MANIFESTS.has(manifest), true);
+    const subPath = path.join(dir, "tools", subdir);
+    fs.mkdirSync(subPath, { recursive: true });
+    fs.writeFileSync(path.join(subPath, manifest), "# manifest\n", "utf8");
+  }
+
+  // Non-tool directories (including Sphinx-style docs/Makefile) and top-level non-script files stay ignored
+  for (const [rel, body] of [
+    ["tools/pyproject.toml", '[project]\nname = "meta"\n'],
+    ["tools/package.json", '{"private":true}\n'],
+    ["tools/Cargo.toml", '[workspace]\n'],
+    ["tools/config.json", '{"version":1}\n'],
+    ["tools/README.md", "# tools\n"],
+    ["tools/AGENTS.md", "# notes\n"],
+    ["tools/uv.lock", "version = 1\n"],
+    ["tools/src/lib.py", "def f(): return 1\n"],
+    ["tools/docs/Makefile", "html:\n\tsphinx-build . _build\n"],
+    ["tools/tests/sample.py", "assert True\n"],
+    ["tools/results/out.json", "{}\n"],
+    ["tools/assets/logo.png", "png"],
+  ]) {
+    const full = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, body, "utf8");
+  }
+  fs.mkdirSync(path.join(dir, "tools", "empty-dir"), { recursive: true });
+
+  const report = checkWith(dir);
+  assert.equal(report.ok, false);
+  const expectedNames = manifestCases.map(([subdir]) => subdir).sort();
+  assert.deepEqual(
+    report.tools.map((x) => x.name),
+    expectedNames,
+  );
+
+  // tools_ignore cleanly excludes manifest subprojects by exact name or glob
+  const filtered = checkWith(dir, { tools_ignore: ["node-viewer", "gradle-settings-*"] });
+  assert.deepEqual(
+    filtered.tools.map((x) => x.name),
+    expectedNames.filter((n) => n !== "node-viewer" && !n.startsWith("gradle-settings-")),
+  );
+});
+
+test("check-tools --staged and draft promotion work end-to-end for Gradle and Cargo subprojects", (t) => {
+  if (!gitAvailable()) {
+    t.skip("git not installed");
+    return;
+  }
+  const dir = makeTempDir();
+  t.after(() => rmDir(dir));
+  copyToyProject(dir, true);
+  assertOk(runCliSync(dir, ["init"]));
+
+  spawnSync("git", ["add", "."], { cwd: dir, encoding: "utf8" });
+  spawnSync("git", ["commit", "-q", "-m", "initial"], { cwd: dir, encoding: "utf8" });
+
+  // Add Gradle and Cargo subprojects without any top-level executable files
+  const gradleSrc = path.join(dir, "tools", "rtx-devtools", "src", "main", "java");
+  fs.mkdirSync(gradleSrc, { recursive: true });
+  fs.writeFileSync(path.join(dir, "tools", "rtx-devtools", "build.gradle.kts"), 'plugins { java }\n', "utf8");
+  fs.writeFileSync(path.join(gradleSrc, "DevTools.java"), "public class DevTools {}\n", "utf8");
+
+  const cargoSrc = path.join(dir, "tools", "shader-inspector", "src");
+  fs.mkdirSync(cargoSrc, { recursive: true });
+  fs.writeFileSync(path.join(dir, "tools", "shader-inspector", "Cargo.toml"), '[package]\nname = "shader-inspector"\n', "utf8");
+  fs.writeFileSync(path.join(cargoSrc, "main.rs"), "fn main() {}\n", "utf8");
+
+  // Stage only a nested Java file inside rtx-devtools -> --staged catches rtx-devtools and ignores unstaged shader-inspector
+  spawnSync("git", ["add", "tools/rtx-devtools/src/main/java/DevTools.java"], { cwd: dir, encoding: "utf8" });
+  const stagedFail = runCliSync(dir, ["check-tools", "--staged", "--strict", "--json"]);
+  assert.equal(stagedFail.status, 1);
+  const stagedReport = JSON.parse(stagedFail.stdout) as ToolReportDict;
+  assert.equal(stagedReport.ok, false);
+  assert.deepEqual(
+    stagedReport.tools.map((x) => x.name),
+    ["rtx-devtools"],
+  );
+
+  // Draft and promote skill for rtx-devtools -> --staged passes cleanly
+  const draftsDir = path.join(dir, SKILL_DRAFTS_DIR);
+  fs.mkdirSync(draftsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(draftsDir, "rtx-devtools.md"),
+    "---\nname: rtx-devtools\ndescription: Build and run the Gradle devtools subproject.\n---\n\n# rtx-devtools\n",
+    "utf8",
+  );
+  const promoGradle = assertOk(runCliSync(dir, ["promote", "--skill", "rtx-devtools", "--json"]));
+  const promoGradleJson = JSON.parse(promoGradle.stdout) as ToolReportDict;
+  assert.equal(promoGradleJson.ok, false); // shader-inspector still undocumented in full tree
+  assert.deepEqual(promoGradleJson.promoted, [
+    { name: "rtx-devtools", from: ".sim/skill-drafts/rtx-devtools.md", to: ".agents/skills/rtx-devtools/SKILL.md" },
+  ]);
+  const stagedPass = assertOk(runCliSync(dir, ["check-tools", "--staged", "--strict"]));
+  assert.match(stagedPass.stdout, /OK: 1 staged tool documented in tools\//);
+
+  // Explicit --strict on single-skill promote still fails if other undocumented tools remain
+  fs.mkdirSync(draftsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(draftsDir, "rtx-devtools.md"),
+    "---\nname: rtx-devtools\ndescription: Build and run the Gradle devtools subproject (v2).\n---\n\n# rtx-devtools\n",
+    "utf8",
+  );
+  const promoGradleStrict = runCliSync(dir, ["promote", "--skill", "rtx-devtools", "--strict"]);
+  assert.equal(promoGradleStrict.status, 1);
+
+  // Draft and promote skill for shader-inspector -> full check-tools passes
+  fs.mkdirSync(draftsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(draftsDir, "shader-inspector.md"),
+    "---\nname: shader-inspector\ndescription: Inspect SPIR-V shaders with the Rust CLI subproject.\n---\n\n# shader-inspector\n",
+    "utf8",
+  );
+  const promoCargo = assertOk(runCliSync(dir, ["promote", "--skills"]));
+  assert.ok(promoCargo.stdout.includes("Promoted .sim/skill-drafts/shader-inspector.md -> .agents/skills/shader-inspector/SKILL.md"));
+  assert.ok(promoCargo.stdout.includes("OK: 2 tools documented in tools/."));
 });

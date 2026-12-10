@@ -28,6 +28,19 @@ export const SCRIPT_EXTENSIONS = new Set([
     ".bat",
     ".cmd",
 ]);
+export const PROJECT_MANIFESTS = new Set([
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "pom.xml",
+    "Cargo.toml",
+    "go.mod",
+    "CMakeLists.txt",
+    "meson.build",
+    "pyproject.toml",
+    "package.json",
+]);
 export const IGNORED_NAMES = new Set(["__pycache__", "__init__.py", "node_modules", "LICENSE", "Makefile"]);
 export const IGNORED_SUFFIXES = [".md", ".pyc", ".pyo", ".swp", ".swo", ".bak", ".orig", ".tmp", "~"];
 function globToRegExp(pattern) {
@@ -140,7 +153,7 @@ function isToolDir(dirPath) {
         if (!st.isFile()) {
             continue;
         }
-        if (e.name === "__main__.py" || isExecutable(st)) {
+        if (e.name === "__main__.py" || PROJECT_MANIFESTS.has(e.name) || isExecutable(st)) {
             return true;
         }
     }

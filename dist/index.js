@@ -23,7 +23,7 @@ export { configureVcs, EXCLUDE_COMMENT, EXCLUDE_LINE, gitExcludePath, TRANSIENT_
 export { applyPreCommitHook, HOOK_END, HOOK_START, installGitHook, renderPreCommitBlock, } from "./sync/hook.js";
 export { ToolReport, } from "./tool-gate/types.js";
 export { parseFrontmatter, validateSkill } from "./tool-gate/frontmatter.js";
-export { discoverTools, getStagedToolEntries, IGNORED_NAMES, IGNORED_SUFFIXES, SCRIPT_EXTENSIONS, toolName, } from "./tool-gate/discovery.js";
+export { discoverTools, getStagedToolEntries, IGNORED_NAMES, IGNORED_SUFFIXES, PROJECT_MANIFESTS, SCRIPT_EXTENSIONS, toolName, } from "./tool-gate/discovery.js";
 export { checkTools, dismissSkillDraft, formatToolReport, SKILL_DRAFTS_DIR, SKILL_FILE, } from "./tool-gate/drafts.js";
 export { runCli } from "./cli.js";
 export { executeSimTool, handleJsonRpcMessage, READ_ONLY_SIM_TOOLS, SIM_TOOL_DEFINITIONS, SIM_TOOL_NAMES, startStdioServer, } from "./mcp.js";

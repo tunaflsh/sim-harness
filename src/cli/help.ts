@@ -14,7 +14,7 @@ Commands:
   consolidate  Non-destructively generalize or re-scope problems into a new entry
   summary      Print the SIM briefing of accepted problems (--include-queue for coordinator)
   find         Search accepted problems, or pass --id P#|Q# for full details
-  check-tools  Read-only check verifying tools_dir scripts have SKILL.md docs
+  check-tools  Read-only check verifying tools_dir scripts and tool subprojects have SKILL.md docs
   stats        Inspect local SIM usage metrics and per-problem ledger relevance
 
 Global options:
@@ -28,7 +28,7 @@ export const SUB_HELP: Record<string, string> = {
   --tools-dir DIR             Tools directory ('' disables the tool gate)
   --skills-dir DIR            Skills directory (default: .agents/skills)
   --tool-gate-mode MODE       enforce | warn | off
-  --tools-ignore GLOB         Repeatable; filename glob in tools_dir to ignore
+  --tools-ignore GLOB         Repeatable; entry glob in tools_dir to ignore
   --summary-budget-chars N    Char budget before switching to 1-line index (default: 16000)
   --vcs-mode MODE             tracked (default) | local (.git/info/exclude)
   --sync-target PATH          Repeatable; relative instruction file path (default: AGENTS.md)

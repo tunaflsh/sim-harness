@@ -1,5 +1,6 @@
 import { type SimConfig } from "../config.js";
 export declare const SCRIPT_EXTENSIONS: Set<string>;
+export declare const PROJECT_MANIFESTS: ReadonlySet<string>;
 export declare const IGNORED_NAMES: Set<string>;
 export declare const IGNORED_SUFFIXES: string[];
 export declare function toolName(entry: string): string;

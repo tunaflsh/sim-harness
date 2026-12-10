@@ -31,6 +31,20 @@ export const SCRIPT_EXTENSIONS = new Set([
   ".cmd",
 ]);
 
+export const PROJECT_MANIFESTS: ReadonlySet<string> = new Set([
+  "build.gradle",
+  "build.gradle.kts",
+  "settings.gradle",
+  "settings.gradle.kts",
+  "pom.xml",
+  "Cargo.toml",
+  "go.mod",
+  "CMakeLists.txt",
+  "meson.build",
+  "pyproject.toml",
+  "package.json",
+]);
+
 export const IGNORED_NAMES = new Set(["__pycache__", "__init__.py", "node_modules", "LICENSE", "Makefile"]);
 export const IGNORED_SUFFIXES = [".md", ".pyc", ".pyo", ".swp", ".swo", ".bak", ".orig", ".tmp", "~"];
 
@@ -140,7 +154,7 @@ function isToolDir(dirPath: string): boolean {
     if (!st.isFile()) {
       continue;
     }
-    if (e.name === "__main__.py" || isExecutable(st)) {
+    if (e.name === "__main__.py" || PROJECT_MANIFESTS.has(e.name) || isExecutable(st)) {
       return true;
     }
   }

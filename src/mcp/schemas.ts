@@ -106,7 +106,7 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "check_tools",
     description:
-      "Read-only check verifying each script or tool directory in tools_dir has a matching <skills_dir>/<stem>/SKILL.md " +
+      "Read-only check verifying each script or standalone tool subproject in tools_dir has a matching <skills_dir>/<stem>/SKILL.md " +
       "with valid name and description frontmatter, and reporting pending, invalid, or orphan drafts in .sim/skill-drafts/.",
     inputSchema: {
       type: "object",
@@ -205,11 +205,11 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         },
         skills: {
           type: "boolean",
-          description: "Promote all valid finalized drafts in .sim/skill-drafts/; mutually exclusive with id, skill, and dismiss.",
+          description: "Promote all valid finalized tool skill drafts in .sim/skill-drafts/; mutually exclusive with id, skill, and dismiss.",
         },
         skill: {
           type: "string",
-          description: "Single skill draft stem to promote, or delete when dismiss is true; mutually exclusive with id and skills.",
+          description: "Single tool skill draft stem to promote, or delete when dismiss is true; mutually exclusive with id and skills.",
         },
         dismiss: {
           type: "boolean",
@@ -390,13 +390,13 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       additionalProperties: false,
       properties: {
         cwd: CWD_PROP,
-        tools_dir: { type: "string", description: 'Helper scripts directory; defaults to "tools". Pass "" to disable tool checks.' },
+        tools_dir: { type: "string", description: 'Developer tools and scripts directory; defaults to "tools". Pass "" to disable tool checks.' },
         skills_dir: { type: "string", description: 'Tool skills directory; defaults to ".agents/skills".' },
         tool_gate_mode: { type: "string", enum: [...TOOL_GATE_MODES], description: 'Tool check mode; defaults to "enforce".' },
         tools_ignore: {
           type: "array",
           items: { type: "string" },
-          description: 'Filename globs in tools_dir to ignore, e.g. ["common_*"].',
+          description: 'Entry globs in tools_dir to ignore, e.g. ["common_*", "docs-site"].',
         },
         summary_budget_chars: { type: "integer", description: "Char budget before summary switches to a 1-line index; defaults to 16000." },
         vcs_mode: {

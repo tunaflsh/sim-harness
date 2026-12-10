@@ -200,6 +200,7 @@ export {
   getStagedToolEntries,
   IGNORED_NAMES,
   IGNORED_SUFFIXES,
+  PROJECT_MANIFESTS,
   SCRIPT_EXTENSIONS,
   toolName,
 } from "./tool-gate/discovery.js";

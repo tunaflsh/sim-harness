@@ -100,8 +100,8 @@ function buildPointerRules(cfg) {
         return [
             PULL_RULE,
             formatQueueRule(cfg),
-            `3. Check existing skills and \`${td}/\` before writing a helper script. Draft new or updated tool skills in \`.sim/skill-drafts/<stem>.md\` with \`name\` and \`description\` frontmatter matching the script stem or tool dir name.`,
-            `4. Subagents and workers (including internal coordinators) must not edit \`${sd}/\` or run \`promote\`, \`archive\`, or \`consolidate\`. Solo agents commit code first (unless \`backfill: true\`), call \`queue\` with existing \`id: "P#"\` (or \`name\` if new), \`observed\`, and \`verdict\`, then call \`promote\` with the returned \`Q#\` directly (no \`summary\` with \`include_queue: true\` or manual \`.sim/ledger.json\` commit needed; \`promote\` auto-commits it in tracked mode). Top-level coordinators review worker queues via \`summary\` with \`include_queue: true\` before calling \`promote\`. Only solo agents or top-level coordinators promote finalized skill drafts before committing tool scripts.`,
+            `3. Check existing skills and \`${td}/\` before adding a helper script or standalone dev/diagnostic tool. Draft new or updated tool skills in \`.sim/skill-drafts/<stem>.md\` with \`name\` and \`description\` frontmatter matching the script stem or tool dir name.`,
+            `4. Subagents and workers (including internal coordinators) must not edit \`${sd}/\` or run \`promote\`, \`archive\`, or \`consolidate\`. Solo agents commit code first (unless \`backfill: true\`), call \`queue\` with existing \`id: "P#"\` (or \`name\` if new), \`observed\`, and \`verdict\`, then call \`promote\` with the returned \`Q#\` directly (no \`summary\` with \`include_queue: true\` or manual \`.sim/ledger.json\` commit needed; \`promote\` auto-commits it in tracked mode). Top-level coordinators review worker queues via \`summary\` with \`include_queue: true\` before calling \`promote\`. Only solo agents or top-level coordinators promote finalized skill drafts before committing tools.`,
         ];
     }
     return [
