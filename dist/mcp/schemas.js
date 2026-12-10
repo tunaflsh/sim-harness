@@ -83,7 +83,8 @@ export const SIM_TOOL_DEFINITIONS = [
     {
         name: "check_tools",
         description: "Read-only check verifying each script or tool subproject in tools_dir has a matching <skills_dir>/<stem>/SKILL.md " +
-            "with valid name and description frontmatter, and reporting pending or invalid tool and standalone skill drafts in .sim/skill-drafts/ even when tools_dir is disabled.",
+            "with valid name and description frontmatter, and reporting pending or invalid tool and standalone skill drafts in .sim/skill-drafts/ even when tools_dir is disabled. " +
+            "Standalone drafts need no 1:1 tools_dir entry; pair a slim hub skill with split capability skills.",
         inputSchema: {
             type: "object",
             additionalProperties: false,

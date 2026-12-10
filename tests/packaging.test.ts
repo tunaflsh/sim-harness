@@ -149,6 +149,10 @@ test("skills/sim/SKILL.md validates and stays focused on /sim onboarding", () =>
     body.includes(".sim/skill-drafts/<name>.md") &&
       body.includes("`tool_rule`") &&
       body.includes("standalone skills") &&
+      body.includes("multi-capability tool subproject") &&
+      body.includes("slim hub") &&
+      body.includes("focused standalone capability skills") &&
+      body.includes("no 1:1 script requirement") &&
       body.includes("`promote`") &&
       body.includes("`skills: true`") &&
       body.includes("`include_queue: true`") &&
@@ -315,6 +319,13 @@ test("Cordis/DSH apply() registers SkillProvider (3 skills) and 10 native sim_* 
     assertBooleanAdditionalProperties(tool.parameters, `${tool.name}.parameters`);
     assert.equal(tool.isConcurrencySafe({}), readOnlyNames.has(tool.name), `${tool.name} concurrency safety mismatch`);
   }
+  const dshCheckToolsDesc = byName.get("sim_check_tools")!.description;
+  assert.ok(
+    dshCheckToolsDesc.includes("1:1 tools_dir") &&
+      dshCheckToolsDesc.includes("slim hub skill") &&
+      dshCheckToolsDesc.includes("split capability skills"),
+    `sim_check_tools description should explain hub + split capability skills: ${dshCheckToolsDesc}`,
+  );
 
   // Exercise registered DSH `sim_*` tools inheriting cwd from workingDirectory.get(exec.agent.session)
   const initOut = await byName.get("sim_init")!.execute({}, { agent: { session: fakeSession } });

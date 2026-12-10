@@ -78,6 +78,14 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
       }
     }
   }
+  const checkToolsSchema = tools.find((tool) => tool.name === "check_tools");
+  assert.ok(
+    checkToolsSchema &&
+      checkToolsSchema.description.includes("1:1 tools_dir") &&
+      checkToolsSchema.description.includes("slim hub skill") &&
+      checkToolsSchema.description.includes("split capability skills"),
+    `check_tools description should explain hub + split capability skills: ${checkToolsSchema?.description ?? ""}`,
+  );
 
   // 3. init against temp project passed via `cwd` (including flat options + unknown-key rejection)
   const badInitKey = await client.callTool("init", { cwd: project, toolsDir: "scripts" });
