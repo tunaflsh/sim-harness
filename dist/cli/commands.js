@@ -75,6 +75,7 @@ async function cmdInit(args, globalProject, io, usage) {
             "vcs-mode",
             "queue-rule",
             "tool-rule",
+            "propose-dir",
         ]),
         repeatableStrings: new Set(["sync-target", "tools-ignore"]),
         aliases: { "-i": "--interactive" },
@@ -123,6 +124,9 @@ async function cmdInit(args, globalProject, io, usage) {
     }
     if (parsed.flags["tool-rule"] !== undefined) {
         patch.toolRule = parsed.flags["tool-rule"];
+    }
+    if (parsed.flags["propose-dir"] !== undefined) {
+        patch.proposeDir = parsed.flags["propose-dir"];
     }
     const interactive = Boolean(parsed.flags.interactive);
     const outcome = await executeInit({
@@ -563,7 +567,7 @@ async function cmdPromote(args, globalProject, io, usage) {
 async function cmdPropose(args, globalProject, io, usage) {
     const parsed = parseSubArgs(args, {
         booleans: new Set(["status", "json"]),
-        strings: new Set(["goal", "count", "base-dir", "baseline", "eval-cmd", "setup-cmd", "batch"]),
+        strings: new Set(["goal", "count", "baseline", "eval-cmd", "setup-cmd", "batch"]),
         aliases: { "--batch-id": "--batch" },
     });
     if (parsed.help) {
@@ -613,7 +617,6 @@ async function cmdPropose(args, globalProject, io, usage) {
         callingDir: worktreeRoot,
         goal,
         count,
-        baseDir: parsed.flags["base-dir"],
         baseline: parsed.flags.baseline,
         evalCmd: parsed.flags["eval-cmd"],
         setupCmd: parsed.flags["setup-cmd"],

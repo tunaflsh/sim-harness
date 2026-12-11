@@ -30,6 +30,7 @@ export interface InitPatch {
   syncTargets?: string[];
   queueRule?: string;
   toolRule?: string;
+  proposeDir?: string;
 }
 
 export interface ExecuteInitOptions {
@@ -82,6 +83,13 @@ export function applyInitPatch(base: SimConfig, patch: InitPatch = {}): SimConfi
       cfg.tool_rule = patch.toolRule;
     } else {
       delete cfg.tool_rule;
+    }
+  }
+  if (patch.proposeDir !== undefined) {
+    if (patch.proposeDir.trim()) {
+      cfg.propose_dir = patch.proposeDir;
+    } else {
+      delete cfg.propose_dir;
     }
   }
   return cfg;

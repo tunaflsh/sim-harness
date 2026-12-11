@@ -7,7 +7,7 @@ export { detectGitWorktree, FIND_COMMIT_FILES_LIMIT, normalizeCommitShas, parseG
 export {} from "./core/lock.js";
 export { nowIso } from "./core/utils.js";
 export { applyPromoteGitAction, commitLedgerIfTracked, continuePromoteGitAction } from "./git/promote.js";
-export { findMatchingQueueItems, hasSymlinkedNodeModules, inspectProposalBatch, prepareProposalWorktrees, readCandidateDiffStat, removeProposalSlot, } from "./git/propose.js";
+export { findMatchingQueueItems, hasSymlinkedNodeModules, inspectProposalBatch, prepareProposalWorktrees, readCandidateDiffStat, removeProposalSlot, resolveProposeParentDir, } from "./git/propose.js";
 export { executeProposePrepare, executeProposeStatus, executeSelect, renderProposalDispatchPlan, renderProposalStatus, } from "./app/propose.js";
 export { resolveQueueCommits, resolveQueueGitProvenance } from "./git/provenance.js";
 export { ON_PUSHED_MODES, PromoteConflictError, } from "./git/types.js";

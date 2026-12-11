@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { SimError } from "./core/errors.js";
@@ -9,7 +10,9 @@ import { isPlainObject, isStrictInt, normalizeSlashes } from "./core/utils.js";
 export const VERSION = "1.0.0";
 export const SIM_DIR = ".sim";
 export const CONFIG_FILE = "config.json";
+export const LOCAL_CONFIG_FILE = "local.json";
 export const LOCK_FILE = ".lock";
+export const PROPOSE_WORKTREES_DIR = ".sim/worktrees";
 export const CONFIG_VERSION = 1;
 
 export const TOOL_GATE_MODES = ["enforce", "warn", "off"] as const;
@@ -29,6 +32,11 @@ export interface SimConfig {
   sync_targets: string[];
   queue_rule: string;
   tool_rule?: string;
+  propose_dir?: string;
+}
+
+export interface SimLocalConfig {
+  propose_dir?: string;
 }
 
 export const DEFAULT_SYNC_TARGETS: string[] = ["AGENTS.md"];
@@ -51,6 +59,10 @@ export function simDir(root: string): string {
 
 export function configPath(root: string): string {
   return path.join(root, SIM_DIR, CONFIG_FILE);
+}
+
+export function localConfigPath(root: string): string {
+  return path.join(root, SIM_DIR, LOCAL_CONFIG_FILE);
 }
 
 export function lockPath(root: string): string {
@@ -149,6 +161,29 @@ function normDir(value: unknown, key: string): string {
   return v;
 }
 
+export function normalizePortableProposeDir(value: unknown): string {
+  if (typeof value !== "string") {
+    throw new SimError("config.propose_dir must be a string");
+  }
+  const trimmed = value.trim();
+  if (trimmed === "") {
+    return "";
+  }
+  const v = normalizeSlashes(trimmed);
+  if (path.isAbsolute(v) || v.startsWith("/") || /^[A-Za-z]:/.test(v) || v.split("/").includes("..")) {
+    throw new SimError(
+      `config.propose_dir must be "" or "${PROPOSE_WORKTREES_DIR}" (or a relative subdirectory under it); use ${SIM_DIR}/${LOCAL_CONFIG_FILE} for machine-specific external paths`,
+    );
+  }
+  const norm = path.posix.normalize(v).replace(/\/+$/, "");
+  if (norm !== PROPOSE_WORKTREES_DIR && !norm.startsWith(`${PROPOSE_WORKTREES_DIR}/`)) {
+    throw new SimError(
+      `config.propose_dir must be "" or "${PROPOSE_WORKTREES_DIR}" (or a relative subdirectory under it), got ${JSON.stringify(value)}; use ${SIM_DIR}/${LOCAL_CONFIG_FILE} for machine-specific external paths`,
+    );
+  }
+  return norm;
+}
+
 export function validateConfig(cfg: unknown): SimConfig {
   if (!isPlainObject(cfg)) {
     throw new SimError("config.json must contain a JSON object");
@@ -223,6 +258,7 @@ export function validateConfig(cfg: unknown): SimConfig {
     throw new SimError("config.tool_rule must be a string");
   }
   const toolRule = typeof raw.tool_rule === "string" ? raw.tool_rule.trim() : "";
+  const proposeDir = raw.propose_dir !== undefined ? normalizePortableProposeDir(raw.propose_dir) : "";
 
   return {
     version,
@@ -235,7 +271,42 @@ export function validateConfig(cfg: unknown): SimConfig {
     sync_targets: normTargets,
     queue_rule: raw.queue_rule.trim(),
     ...(toolRule ? { tool_rule: toolRule } : {}),
+    ...(proposeDir ? { propose_dir: proposeDir } : {}),
   };
+}
+
+export function validateLocalConfig(raw: unknown): SimLocalConfig {
+  if (!isPlainObject(raw)) {
+    throw new SimError(`${SIM_DIR}/${LOCAL_CONFIG_FILE} must contain a JSON object`);
+  }
+  const unknownKeys = Object.keys(raw).filter((k) => k !== "propose_dir");
+  if (unknownKeys.length > 0) {
+    throw new SimError(`${SIM_DIR}/${LOCAL_CONFIG_FILE} contains unknown key(s): ${unknownKeys.join(", ")}`);
+  }
+  if (raw.propose_dir === undefined) {
+    return {};
+  }
+  if (typeof raw.propose_dir !== "string") {
+    throw new SimError(`${SIM_DIR}/${LOCAL_CONFIG_FILE} propose_dir must be a string`);
+  }
+  const trimmed = raw.propose_dir.trim();
+  if (trimmed === "") {
+    throw new SimError(
+      `${SIM_DIR}/${LOCAL_CONFIG_FILE} propose_dir must be "${PROPOSE_WORKTREES_DIR}" (or a subdirectory under it) or an external directory outside the Git repository`,
+    );
+  }
+  return { propose_dir: trimmed };
+}
+
+export function loadLocalConfig(root: string): SimLocalConfig {
+  const p = localConfigPath(root);
+  if (!fs.existsSync(p)) {
+    return {};
+  }
+  if (!isExistingFile(p)) {
+    throw new SimError(`${SIM_DIR}/${LOCAL_CONFIG_FILE} must be a regular JSON file`);
+  }
+  return validateLocalConfig(readJson(p));
 }
 
 export function loadConfig(root: string): SimConfig {

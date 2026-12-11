@@ -1,3 +1,4 @@
+import { type SimConfig, type SimLocalConfig } from "../config.js";
 import type { ProposalBatch, ProposalSlot } from "../proposals.js";
 import { type QueueItem } from "../queue.js";
 export interface PrepareProposalWorktreesOptions {
@@ -5,7 +6,7 @@ export interface PrepareProposalWorktreesOptions {
     callingDir: string;
     batchId: string;
     count: number;
-    baseDir?: string;
+    parentDir?: string;
 }
 export interface PrepareProposalWorktreesResult {
     baseCommit: string;
@@ -61,6 +62,12 @@ export declare function requirePrimaryGitWorktree(callingDir: string, actionLabe
 export declare function hasSymlinkedNodeModules(worktreeDir: string, simRelPrefix?: string): boolean;
 export declare function readCandidateDiffStat(repoDir: string, baseCommit?: string, tipCommit?: string): string;
 export declare function findMatchingQueueItems(slot: ProposalSlot, queueItems: QueueItem[]): QueueItem[];
+export declare function resolveProposeParentDir(options: {
+    simRoot: string;
+    primaryTop: string;
+    config: SimConfig;
+    localConfig: SimLocalConfig;
+}): string;
 export declare function prepareProposalWorktrees(options: PrepareProposalWorktreesOptions): PrepareProposalWorktreesResult;
 export declare function inspectProposalBatch(simRoot: string, batch: ProposalBatch, queueItems: QueueItem[]): ProposalBatchStatus;
-export declare function removeProposalSlot(primaryTop: string, primaryBranch: string | undefined, slot: ProposalSlot): RemoveProposalSlotResult;
+export declare function removeProposalSlot(primaryTop: string, primaryBranch: string | undefined, slot: ProposalSlot, simRoot?: string): RemoveProposalSlotResult;

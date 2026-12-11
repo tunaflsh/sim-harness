@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { CONFIG_FILE, loadConfig, loadLocalConfig, LOCAL_CONFIG_FILE, PROPOSE_WORKTREES_DIR, SIM_DIR, } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { realpathSafe } from "../core/fs.js";
 import { COMMIT_HASH_RE, detectGitWorktree, runGit, runGitReadOnly } from "../core/git.js";
@@ -60,15 +61,72 @@ export function findMatchingQueueItems(slot, queueItems) {
     })
         .sort((a, b) => queueIdNum(a.id) - queueIdNum(b.id));
 }
-function tryRemoveEmptyTempBatchDir(dirPath) {
+function isWithinDir(candidate, parentDir) {
+    return candidate === parentDir || candidate.startsWith(parentDir + path.sep);
+}
+export function resolveProposeParentDir(options) {
+    const { simRoot, primaryTop, config, localConfig } = options;
+    const canonPrimaryTop = realpathSafe(primaryTop);
+    const allowedWorktreesRoot = realpathSafe(path.join(simRoot, SIM_DIR, "worktrees"));
+    if (localConfig.propose_dir !== undefined) {
+        const raw = localConfig.propose_dir;
+        const resolved = path.resolve(simRoot, raw);
+        const canon = realpathSafe(resolved);
+        const outsideRepo = !isWithinDir(canon, canonPrimaryTop);
+        const insideSimWorktrees = isWithinDir(canon, allowedWorktreesRoot);
+        if (!outsideRepo && !insideSimWorktrees) {
+            throw new SimError(`${SIM_DIR}/${LOCAL_CONFIG_FILE} propose_dir (${raw}) must be "${PROPOSE_WORKTREES_DIR}" (or a subdirectory under it) or a directory outside the Git repository (${canonPrimaryTop})`);
+        }
+        return resolved;
+    }
+    if (config.propose_dir !== undefined) {
+        const raw = config.propose_dir;
+        const resolved = path.resolve(simRoot, raw);
+        const canon = realpathSafe(resolved);
+        if (!isWithinDir(canon, allowedWorktreesRoot)) {
+            throw new SimError(`config.propose_dir (${raw}) must resolve inside "${PROPOSE_WORKTREES_DIR}"`);
+        }
+        return resolved;
+    }
+    const projectSeg = sanitizeDirSegment(path.basename(canonPrimaryTop), "repo");
+    const defaultDir = path.join(os.tmpdir(), `sim-propose-${projectSeg}`);
+    const canonDefault = realpathSafe(defaultDir);
+    if (isWithinDir(canonDefault, canonPrimaryTop)) {
+        throw new SimError(`default temp worktree directory (${defaultDir}) falls inside the Git repository (${canonPrimaryTop}); configure propose_dir in ${SIM_DIR}/${CONFIG_FILE} or ${SIM_DIR}/${LOCAL_CONFIG_FILE}`);
+    }
+    return defaultDir;
+}
+function tryRemoveEmptyProposalParentDirs(dirPath, simRoot) {
     try {
-        const tmpRoot = realpathSafe(os.tmpdir());
         const resolved = realpathSafe(dirPath);
+        if (simRoot) {
+            const worktreesRoot = realpathSafe(path.join(simRoot, SIM_DIR, "worktrees"));
+            if (isWithinDir(resolved, worktreesRoot)) {
+                let cur = resolved;
+                while (isWithinDir(cur, worktreesRoot)) {
+                    if (!fs.existsSync(cur)) {
+                        if (cur === worktreesRoot)
+                            break;
+                        cur = path.dirname(cur);
+                        continue;
+                    }
+                    if (fs.readdirSync(cur).length > 0) {
+                        break;
+                    }
+                    fs.rmdirSync(cur);
+                    if (cur === worktreesRoot) {
+                        break;
+                    }
+                    cur = path.dirname(cur);
+                }
+                return;
+            }
+        }
+        const tmpRoot = realpathSafe(os.tmpdir());
         if (resolved !== tmpRoot &&
             resolved.startsWith(tmpRoot + path.sep) &&
             path.basename(resolved).startsWith("sim-propose-")) {
-            const entries = fs.readdirSync(resolved);
-            if (entries.length === 0) {
+            if (fs.existsSync(resolved) && fs.readdirSync(resolved).length === 0) {
                 fs.rmdirSync(resolved);
             }
         }
@@ -94,13 +152,18 @@ export function prepareProposalWorktrees(options) {
         throw new SimError(`primary worktree (${primaryTop}) has uncommitted tracked changes (${preview}); commit or stash them before running 'propose prepare'`);
     }
     const batchLower = options.batchId.toLowerCase();
-    const projectSeg = sanitizeDirSegment(path.basename(primaryTop), "repo");
-    const rawParentDir = options.baseDir
-        ? path.resolve(options.callingDir, options.baseDir)
-        : path.join(os.tmpdir(), `sim-propose-${projectSeg}`);
+    const rawParentDir = options.parentDir !== undefined
+        ? path.resolve(options.simRoot, options.parentDir)
+        : resolveProposeParentDir({
+            simRoot: options.simRoot,
+            primaryTop,
+            config: loadConfig(options.simRoot),
+            localConfig: loadLocalConfig(options.simRoot),
+        });
+    const allowedWorktreesRoot = realpathSafe(path.join(options.simRoot, SIM_DIR, "worktrees"));
     const canonParentCheck = realpathSafe(rawParentDir);
-    if (canonParentCheck === primaryTop || canonParentCheck.startsWith(primaryTop + path.sep)) {
-        throw new SimError(`base_dir (${rawParentDir}) must be outside the Git repository (${primaryTop})`);
+    if (isWithinDir(canonParentCheck, primaryTop) && !isWithinDir(canonParentCheck, allowedWorktreesRoot)) {
+        throw new SimError(`propose_dir (${rawParentDir}) must be "${PROPOSE_WORKTREES_DIR}" (or a subdirectory under it) or outside the Git repository (${primaryTop})`);
     }
     const planned = [];
     for (let i = 1; i <= options.count; i += 1) {
@@ -110,7 +173,7 @@ export function prepareProposalWorktrees(options) {
             throw new SimError(`branch ${branch} already exists; clean up or choose a different batch`);
         }
         if (fs.existsSync(rawPath)) {
-            throw new SimError(`worktree path ${rawPath} already exists; clean up or choose a different base_dir`);
+            throw new SimError(`worktree path ${rawPath} already exists; clean up before running 'propose'`);
         }
         planned.push({ index: i, branch, rawPath });
     }
@@ -139,6 +202,7 @@ export function prepareProposalWorktrees(options) {
         }
         runGit(primaryTop, ["worktree", "prune"]);
         if (!parentExisted) {
+            tryRemoveEmptyProposalParentDirs(resolvedParentDir, options.simRoot);
             try {
                 if (fs.existsSync(resolvedParentDir) && fs.readdirSync(resolvedParentDir).length === 0) {
                     fs.rmdirSync(resolvedParentDir);
@@ -249,7 +313,7 @@ export function inspectProposalBatch(simRoot, batch, queueItems) {
         slots,
     };
 }
-export function removeProposalSlot(primaryTop, primaryBranch, slot) {
+export function removeProposalSlot(primaryTop, primaryBranch, slot, simRoot) {
     const notes = [];
     let removedWorktree = false;
     let removedBranch = false;
@@ -279,6 +343,6 @@ export function removeProposalSlot(primaryTop, primaryBranch, slot) {
         removedBranch = true;
         notes.push(`deleted branch ${slot.branch}`);
     }
-    tryRemoveEmptyTempBatchDir(path.dirname(slot.worktree));
+    tryRemoveEmptyProposalParentDirs(path.dirname(slot.worktree), simRoot ?? primaryTop);
     return { removedWorktree, removedBranch, notes };
 }

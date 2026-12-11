@@ -22,6 +22,7 @@ export {
   prepareProposalWorktrees,
   readCandidateDiffStat,
   removeProposalSlot,
+  resolveProposeParentDir,
   type PrepareProposalWorktreesOptions,
   type PrepareProposalWorktreesResult,
   type ProposalBatchStatus,

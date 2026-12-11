@@ -250,7 +250,8 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "propose",
     description:
-      "Prepare isolated linked-worktree proposal batches with a locked goal, or pass status=true to inspect batch readiness, pending Q# metadata, and diff stats.",
+      "Prepare isolated linked-worktree proposal batches with a locked goal, or pass status=true to inspect batch readiness, pending Q# metadata, and diff stats. " +
+      'Worktrees resolve deterministically from .sim/local.json > .sim/config.json propose_dir, e.g. ".sim/worktrees" for disk-backed large builds inside mounted workspaces > <tmpdir> tmpfs default.',
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -268,11 +269,6 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         count: {
           type: "integer",
           description: "Number of linked worktrees to create (2..5, default 3).",
-        },
-        base_dir: {
-          type: "string",
-          description:
-            "Parent directory outside the Git repository for created worktrees; defaults to <tmpdir>/sim-propose-<project>. Pass a disk-backed path for large repos or builds to avoid filling tmpfs.",
         },
         eval_cmd: {
           type: "string",
@@ -423,6 +419,11 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         tool_rule: {
           type: "string",
           description: 'Custom text replacing SIM instruction 3 in synced files to match repo runtime tooling conventions; pass "" to restore the default.',
+        },
+        propose_dir: {
+          type: "string",
+          description:
+            'Portable worktree root for propose: ".sim/worktrees" for large builds that overflow tmpfs, or "" to reset to tmpfs default. Use .sim/local.json for machine-specific external mounts.',
         },
         install_git_hook: {
           type: "boolean",

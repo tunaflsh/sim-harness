@@ -6,7 +6,6 @@ export interface ExecuteProposePrepareOptions {
     callingDir: string;
     goal: string;
     count?: number;
-    baseDir?: string;
     baseline?: string;
     evalCmd?: string;
     setupCmd?: string;

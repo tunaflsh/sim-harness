@@ -34,6 +34,7 @@ export const SUB_HELP: Record<string, string> = {
   --sync-target PATH          Repeatable; relative instruction file path (default: AGENTS.md)
   --queue-rule TEXT           Replace SIM instruction 2; pass '' to reset to default
   --tool-rule TEXT            Replace SIM instruction 3; pass '' to reset to default
+  --propose-dir DIR           Portable propose worktree root: '.sim/worktrees' or '' for tmpfs default
   --install-git-hook          Idempotently insert staged pre-commit hook (chains POSIX shell hooks)
   -i, --interactive           Interactive setup prompts (requires a TTY)
   --force                     Reset config to defaults plus passed flags; keeps ledger
@@ -51,11 +52,10 @@ export const SUB_HELP: Record<string, string> = {
        sim promote --skills [--strict] [--json]
        sim promote --skill <name> [--dismiss] [--strict] [--json]
 `,
-  propose: `Usage: sim propose --goal TEXT [--count N] [--base-dir DIR]
+  propose: `Usage: sim propose --goal TEXT [--count N]
                    [--eval-cmd CMD] [--baseline TEXT] [--setup-cmd CMD] [--json]
        sim propose --status [--batch B#] [--json]
        sim propose status [--batch B#] [--json]
-  --base-dir DIR              Parent dir outside repo (default: <tmpdir>/sim-propose-<project>; use disk-backed dir for large builds)
 `,
   select: `Usage: sim select [--batch B#] --winner <Q#> --verdict V --observed "..."
                   [--falsified <Q#>:<observed>]... [--json]

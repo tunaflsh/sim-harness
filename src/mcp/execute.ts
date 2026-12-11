@@ -146,6 +146,7 @@ export async function executeSimTool(
         );
         const queueRule = optString(rawArgs, "queue_rule");
         const toolRule = optString(rawArgs, "tool_rule");
+        const proposeDir = optString(rawArgs, "propose_dir");
 
         if (toolGateMode !== undefined && !(TOOL_GATE_MODES as readonly string[]).includes(toolGateMode)) {
           throw new SimError(`tool_gate_mode must be one of ${TOOL_GATE_MODES.join(", ")}`);
@@ -170,6 +171,7 @@ export async function executeSimTool(
             ...(syncTargets !== undefined ? { syncTargets } : {}),
             ...(queueRule !== undefined ? { queueRule } : {}),
             ...(toolRule !== undefined ? { toolRule } : {}),
+            ...(proposeDir !== undefined ? { proposeDir } : {}),
           },
         });
 
@@ -378,7 +380,6 @@ export async function executeSimTool(
           throw new SimError("'goal' is required unless 'status' is true");
         }
         const count = optInt(rawArgs, "count");
-        const baseDir = optNonEmptyString(rawArgs, "base_dir");
         const baseline = optString(rawArgs, "baseline");
         const evalCmd = optString(rawArgs, "eval_cmd");
         const setupCmd = optString(rawArgs, "setup_cmd");
@@ -389,7 +390,6 @@ export async function executeSimTool(
           callingDir: worktreeRoot,
           goal,
           count,
-          baseDir,
           baseline,
           evalCmd,
           setupCmd,

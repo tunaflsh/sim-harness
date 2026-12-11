@@ -1,7 +1,7 @@
-import { loadConfig, withProjectLock } from "../config.js";
+import { loadConfig, loadLocalConfig, withProjectLock } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { isStrictInt, nowIso } from "../core/utils.js";
-import { findMatchingQueueItems, inspectProposalBatch, prepareProposalWorktrees, removeProposalSlot, requirePrimaryGitWorktree, } from "../git/propose.js";
+import { findMatchingQueueItems, inspectProposalBatch, prepareProposalWorktrees, removeProposalSlot, requirePrimaryGitWorktree, resolveProposeParentDir, } from "../git/propose.js";
 import { isVerdict, VERDICTS } from "../ledger/types.js";
 import { batchIdNum, DEFAULT_PROPOSE_COUNT, getProposalBatch, loadProposalStore, MAX_PROPOSE_COUNT, MIN_PROPOSE_COUNT, removeProposalBatch, resolveProposalBatch, saveProposalStore, } from "../proposals.js";
 import { canonicalQueueId, loadQueue } from "../queue.js";
@@ -107,6 +107,17 @@ export async function executeProposePrepare(options) {
     const setupCmd = options.setupCmd?.trim() || undefined;
     return withProjectLock(options.simRoot, () => {
         const cfg = loadConfig(options.simRoot);
+        const { primaryTop } = requirePrimaryGitWorktree(options.callingDir, "propose prepare");
+        const localCfg = loadLocalConfig(options.simRoot);
+        const parentDir = resolveProposeParentDir({
+            simRoot: options.simRoot,
+            primaryTop,
+            config: cfg,
+            localConfig: localCfg,
+        });
+        // Auto-repair .git/info/exclude (pure-fs in tracked mode) before creating worktrees so
+        // pre-existing tracked repos exclude .sim/worktrees/, .sim/local.json, and .sim/proposals.json.
+        configureVcs(options.simRoot, cfg.vcs_mode, { useGitBinary: false });
         const store = loadProposalStore(options.simRoot);
         const batchId = `B${store.next_id}`;
         const prep = prepareProposalWorktrees({
@@ -114,7 +125,7 @@ export async function executeProposePrepare(options) {
             callingDir: options.callingDir,
             batchId,
             count,
-            baseDir: options.baseDir,
+            parentDir,
         });
         const batch = {
             id: batchId,
@@ -126,8 +137,6 @@ export async function executeProposePrepare(options) {
             ...(setupCmd ? { setup_cmd: setupCmd } : {}),
             slots: prep.slots,
         };
-        // Ensure .sim/proposals.json is excluded in tracked repos initialized before this field existed.
-        configureVcs(options.simRoot, cfg.vcs_mode);
         store.next_id += 1;
         store.batches.push(batch);
         saveProposalStore(options.simRoot, store);
@@ -256,7 +265,7 @@ export async function executeSelect(options) {
         const currentBatch = latestStore.batches.find((b) => b.id === batch.id);
         const slotsToClean = currentBatch ? currentBatch.slots : batch.slots;
         for (const slot of slotsToClean) {
-            const rm = removeProposalSlot(primaryTop, primaryBranch, slot);
+            const rm = removeProposalSlot(primaryTop, primaryBranch, slot, options.simRoot);
             if (rm.removedWorktree || rm.removedBranch) {
                 cleanedOrphanSlots.push(slot.index);
             }

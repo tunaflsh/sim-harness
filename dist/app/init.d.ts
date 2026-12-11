@@ -9,6 +9,7 @@ export interface InitPatch {
     syncTargets?: string[];
     queueRule?: string;
     toolRule?: string;
+    proposeDir?: string;
 }
 export interface ExecuteInitOptions {
     root: string;

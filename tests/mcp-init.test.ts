@@ -39,6 +39,7 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
     sync_targets: ["AGENTS.md", "CLAUDE.md"],
     queue_rule: "Queue failed builds and regressions via `queue`.",
     tool_rule: "Prefer in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md`.",
+    propose_dir: ".sim/worktrees",
   });
   assert.equal(Boolean(initAll.isError), false, initAll.text);
   const cfg1 = JSON.parse(fs.readFileSync(path.join(project, ".sim", "config.json"), "utf8"));
@@ -55,6 +56,7 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
     cfg1.tool_rule,
     "Prefer in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md`.",
   );
+  assert.equal(cfg1.propose_dir, ".sim/worktrees");
   const agentsText1 = fs.readFileSync(path.join(project, "AGENTS.md"), "utf8");
   assert.ok(agentsText1.includes("2. Queue failed builds and regressions via `queue`."));
   assert.ok(
@@ -87,6 +89,7 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
   const merged = await executeSimTool("init", {
     cwd: project,
     tool_rule: "",
+    propose_dir: "",
   });
   assert.equal(Boolean(merged.isError), false, merged.text);
   const cfg2 = JSON.parse(fs.readFileSync(path.join(project, ".sim", "config.json"), "utf8"));
@@ -95,6 +98,7 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
   assert.equal(cfg2.vcs_mode, "local");
   assert.equal(cfg2.queue_rule, "");
   assert.equal("tool_rule" in cfg2, false);
+  assert.equal("propose_dir" in cfg2, false);
   assert.ok(
     fs
       .readFileSync(path.join(project, "AGENTS.md"), "utf8")

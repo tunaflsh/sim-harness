@@ -38,6 +38,14 @@ export function applyInitPatch(base, patch = {}) {
             delete cfg.tool_rule;
         }
     }
+    if (patch.proposeDir !== undefined) {
+        if (patch.proposeDir.trim()) {
+            cfg.propose_dir = patch.proposeDir;
+        }
+        else {
+            delete cfg.propose_dir;
+        }
+    }
     return cfg;
 }
 export async function executeInit(options) {
