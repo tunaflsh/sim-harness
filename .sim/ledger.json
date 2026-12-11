@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 14,
+  "next_id": 15,
   "problems": [
     {
       "id": "P1",
@@ -515,6 +515,54 @@
             "636fe9e84d112881d6ea9072017467427ddc8884"
           ],
           "timestamp": "2026-12-10T23:18:32Z"
+        }
+      ]
+    },
+    {
+      "id": "P14",
+      "name": "Replace freeform propose base_dir with portable propose_dir and .sim/local.json",
+      "tags": [
+        "propose",
+        "worktree",
+        "config",
+        "onboarding",
+        "mcp-schemas"
+      ],
+      "updated_at": "2026-12-11T04:30:05Z",
+      "attempts": [
+        {
+          "attempt": 1,
+          "what": "Implemented Proposal 3: removed base_dir across MCP/CLI/docs, added portable .sim/config.json propose_dir and untracked .sim/local.json overrides with pure-fs .git/info/exclude auto-repair and empty .sim/worktrees/ cleanup on select, plus decision-framed /sim onboarding, explicit propose/init schema cross-references, and /sim-propose + README alignment.",
+          "predicted": "Agents configure propose_dir=\".sim/worktrees\" during /sim onboarding on large-build repos without calling removed base_dir, keeping tracked git status clean and cleaning empty .sim/worktrees directories on select with lean +198-char schema delta.",
+          "observed": "Passed typecheck, 92/92 unit tests, 0 plugin validation errors, 5/5 deterministic propose_dir and .sim/local.json checks, and 6/6 live 3-trial agy and dsh E2E runs vs 0/6 baseline with 0 propose or select errors and clean Git status. Adding deterministic placement cross-references to propose and init schemas (+198 chars to 15,379) plus build-footprint inspection in /sim delivered the lowest combined cost ($0.099342 mean, $0.098954 median vs $0.154497/$0.151981 baseline) and cut dsh prompt tokens nearly in half at 226,742 mean across 11-14 steps.",
+          "verdict": "fixed",
+          "files": [
+            "src/config.ts",
+            "src/app/init.ts",
+            "src/app/propose.ts",
+            "src/git/propose.ts",
+            "src/sync/vcs.ts",
+            "src/index.ts",
+            "src/mcp/schemas.ts",
+            "src/mcp/execute.ts",
+            "src/cli/commands.ts",
+            "src/cli/help.ts",
+            "skills/sim/SKILL.md",
+            "skills/sim-propose/SKILL.md",
+            "README.md",
+            "DESIGN.md",
+            "tests/propose.test.ts",
+            "tests/mcp-init.test.ts"
+          ],
+          "evidence": [
+            "PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false pnpm run build && pnpm run typecheck && pnpm test: exit 0, 92/92 pass",
+            "agy plugin validate --json .: exit 0, 0 errors (agents=1, skills=3, rules=1, mcpServers=1)",
+            "node /tmp/sim-proposedir-eval.mjs --candidate /tmp/sim-propose-sim-harness/b1-3 --skip-live: ok=true, 5/5 deterministic checks pass, mcp_schemas_chars=15379 (+198 vs 15181 baseline)"
+          ],
+          "commits": [
+            "2a9a56af858d7bba949a49814ee909bccfc38a27"
+          ],
+          "timestamp": "2026-12-11T04:30:05Z"
         }
       ]
     }
