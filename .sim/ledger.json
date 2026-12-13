@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 15,
+  "next_id": 16,
   "problems": [
     {
       "id": "P1",
@@ -595,6 +595,49 @@
             "1662e6f60ce91c913c89368fa58f44eac5f1ef9b"
           ],
           "timestamp": "2026-12-13T03:33:00Z"
+        }
+      ]
+    },
+    {
+      "id": "P15",
+      "name": "Lock protocol, symlink escape, and Git promote/select edge-case bugs",
+      "tags": [
+        "audit",
+        "lock",
+        "git",
+        "security",
+        "tests"
+      ],
+      "updated_at": "2026-12-13T03:56:25Z",
+      "attempts": [
+        {
+          "attempt": 1,
+          "what": "Ran 4-way codebase audit and fixed non-obvious bugs in .sim/.lock recovery and usage rotation, safeRelpath dangling-symlink writes, select reverted polarity, partial-push on_pushed, multi-commit sequencer/todo, primary SIM-only base clamping, and test isolation.",
+          "observed": "Fixed lock busy-spin, acquisition createdAt, shared rotateUsageLog lock protocol, dangling-symlink escape, select reverted polarity, partially-pushed on_pushed, sequencer/todo continuation, primary SIM-only clamp, recursive dist scan, and t.after FIFO races; 94/94 pass.",
+          "verdict": "fixed",
+          "files": [
+            "src/core/lock.ts",
+            "src/core/fs.ts",
+            "src/core/git.ts",
+            "src/usage/store.ts",
+            "src/git/provenance.ts",
+            "src/git/promote.ts",
+            "src/git/worktree-helpers.ts",
+            "src/app/propose.ts",
+            "src/app/queue-promote.ts",
+            "tools/e2e-run.mjs",
+            "tests/packaging.test.ts",
+            "tests/helpers.ts"
+          ],
+          "evidence": [
+            "pnpm run typecheck && pnpm test: 94/94 pass; agy plugin validate --json .: 0 errors"
+          ],
+          "commits": [
+            "1662e6f60ce91c913c89368fa58f44eac5f1ef9b",
+            "91a863dface023a24720495356b83244b03bc898",
+            "a840c9589c48d09159512776dd856591efa5b55e"
+          ],
+          "timestamp": "2026-12-13T03:56:25Z"
         }
       ]
     }
