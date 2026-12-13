@@ -32,6 +32,8 @@ export interface InitResult {
     root: string;
     existing: boolean;
     ledgerCreated: boolean;
+    upgradedFrom?: string;
+    migrationNotes?: string;
     vcsMessages: string[];
     syncResults: Array<[string, string]>;
     syncFailed: boolean;

@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to `sim-harness` are documented here. Entries follow [Semantic Versioning](https://semver.org/) and are injected automatically when a repository's `.sim/config.json` `harness_version` diverges from the installed `sim-harness` version.
+
+## [2.0.0] - 2026-12-13
+
+### Breaking Changes & Migration
+- **Unified `queue` and `promote` into `record`:** Removed `queue` and `promote` across MCP, DSH (`sim_queue` / `sim_promote`), and CLI (`sim queue` / `sim promote`). Calling `record` without `promote` safely stages `Q#` for subagents and workers; solo agents and top-level coordinators pass `promote: true` for 1-step recording with automatic `.sim/ledger.json` commit, or review queued `Q#` entries with `promote: true`, `dismiss: true`, or `continue: true`.
+- **Decoupled skill drafts into `check_tools`:** Moved skill-draft acceptance and dismissal to `check_tools` (`promote: true` / `dismiss: true`; CLI `sim check-tools --promote` / `--dismiss --skill <name>`). Solo agents and top-level coordinators now edit `<skills_dir>/<name>/SKILL.md` directly; subagents and workers draft in `.sim/skill-drafts/<name>.md`.
+- **Replaced `propose` `base_dir` with untracked `sim.proposeDir`:** Removed `base_dir` / `--base-dir` from `propose` and removed any `.sim/local.json` or `propose_dir` config keys. Worktree placement now resolves from `git config --local sim.proposeDir` > `SIM_PROPOSE_DIR` > `git config --global sim.proposeDir` > `<tmpdir>` default.
+- **Strict version gate (`config.version: 2`, `harness_version`):** `.sim/config.json` now tracks full `major.minor.patch` `harness_version`. All SIM tools and CLI commands other than `init` fail fast with release notes whenever the installed version diverges from the repo.
+- **Migration steps for existing `1.0.0` repositories:**
+  1. Run `init` (`sim init`) in the primary worktree to update `.sim/config.json`, refresh the `<!-- SIM:START -->` block in synced instruction files, and update `.git/info/exclude`.
+  2. Review any custom `queue_rule` or `tool_rule` in `.sim/config.json`, plus any repo-local docs, rules, skills, subagent prompts, or scripts that still reference `queue`, `promote`, `base_dir`, or unconditional solo skill drafting.
+  3. Run `check_tools` (`sim check-tools`) and resolve any newly discovered `tools/` manifest subprojects (add a hub skill or `tools_ignore` entry) or invalid standalone `<skills_dir>/*/SKILL.md` frontmatter.
+  4. For large-build repos that previously passed `base_dir` to `propose`, set `git config sim.proposeDir .sim/worktrees` or `SIM_PROPOSE_DIR`, and delete any obsolete `.sim/local.json`.
+  5. If an oversized instruction file (`> 24 KB`) still has its existing `<!-- SIM:START -->` block near the bottom, move the block to the top so harnesses do not drop it on truncation.
+  6. Update any separately installed global `sim` CLI (`pnpm add -g`) so pre-commit hooks match the plugin version.
+
+### Added
+- **Commit traceability (`commits[]`):** Non-reverted promotes automatically capture landed commit SHAs, `summary` renders inline `[@sha]` references, and `find` enriches ID lookups with live Git commit metadata and changed files.
+- **Local usage telemetry (`sim stats`):** Appends lightweight tool telemetry to `.sim/usage.jsonl` with size-capped rotation and CLI analytics (compatible with legacy `queue`/`promote` entries).
+- **Broader tooling & standalone skill validation:** `check_tools` discovers standalone manifest subprojects in `tools/` (`build.gradle*`, `pom.xml`, `Cargo.toml`, `go.mod`, `CMakeLists.txt`, `meson.build`, `pyproject.toml`, `package.json`), validates all standalone `<skills_dir>/*/SKILL.md` frontmatter in full and `--staged` modes, and supports optional `tool_rule` in `.sim/config.json`.
+- **Excluded `.sim/skill-drafts/` & worktree carry-over:** Excludes `.sim/skill-drafts/` via `.git/info/exclude` so worker drafts never dirty Git or leak into `git add -A`, and automatically copies `.sim/skill-drafts/*.md` from winning linked worktrees into primary on `select` / land before worktree removal.
+- **Mock E2E benchmark harness:** Added `tools/e2e-run.mjs` with isolated `agy`/`dsh` staging and exact token/USD cost tracking.
+
+### Changed
+- **Top-of-file SIM block insertion:** `applyFenced` now prepends new `<!-- SIM:START -->` blocks at the top of instruction files (immediately after leading YAML frontmatter when present) so oversized `AGENTS.md` files do not lose SIM instructions to 24 KB truncation.
+- **Leaner MCP schemas:** Trimmed descriptions on unchanged tools (`-17.3%` always-on surface chars vs. `1.0.0`) while keeping explicit action-matrix guidance on `record` and `check_tools`.
+
+### Fixed
+- Hardened `.sim/.lock` stale-lock recovery and symlink safety, `select` `reverted` polarity guards, `git config --includes` resolution, and staged `check-tools` ready-draft hints.
+
+## [1.0.0] - 2026-12-10
+
+### Added
+- Initial release of `sim-harness` with `.sim/ledger.json` experiment memory, `.sim/queue.json` pending queue, staged Git `pre-commit` tool-to-skill gate, `/sim` onboarding, `/sim-propose` parallel linked-worktree batches, and `/sim-select` pull-by-Selector evaluation across Antigravity MCP, DSH/Cordis, and CLI.

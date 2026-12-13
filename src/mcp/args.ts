@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { CONFIG_FILE, resolveSimRoots, SIM_DIR, type SimRoots } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { isStrictInt } from "../core/utils.js";
+import { assertHarnessVersionCurrent } from "../migrations.js";
 import type { McpToolDefinition } from "./schemas.js";
 
 export function optString(obj: Record<string, unknown>, key: string): string | undefined {
@@ -93,5 +94,6 @@ export function requireProjectRoots(cwd: string): SimRoots {
   if (roots === null) {
     throw new SimError(`no ${SIM_DIR}/${CONFIG_FILE} found in ${cwd} or any parent; run 'init' first`);
   }
+  assertHarnessVersionCurrent(roots.simRoot);
   return roots;
 }

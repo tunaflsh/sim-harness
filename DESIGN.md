@@ -32,6 +32,7 @@ sim-harness/
 ├── cordis.patch.yml          # DSH / Cordis bundle composition patch
 ├── tsconfig.json             # Compiles src/ -> dist/ (zero-dependency ESM + .d.ts)
 ├── tsconfig.test.json        # Compiles src/ & tests/ -> .test-dist/ for pnpm test
+├── CHANGELOG.md              # SemVer release & migration notes injected on harness_version mismatch
 ├── DESIGN.md                 # Architecture, schema, and tool/CLI reference
 ├── README.md                 # User-facing overview, install, and usage
 ├── skills/
@@ -47,7 +48,8 @@ sim-harness/
 │   └── subagents.md          # Antigravity conditional rule for /teamwork, /boost, and define_subagent
 ├── src/                      # TypeScript source (Node.js 20+ built-ins only, 4-layer acyclic modules)
 │   ├── core/                 # Layer 0: errors, utils, fs (atomicWrite/JSON), advisory lock, git & fenced helpers
-│   ├── config.ts             # Layer 1: .sim/config.json schema, primary-worktree roots, advisory project lock
+│   ├── config.ts             # Layer 1: .sim/config.json schema, harness_version, primary-worktree roots, advisory project lock
+│   ├── migrations.ts         # Layer 1: SemVer harness_version mismatch gate and CHANGELOG.md section slicing
 │   ├── queue.ts              # Layer 1: transient pending queue (.sim/queue.json) store, ops, and rendering
 │   ├── proposals.ts          # Layer 1: transient proposal batch store (.sim/proposals.json)
 │   ├── git/                  # Layer 1: queue provenance, worktree helpers, propose worktree lifecycle, cherry-pick/reset/rebase/continue promote
@@ -58,10 +60,10 @@ sim-harness/
 │   ├── app/                  # Layer 2: shared init, query, queue/promote, propose, and ledger-ops workflows
 │   ├── cli/                  # Layer 3: argv parser, help text, interactive init, command handlers
 │   ├── mcp/                  # Layer 3: tool schemas, arg validation, tool execution, stdio JSON-RPC server
-│   ├── dsh.ts                # Layer 3: Cordis/DSH plugin apply() registering 3 bundled skills and 10 sim_* tools
+│   ├── dsh.ts                # Layer 3: Cordis/DSH plugin apply() registering 3 bundled skills and 9 sim_* tools
 │   ├── index.ts              # Public library facade + DSH entry point
-│   ├── cli.ts                # `sim` CLI entry point (11 commands, #!/usr/bin/env node)
-│   └── mcp.ts                # 10-tool stdio MCP server entry point (#!/usr/bin/env node)
+│   ├── cli.ts                # `sim` CLI entry point (10 commands, #!/usr/bin/env node)
+│   └── mcp.ts                # 9-tool stdio MCP server entry point (#!/usr/bin/env node)
 ├── dist/                     # Compiled zero-dependency ESM output (built by `prepare`)
 ├── tools/
 │   └── e2e-run.mjs           # Reproducible agy/dsh mock E2E runner with token & USD cost tracking
@@ -82,6 +84,7 @@ sim-harness/
     ├── propose.test.ts
     ├── traceability.test.ts
     ├── usage.test.ts
+    ├── migrations.test.ts
     ├── e2e-run.test.ts
     ├── packaging.test.ts
     └── fixtures/
@@ -89,19 +92,21 @@ sim-harness/
 ```
 
 ### Antigravity Plugin Contract (`plugin.json` & `mcp_config.json`)
-- `plugin.json` declares `name`, `displayName`, `description`, `version` (`"1.0.0"`), and `suggestedPrompts` (validated by `agy plugin validate .`).
+- `plugin.json` declares `name`, `displayName`, `description`, `version` (`"2.0.0"`), and `suggestedPrompts` (validated by `agy plugin validate .`).
 - `mcp_config.json` declares the `"mcp"` stdio server invoking `node` on `${PLUGIN_ROOT}/dist/mcp.js`.
 
 ### Package & DSH/Cordis Contract (`package.json` & `cordis.patch.yml`)
-- `"type": "module"`, `"bin": { "sim": "./dist/cli.js" }`, zero runtime `"dependencies"`, `"files": ["dist", "skills", "agents", "rules", "plugin.json", "mcp_config.json", "cordis.patch.yml", "README.md", "DESIGN.md"]`.
+- `"type": "module"`, `"bin": { "sim": "./dist/cli.js" }`, zero runtime `"dependencies"`, `"files": ["dist", "skills", "agents", "rules", "plugin.json", "mcp_config.json", "cordis.patch.yml", "CHANGELOG.md", "README.md", "DESIGN.md"]`.
 - `"dsh": { "bundle": { "patch": "./cordis.patch.yml" } }` and `"exports"` exposing `"."`, `"./cordis.patch.yml"`, and `"./package.json"` so `dsh plugin add github:<owner>/sim-harness` and `pnpm add -g` work from the same package root.
-- `src/index.ts` exports `inject = ["skills", "tools"]` and `apply(ctx)`, registering all 3 bundled skills (`/sim`, `/sim-propose`, and `/sim-select`) via `ctx.skills.registerProvider(...)` and all 10 native `sim_<name>` tools via `ctx.tools.register(...)` (resolving session workspace `cwd` via `ctx.get("workingDirectory")`).
+- `src/index.ts` exports `inject = ["skills", "tools"]` and `apply(ctx)`, registering all 3 bundled skills (`/sim`, `/sim-propose`, and `/sim-select`) via `ctx.skills.registerProvider(...)` and all 9 native `sim_<name>` tools via `ctx.tools.register(...)` (resolving session workspace `cwd` via `ctx.get("workingDirectory")`).
 
 ---
 
 ## 3. Project Onboarding (`/sim`)
 
-In agent sessions, `/sim` inspects instruction files, scripts, existing skills, build footprint, git history, and notes first, explains SIM in plain English, and leads a tailored setup & workflow design conversation before modifying anything. After confirmation, it runs `init` (including an optional tailored `queue_rule` or `tool_rule` and `install_git_hook: true` if confirmed), applies any confirmed host-local `git config sim.proposeDir` setting, records confirmed historical attempts via `queue` (`backfill: true`, with `commits` and optional `timestamp`) → `promote`, handles `consolidate`/`archive` if confirmed, drafts tool or standalone skills in `.sim/skill-drafts/<name>.md`, and publishes them via `promote` (`skills: true` or `skill: "<name>"`).
+In agent sessions, `/sim` inspects instruction files, scripts, existing skills, build footprint, git history, and notes first, explains SIM in plain English, and leads a tailored setup & workflow design conversation before modifying anything. After confirmation, it runs `init` (including an optional tailored `queue_rule` or `tool_rule` and `install_git_hook: true` if confirmed), applies any confirmed host-local `git config sim.proposeDir` setting, records confirmed historical attempts via `record` (`promote: true`, `backfill: true`, with `commits` and optional `timestamp`), handles `consolidate`/`archive` if confirmed, writes tool or standalone skills directly in `<skills_dir>/<name>/SKILL.md`, and publishes or dismisses any pending worker drafts in `.sim/skill-drafts/` via `check_tools` (`promote: true` / `dismiss: true`).
+
+`.sim/config.json` stamps `version` (`CONFIG_VERSION = 2`) and `harness_version` (`major.minor.patch`). Whenever the installed `sim-harness` version diverges from `.sim/config.json`, every SIM tool and CLI command other than `init` fails fast with migration guidance and the intervening `CHANGELOG.md` release notes so agents can run `init` and migrate repo state without relying on `/sim`.
 
 Under the hood, `init` / `sim init` accepts flat configuration options (also editable via `sim init -i` / CLI flags; re-running `init` preserves `.sim/ledger.json` and re-syncs instruction files):
 
@@ -179,12 +184,12 @@ Strictly stores **evaluated attempts** grouped by problem (`P#`), matching Appen
 Empty arrays (`tags`, `files`, `evidence`, `commits`) and default booleans (`archived: false`, `reverted: false`) are omitted on disk and hydrated on read.
 
 ### Ledger Invariants
-1. **Strict `queue` → `promote` lifecycle:** Every new attempt enters via `queue` (`Q#` in `.sim/queue.json`) and enters `.sim/ledger.json` only when accepted via `promote` with an evaluated `observed` outcome and `verdict` (or via `consolidate` from existing evaluated problems).
+1. **Safe-by-default `record` lifecycle:** Calling `record` without `promote` stages a pending `Q#` in `.sim/queue.json` without touching `.sim/ledger.json` or Git. Entries enter `.sim/ledger.json` only when evaluated with `observed` and `verdict` via `record` with `promote: true` (1-step or promoting a queued `Q#`), or via `consolidate` from existing evaluated problems.
 2. **Explicit archiving (`archived: boolean`):** Non-archived problems remain visible with their verdict counts until archived via `archive` (restored via `archive` with `archived: false` / `--unarchive`) or superseded via `consolidate`. Promoting against an archived problem fails with a clear hint pointing to `archive` (or `superseded_by` when applicable).
 3. **Concise by construction:** `what` (what was tried and why) and `observed` are required 1–2 sentence summaries on accepted attempts; `predicted` is optional (all soft-warn > 280 chars). Raw logs, diffs, and traces live as path pointers in `evidence[]`.
 4. **`reverted` defaults:** `verdict === "falsified"` defaults to `reverted: true` (opt out via `reverted: false` / `--no-reverted`); `partial`, `fixed`, and `regressed` default to `reverted: false` (opt in via `reverted: true` / `--reverted`).
 5. **Zero destructive operations & non-destructive `consolidate`:** Promoting a normalized duplicate name reuses the existing active `P#`. Because long-running projects experience goal drift and model swaps, `consolidate` lets the coordinator generalize multiple related problems (or re-scope a single drifted entry) into a new active `P#`: attempts are copied chronologically (with `origin` provenance), `tags`/`aka` are merged deterministically, `supersedes` lists the source IDs, and every source entry remains intact on disk marked `archived: true` with `superseded_by` pointing to the new `P#`. No accepted entry is ever deleted.
-6. **Advisory multi-agent locking (`.sim/.lock`):** All mutating operations across MCP, DSH, and CLI (`init`, `queue`, `promote`, `propose`, `select`, `archive`, `consolidate`) acquire `.sim/.lock` in the primary worktree with atomic `O_CREAT | O_EXCL`, jittered retry, timeout, and race-safe stale-lock recovery (dead local PID or expired mtime/age).
+6. **Advisory multi-agent locking (`.sim/.lock`):** All mutating operations across MCP, DSH, and CLI (`init`, `record`, `check_tools` with `promote`/`dismiss`, `propose`, `select`, `archive`, `consolidate`) acquire `.sim/.lock` in the primary worktree with atomic `O_CREAT | O_EXCL`, jittered retry, timeout, and race-safe stale-lock recovery (dead local PID or expired mtime/age).
 
 ---
 
@@ -206,7 +211,7 @@ Empty arrays (`tags`, `files`, `evidence`, `commits`) and default booleans (`arc
 
 Editing always-on instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) or hot-reloaded skill frontmatter mid-session invalidates the LLM input prompt cache for the rest of the session. In addition, coding-agent harnesses commonly truncate individual instruction files beyond **24 KB (24,000 bytes)** and truncate or demote aggregate always-on instruction files beyond **~20,000 tokens** to file path pointers.
 
-1. **Static synced instruction blocks:** Synced blocks are written as a concise static pointer on `init`, keeping instruction files byte-identical across all ledger and tool updates so prompt caches stay warm and files stay well below size limits.
+1. **Static synced instruction blocks (top-of-file insertion):** Synced blocks are prepended at the top of instruction files (immediately after leading YAML frontmatter when present) so oversized files do not drop SIM instructions under 24 KB truncation, and existing blocks are updated in place only when config changes so instruction files stay byte-identical across ledger and tool updates.
 2. **Instruction-file size warnings:** `init` warns whenever any sync target exceeds 24,000 bytes (UTF-8 byte length) or deduplicated instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, plus configured `sync_targets`) exceed ~20,000 tokens (estimated at 4 UTF-8 bytes/token; symlinked files like `CLAUDE.md -> AGENTS.md` are counted once).
 3. **Direct solo skill edits vs. worker scratchpad drafts:** Solo agents and top-level coordinators edit `<skills_dir>/<name>/SKILL.md` directly without redundant draft round-trips, while subagents and workers write draft skill docs to `.sim/skill-drafts/<name>.md` to avoid concurrent edit collisions and mid-iteration cache churn. Coordinators validate and accept or dismiss worker drafts into `<skills_dir>/<name>/SKILL.md` via `check_tools` (`promote: true` / `dismiss: true`, or `sim check-tools --promote` / `--dismiss --skill <name>`).
 

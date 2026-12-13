@@ -4,18 +4,19 @@ import { isExistingFile, readJson, writeJson } from "./core/fs.js";
 import { detectGitWorktree } from "./core/git.js";
 import { withFileLock } from "./core/lock.js";
 import { isPlainObject, isStrictInt, normalizeSlashes } from "./core/utils.js";
-export const VERSION = "1.0.0";
+export const VERSION = "2.0.0";
 export const SIM_DIR = ".sim";
 export const CONFIG_FILE = "config.json";
 export const LOCK_FILE = ".lock";
 export const PROPOSE_WORKTREES_DIR = ".sim/worktrees";
 export const SKILL_DRAFTS_DIR = `${SIM_DIR}/skill-drafts`;
-export const CONFIG_VERSION = 1;
+export const CONFIG_VERSION = 2;
 export const TOOL_GATE_MODES = ["enforce", "warn", "off"];
 export const VCS_MODES = ["tracked", "local"];
 export const DEFAULT_SYNC_TARGETS = ["AGENTS.md"];
 export const DEFAULT_CONFIG = {
     version: CONFIG_VERSION,
+    harness_version: VERSION,
     tools_dir: "tools",
     skills_dir: ".agents/skills",
     tool_gate_mode: "enforce",
@@ -107,14 +108,27 @@ function normDir(value, key) {
     }
     return v;
 }
+const HARNESS_VERSION_RE = /^\d+\.\d+\.\d+$/;
 export function validateConfig(cfg) {
     if (!isPlainObject(cfg)) {
         throw new SimError("config.json must contain a JSON object");
     }
+    const hasExplicitVersion = Object.hasOwn(cfg, "version");
+    const hasExplicitHarnessVersion = Object.hasOwn(cfg, "harness_version");
     const raw = { ...defaultConfig(), ...cfg };
     const version = raw.version;
     if (!isStrictInt(version) || version < 1 || version > CONFIG_VERSION) {
         throw new SimError(`config.version ${JSON.stringify(version)} is unsupported (expected 1..${CONFIG_VERSION})`);
+    }
+    let harnessVersion;
+    if (hasExplicitHarnessVersion && cfg.harness_version !== undefined) {
+        if (typeof cfg.harness_version !== "string" || !HARNESS_VERSION_RE.test(cfg.harness_version.trim())) {
+            throw new SimError("config.harness_version must be a semantic version string (X.Y.Z)");
+        }
+        harnessVersion = cfg.harness_version.trim();
+    }
+    else if (!hasExplicitVersion) {
+        harnessVersion = VERSION;
     }
     const toolsDir = normDir(raw.tools_dir, "tools_dir");
     const skillsDir = normDir(raw.skills_dir, "skills_dir");
@@ -173,6 +187,7 @@ export function validateConfig(cfg) {
     const toolRule = typeof raw.tool_rule === "string" ? raw.tool_rule.trim() : "";
     return {
         version,
+        ...(harnessVersion ? { harness_version: harnessVersion } : {}),
         tools_dir: toolsDir,
         skills_dir: skillsDir,
         tool_gate_mode: raw.tool_gate_mode,

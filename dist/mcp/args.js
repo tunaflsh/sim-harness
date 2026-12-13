@@ -2,6 +2,7 @@ import * as path from "node:path";
 import { CONFIG_FILE, resolveSimRoots, SIM_DIR } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { isStrictInt } from "../core/utils.js";
+import { assertHarnessVersionCurrent } from "../migrations.js";
 export function optString(obj, key) {
     const v = obj[key];
     if (v === undefined || v === null)
@@ -82,5 +83,6 @@ export function requireProjectRoots(cwd) {
     if (roots === null) {
         throw new SimError(`no ${SIM_DIR}/${CONFIG_FILE} found in ${cwd} or any parent; run 'init' first`);
     }
+    assertHarnessVersionCurrent(roots.simRoot);
     return roots;
 }

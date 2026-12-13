@@ -47,12 +47,21 @@ function body(text = "hello"): string {
 
 // --------------------------------------------------------------------------- pure block ops
 
-test("applyFenced appends, replaces in-place, preserves CRLF, ignores code fences, and collapses duplicates", () => {
+test("applyFenced prepends at top (after YAML frontmatter), replaces in-place, preserves CRLF, ignores code fences, and collapses duplicates", () => {
   assert.equal(
     applyFenced("# Notes\n\nkeep me\n", body()),
-    "# Notes\n\nkeep me\n\n<!-- SIM:START -->\n## Title\n\n- hello\n<!-- SIM:END -->\n",
+    "<!-- SIM:START -->\n## Title\n\n- hello\n<!-- SIM:END -->\n\n# Notes\n\nkeep me\n",
   );
   assert.equal(applyFenced("", body()), "<!-- SIM:START -->\n## Title\n\n- hello\n<!-- SIM:END -->\n");
+
+  // Leading YAML frontmatter is preserved above the prepended SIM block (idempotent on re-run)
+  const withFrontmatter = "---\ntrigger: always_on\n---\n\n# Rules\n\nkeep me\n";
+  const fmOut = applyFenced(withFrontmatter, body());
+  assert.equal(
+    fmOut,
+    "---\ntrigger: always_on\n---\n\n<!-- SIM:START -->\n## Title\n\n- hello\n<!-- SIM:END -->\n\n# Rules\n\nkeep me\n",
+  );
+  assert.equal(applyFenced(fmOut, body()), fmOut);
 
   const original = PROSE_BEFORE + renderBlock(body("old")) + "\n" + PROSE_AFTER;
   const once = applyFenced(original, body("new"));
@@ -64,10 +73,11 @@ test("applyFenced appends, replaces in-place, preserves CRLF, ignores code fence
   const crlf = "# Win\r\n\r\n<!-- SIM:START -->\r\nold\r\n<!-- SIM:END -->\r\ntail\r\n";
   assert.equal(applyFenced(crlf, "a\nb"), "# Win\r\n\r\n<!-- SIM:START -->\r\na\r\nb\r\n<!-- SIM:END -->\r\ntail\r\n");
 
-  // Inline mentions & code fences untouched
+  // Inline mentions & code fences untouched while prepending real block at top
   const example = "# Doc\n\n```markdown\n<!-- SIM:START -->\nexample\n<!-- SIM:END -->\n```\n\n~~~\n<!-- SIM:START -->\n~~~\n";
   const fencedOut = applyFenced(example, body());
-  assert.ok(fencedOut.startsWith(example));
+  assert.ok(fencedOut.startsWith(renderBlock(body()) + "\n\n"));
+  assert.ok(fencedOut.endsWith(example));
   assert.equal(applyFenced(fencedOut, body()), fencedOut);
 
   // Unclosed code fence does not hide the real block

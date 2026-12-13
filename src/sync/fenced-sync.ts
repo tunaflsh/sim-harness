@@ -55,6 +55,8 @@ export function extractBlock(text: string): string | null {
   return lines.slice(1, -1).join(nl);
 }
 
+const LEADING_FRONTMATTER_RE = /^(\uFEFF?---\r?\n[\s\S]*?\r?\n---)(?:\r?\n|$)/;
+
 export function applyFenced(text: string, body: string): string {
   const nl = text ? newlineOf(text) : "\n";
   const block = renderBlock(body, nl);
@@ -63,7 +65,20 @@ export function applyFenced(text: string, body: string): string {
     if (!text.trim()) {
       return block + nl;
     }
-    return text.replace(/[\r\n]+$/, "") + nl + nl + block + nl;
+    const fmMatch = LEADING_FRONTMATTER_RE.exec(text);
+    if (fmMatch) {
+      const fm = fmMatch[1];
+      const rest = text.slice(fmMatch[0].length).replace(/^[\r\n]+/, "");
+      if (!rest) {
+        return fm + nl + nl + block + nl;
+      }
+      const restWithTail = rest.endsWith("\n") ? rest : rest + nl;
+      return fm + nl + nl + block + nl + nl + restWithTail;
+    }
+    const hasBom = text.startsWith("\uFEFF");
+    const content = (hasBom ? text.slice(1) : text).replace(/^[\r\n]+/, "");
+    const contentWithTail = content.endsWith("\n") ? content : content + nl;
+    return (hasBom ? "\uFEFF" : "") + block + nl + nl + contentWithTail;
   }
   return replaceFencedSpans(text, spans, block);
 }
@@ -151,12 +166,29 @@ function alwaysOnFiles(root: string, cfg: SimConfig): Array<{ label: string; rea
 export function contextWarnings(root: string, cfg: SimConfig): string[] {
   const msgs: string[] = [];
   for (const targetPath of cfg.sync_targets) {
-    const size = fileSize(path.join(root, path.normalize(targetPath)));
+    const full = path.join(root, path.normalize(targetPath));
+    const size = fileSize(full);
     if (size !== null && size > TRUNCATE_BYTES) {
+      let blockPastCap = true;
+      try {
+        const text = readOptional(full);
+        if (text !== null) {
+          const spans = findSpans(text);
+          if (spans.length > 0) {
+            const blockEndBytes = Buffer.byteLength(text.slice(0, spans[0][1]), "utf8");
+            blockPastCap = blockEndBytes > TRUNCATE_BYTES;
+          }
+        }
+      } catch {
+        // Malformed block; fall back to conservative warning.
+      }
       msgs.push(
-        `${targetPath} is ${(size / 1000).toFixed(1)} KB (> 24 KB / 24,000 bytes): coding-agent harnesses commonly ` +
-          "truncate instruction files beyond 24,000 bytes, so the SIM block may not reach agents. " +
-          "Trim the file or move the SIM block near the top.",
+        blockPastCap
+          ? `${targetPath} is ${(size / 1000).toFixed(1)} KB (> 24 KB / 24,000 bytes): coding-agent harnesses commonly ` +
+              "truncate instruction files beyond 24,000 bytes, so the SIM block may not reach agents. " +
+              "Trim the file or move the SIM block to the top."
+          : `${targetPath} is ${(size / 1000).toFixed(1)} KB (> 24 KB / 24,000 bytes): coding-agent harnesses commonly ` +
+              "truncate instruction files beyond 24,000 bytes. The SIM block is near the top, but content after 24,000 bytes may be truncated; trim the file.",
       );
     }
   }

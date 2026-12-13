@@ -3,7 +3,7 @@ import { executeArchive, executeConsolidate } from "../app/ledger-ops.js";
 import { executeProposePrepare, executeProposeStatus, executeSelect, } from "../app/propose.js";
 import { executeCheckTools, executeFind, executeSummary } from "../app/query.js";
 import { executeDismissSkill, executePromoteAccept, executePromoteContinue, executePromoteDismiss, executePromoteSkills, executeQueue, executeRecordOneStep, } from "../app/queue-promote.js";
-import { CONFIG_FILE, resolveSimRoots, SIM_DIR, TOOL_GATE_MODES, VCS_MODES, } from "../config.js";
+import { CONFIG_FILE, resolveSimRoots, SIM_DIR, TOOL_GATE_MODES, VCS_MODES, VERSION, } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { isPlainObject } from "../core/utils.js";
 import { ON_PUSHED_MODES } from "../git/types.js";
@@ -136,8 +136,14 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 if (outcome.hookNote) {
                     lines.push(`  hook:   ${outcome.hookNote}`);
                 }
+                if (outcome.upgradedFrom) {
+                    lines.push(`  upgraded: v${outcome.upgradedFrom} -> v${VERSION}`);
+                }
                 for (const w of outcome.warnings) {
                     lines.push(`warning: ${w}`);
+                }
+                if (outcome.migrationNotes) {
+                    lines.push("", outcome.migrationNotes);
                 }
                 if (outcome.syncFailed) {
                     lines.push(`error: ${outcome.syncError}`);

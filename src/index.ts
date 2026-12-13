@@ -1,4 +1,5 @@
 export * from "./config.js";
+export * from "./migrations.js";
 export * from "./queue.js";
 export * from "./proposals.js";
 export { SimError, SyncError } from "./core/errors.js";

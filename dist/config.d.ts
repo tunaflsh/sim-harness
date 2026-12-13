@@ -1,17 +1,18 @@
 import { type LockOptions } from "./core/lock.js";
-export declare const VERSION = "1.0.0";
+export declare const VERSION = "2.0.0";
 export declare const SIM_DIR = ".sim";
 export declare const CONFIG_FILE = "config.json";
 export declare const LOCK_FILE = ".lock";
 export declare const PROPOSE_WORKTREES_DIR = ".sim/worktrees";
 export declare const SKILL_DRAFTS_DIR = ".sim/skill-drafts";
-export declare const CONFIG_VERSION = 1;
+export declare const CONFIG_VERSION = 2;
 export declare const TOOL_GATE_MODES: readonly ["enforce", "warn", "off"];
 export declare const VCS_MODES: readonly ["tracked", "local"];
 export type ToolGateMode = (typeof TOOL_GATE_MODES)[number];
 export type VcsMode = (typeof VCS_MODES)[number];
 export interface SimConfig {
     version: number;
+    harness_version?: string;
     tools_dir: string;
     skills_dir: string;
     tool_gate_mode: ToolGateMode;

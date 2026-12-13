@@ -163,7 +163,9 @@ test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -
     runCliSync(p, ["init", "--summary-budget-chars", "2500"]),
   ).stdout;
   assert.ok(initOut.includes("Initialized sim-harness") && initOut.includes("sync: AGENTS.md (updated)"));
-  assert.ok(fs.readFileSync(path.join(p, "AGENTS.md"), "utf8").startsWith(FIXTURE_PROSE));
+  const agentsAfterInit = fs.readFileSync(path.join(p, "AGENTS.md"), "utf8");
+  assert.ok(agentsAfterInit.startsWith("<!-- SIM:START -->"));
+  assert.ok(agentsAfterInit.endsWith(FIXTURE_PROSE));
   assert.ok(blockOf(p).includes("1. Call `summary` at task start and after compaction."));
   assert.ok(summaryOf(p).includes("None yet."));
 
@@ -211,7 +213,7 @@ test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -
   assert.ok(s.includes("A1 ✗ falsified (reverted): Flipped projection Y"));
   assert.ok(s.includes("A2 ✗ falsified: Added reflection draw counter"));
   assert.ok(s.includes("`captures/p1_a1_diff.png`"));
-  assert.equal(proseOutsideBlock(p).trimEnd(), FIXTURE_PROSE.trimEnd());
+  assert.equal(proseOutsideBlock(p).trim(), FIXTURE_PROSE.trim());
 
   const show = assertOk(runCliSync(p, ["find", "--id", "p1"])).stdout;
   assert.ok(show.includes("#1 falsified (reverted)"));
@@ -307,7 +309,7 @@ test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -
   assert.ok(summaryOf(p).includes("**P1**"));
 
   // Prose survived and re-init sync is idempotent
-  assert.equal(proseOutsideBlock(p).trimEnd(), FIXTURE_PROSE.trimEnd());
+  assert.equal(proseOutsideBlock(p).trim(), FIXTURE_PROSE.trim());
   const before = fs.readFileSync(path.join(p, "AGENTS.md"));
   assert.ok(assertOk(runCliSync(p, ["init"])).stdout.includes("sync: AGENTS.md (unchanged)"));
   assert.deepEqual(fs.readFileSync(path.join(p, "AGENTS.md")), before);

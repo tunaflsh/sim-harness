@@ -67,6 +67,13 @@ test("root package.json has zero runtime deps, sim bin, mcp_config.json in files
   assert.ok(Array.isArray(files) && files.includes("mcp_config.json"), 'package.json "files" must include mcp_config.json');
   assert.ok(Array.isArray(files) && files.includes("agents"), 'package.json "files" must include agents');
   assert.ok(Array.isArray(files) && files.includes("rules"), 'package.json "files" must include rules');
+  assert.ok(Array.isArray(files) && files.includes("CHANGELOG.md"), 'package.json "files" must include CHANGELOG.md');
+  const changelogPath = path.join(REPO, "CHANGELOG.md");
+  assert.ok(fs.existsSync(changelogPath), "CHANGELOG.md must exist at repo root");
+  assert.ok(
+    fs.readFileSync(changelogPath, "utf8").includes(`## [${VERSION}]`),
+    `CHANGELOG.md must contain a ## [${VERSION}] section`,
+  );
   const agentPath = path.join(REPO, "agents", "sim-selector.md");
   assert.ok(fs.existsSync(agentPath), "agents/sim-selector.md must exist");
   const agentText = fs.readFileSync(agentPath, "utf8");

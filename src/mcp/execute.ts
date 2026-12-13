@@ -23,6 +23,7 @@ import {
   SIM_DIR,
   TOOL_GATE_MODES,
   VCS_MODES,
+  VERSION,
   type SimRoots,
   type ToolGateMode,
   type VcsMode,
@@ -210,8 +211,14 @@ export async function executeSimTool(
         if (outcome.hookNote) {
           lines.push(`  hook:   ${outcome.hookNote}`);
         }
+        if (outcome.upgradedFrom) {
+          lines.push(`  upgraded: v${outcome.upgradedFrom} -> v${VERSION}`);
+        }
         for (const w of outcome.warnings) {
           lines.push(`warning: ${w}`);
+        }
+        if (outcome.migrationNotes) {
+          lines.push("", outcome.migrationNotes);
         }
         if (outcome.syncFailed) {
           lines.push(`error: ${outcome.syncError}`);

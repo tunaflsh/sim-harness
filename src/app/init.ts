@@ -2,10 +2,12 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import {
+  CONFIG_VERSION,
   defaultConfig,
   isInitialized,
   loadConfig,
   validateConfig,
+  VERSION,
   withProjectLock,
   writeConfig,
   type SimConfig,
@@ -15,6 +17,7 @@ import {
 import { SimError, SyncError } from "../core/errors.js";
 import { detectGitWorktree } from "../core/git.js";
 import { ledgerPath, loadLedger, newLedger, saveLedger } from "../ledger/store.js";
+import { compareSemver, readMigrationNotes, repoHarnessVersion } from "../migrations.js";
 import { contextWarnings, syncAll } from "../sync/fenced-sync.js";
 import { installGitHook } from "../sync/hook.js";
 import { configureVcs } from "../sync/vcs.js";
@@ -55,6 +58,8 @@ export interface InitResult {
   root: string;
   existing: boolean;
   ledgerCreated: boolean;
+  upgradedFrom?: string;
+  migrationNotes?: string;
   vcsMessages: string[];
   syncResults: Array<[string, string]>;
   syncFailed: boolean;
@@ -111,20 +116,49 @@ export async function executeInit(options: ExecuteInitOptions): Promise<InitResu
     options.beforePrepare?.();
     const existing = isInitialized(root) && !force;
     const base = existing ? loadConfig(root) : defaultConfig();
+    if (existing && compareSemver(repoHarnessVersion(base), VERSION) > 0) {
+      throw new SimError(
+        `cannot downgrade repository from sim-harness v${repoHarnessVersion(base)} to v${VERSION}; upgrade sim-harness or pass --force`,
+      );
+    }
     const transformed = await options.prepareConfig(applyInitPatch(base, patch), existing);
     prepared = { config: validateConfig(transformed), existing };
   } else if (options.preValidate) {
     const previewExisting = isInitialized(root) && !force;
     const previewBase = previewExisting ? loadConfig(root) : defaultConfig();
+    if (previewExisting && compareSemver(repoHarnessVersion(previewBase), VERSION) > 0) {
+      throw new SimError(
+        `cannot downgrade repository from sim-harness v${repoHarnessVersion(previewBase)} to v${VERSION}; upgrade sim-harness or pass --force`,
+      );
+    }
     validateConfig(applyInitPatch(previewBase, patch));
   }
 
   return withProjectLock(root, () => {
     const existing = prepared !== null ? prepared.existing : isInitialized(root) && !force;
-    const cfg =
-      prepared !== null
-        ? prepared.config
-        : validateConfig(applyInitPatch(existing ? loadConfig(root) : defaultConfig(), patch));
+    const prevCfg = existing ? loadConfig(root) : null;
+    let upgradedFrom: string | undefined;
+    let migrationNotes: string | undefined;
+    if (prevCfg) {
+      const prevVer = repoHarnessVersion(prevCfg);
+      const cmp = compareSemver(prevVer, VERSION);
+      if (cmp > 0 && !force) {
+        throw new SimError(
+          `cannot downgrade repository from sim-harness v${prevVer} to v${VERSION}; upgrade sim-harness or pass --force`,
+        );
+      }
+      if (cmp < 0) {
+        upgradedFrom = prevVer;
+        migrationNotes = readMigrationNotes(prevVer, VERSION);
+      }
+    }
+    const mergedCfg =
+      prepared !== null ? prepared.config : applyInitPatch(prevCfg ?? defaultConfig(), patch);
+    const cfg = validateConfig({
+      ...mergedCfg,
+      version: CONFIG_VERSION,
+      harness_version: VERSION,
+    });
 
     const lpath = ledgerPath(root);
     const ledgerCreated = !fs.existsSync(lpath);
@@ -170,6 +204,8 @@ export async function executeInit(options: ExecuteInitOptions): Promise<InitResu
       root,
       existing,
       ledgerCreated,
+      ...(upgradedFrom ? { upgradedFrom } : {}),
+      ...(migrationNotes ? { migrationNotes } : {}),
       vcsMessages,
       syncResults,
       syncFailed,

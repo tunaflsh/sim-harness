@@ -9,6 +9,7 @@ import { SimError } from "../core/errors.js";
 import { ON_PUSHED_MODES } from "../git/types.js";
 import { LEDGER_FILE } from "../ledger/store.js";
 import { isVerdict, VERDICTS } from "../ledger/types.js";
+import { assertHarnessVersionCurrent } from "../migrations.js";
 import { isQueueId } from "../queue.js";
 import { computeUsageStats, renderUsageStats } from "../usage/analytics.js";
 import { buildUsageEvent, extractErrorInfo, recordUsageEvent, resetUsageLog } from "../usage/store.js";
@@ -39,12 +40,14 @@ function projectRoots(projectArg, cwd) {
         if (!roots || (roots.worktreeRoot !== target && roots.simRoot !== target)) {
             throw new SimError(`${target} is not a sim-harness project (run \`sim init\` there first)`);
         }
+        assertHarnessVersionCurrent(roots.simRoot);
         return roots;
     }
     const roots = resolveSimRoots(cwd);
     if (roots === null) {
         throw new SimError("no .sim/config.json found in this directory or any parent; run `sim init` first");
     }
+    assertHarnessVersionCurrent(roots.simRoot);
     return roots;
 }
 const CLI_PROMOTE_STYLE = {
@@ -168,6 +171,13 @@ async function cmdInit(args, globalProject, io, usage) {
     }
     if (outcome.hookNote) {
         printLine(io, `  hook: ${outcome.hookNote}`);
+    }
+    if (outcome.upgradedFrom) {
+        printLine(io, `  upgraded: v${outcome.upgradedFrom} -> v${VERSION}`);
+    }
+    if (outcome.migrationNotes) {
+        printLine(io, "");
+        printLine(io, outcome.migrationNotes);
     }
     return outcome.syncFailed ? 2 : 0;
 }
