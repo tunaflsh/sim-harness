@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 16,
+  "next_id": 17,
   "problems": [
     {
       "id": "P1",
@@ -638,6 +638,39 @@
             "a840c9589c48d09159512776dd856591efa5b55e"
           ],
           "timestamp": "2026-12-13T03:56:25Z"
+        }
+      ]
+    },
+    {
+      "id": "P16",
+      "name": "Unify queue/promote into record and check_tools with direct solo skill edits",
+      "tags": [
+        "record",
+        "check_tools",
+        "skills",
+        "guidance"
+      ],
+      "updated_at": "2026-12-13T12:05:13Z",
+      "attempts": [
+        {
+          "attempt": 1,
+          "what": "Implemented the identical 9-tool record + check_tools refactor paired with explicit 3-mode action-matrix and role-boundary guidance across AGENTS.md, SUMMARY_RULES, MCP/DSH schemas, skills, and subagent rules.",
+          "predicted": "Explicit 3-mode action-matrix and role-boundary guidance (15,898 always-on chars) maximizes first-call reliability for solo 1-step recording, direct skill edits, and strict worker boundaries.",
+          "observed": "Passed typecheck, all unit tests, 0 plugin validation errors, 5/5 deterministic 9-tool record and check_tools checks, and 11/12 live 3-trial agy and dsh E2E runs vs 2/12 baseline, achieving 6/6 solo 1-step recording and direct skill edits plus 5/6 worker boundary compliance. Explicit 3-mode action-matrix and role-boundary guidance cut always-on surface to 15,898 chars (-3.0%) and combined mean cost to $0.2361 (-16.2% vs $0.2817 baseline, median $0.2334), beating leaner schema and pointer variants on both live pass rate (11/12 vs 10/12) and worker agy efficiency (138.6k vs 170.8k–173.8k prompt tokens).",
+          "verdict": "fixed",
+          "files": [
+            "src/mcp/schemas.ts",
+            "src/mcp/execute.ts",
+            "src/app/queue-promote.ts",
+            "src/cli/commands.ts",
+            "src/dsh.ts",
+            "src/tool-gate/drafts.ts",
+            "src/ledger/render.ts"
+          ],
+          "commits": [
+            "2206553e8ef65f244959e3e43fd9a61abe1b8071"
+          ],
+          "timestamp": "2026-12-13T12:05:13Z"
         }
       ]
     }
