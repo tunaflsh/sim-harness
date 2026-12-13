@@ -528,7 +528,7 @@
         "onboarding",
         "mcp-schemas"
       ],
-      "updated_at": "2026-12-11T04:30:05Z",
+      "updated_at": "2026-12-13T03:33:00Z",
       "attempts": [
         {
           "attempt": 1,
@@ -563,6 +563,38 @@
             "2a9a56af858d7bba949a49814ee909bccfc38a27"
           ],
           "timestamp": "2026-12-11T04:30:05Z"
+        },
+        {
+          "attempt": 2,
+          "what": "Replaced tracked config.propose_dir and .sim/local.json with untracked git config --local sim.proposeDir > SIM_PROPOSE_DIR > git config --global sim.proposeDir > <tmpdir>, namespaced external mounts and <tmpdir> as sim-<project>-<6hex>/b#-#, added ENOSPC hints, and updated /sim onboarding to recommend host-local placement.",
+          "predicted": "Moving proposal worktree placement out of tracked .sim/config.json and .sim/local.json into git config sim.proposeDir plus SIM_PROPOSE_DIR eliminates hardware-dependent repo config and multi-project external mount collisions while keeping /sim onboarding guidance.",
+          "observed": "Worktree placement is now untracked (git config --local sim.proposeDir > SIM_PROPOSE_DIR > --global > <tmpdir>) with sim-<project>-<6hex>/b#-# isolation on shared mounts, empty subdir cleanup on select, /sim onboarding guidance, and 92/92 passing tests.",
+          "verdict": "fixed",
+          "files": [
+            "src/config.ts",
+            "src/app/init.ts",
+            "src/app/propose.ts",
+            "src/git/propose.ts",
+            "src/sync/vcs.ts",
+            "src/index.ts",
+            "src/mcp/schemas.ts",
+            "src/mcp/execute.ts",
+            "src/cli/commands.ts",
+            "src/cli/help.ts",
+            "skills/sim/SKILL.md",
+            "skills/sim-propose/SKILL.md",
+            "DESIGN.md",
+            "README.md",
+            "tests/propose.test.ts",
+            "tests/mcp-init.test.ts"
+          ],
+          "evidence": [
+            "pnpm run typecheck && pnpm test: 92/92 pass; agy plugin validate --json .: 0 errors"
+          ],
+          "commits": [
+            "1662e6f60ce91c913c89368fa58f44eac5f1ef9b"
+          ],
+          "timestamp": "2026-12-13T03:33:00Z"
         }
       ]
     }
