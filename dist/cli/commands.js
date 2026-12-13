@@ -75,7 +75,6 @@ async function cmdInit(args, globalProject, io, usage) {
             "vcs-mode",
             "queue-rule",
             "tool-rule",
-            "propose-dir",
         ]),
         repeatableStrings: new Set(["sync-target", "tools-ignore"]),
         aliases: { "-i": "--interactive" },
@@ -124,9 +123,6 @@ async function cmdInit(args, globalProject, io, usage) {
     }
     if (parsed.flags["tool-rule"] !== undefined) {
         patch.toolRule = parsed.flags["tool-rule"];
-    }
-    if (parsed.flags["propose-dir"] !== undefined) {
-        patch.proposeDir = parsed.flags["propose-dir"];
     }
     const interactive = Boolean(parsed.flags.interactive);
     const outcome = await executeInit({

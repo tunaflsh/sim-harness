@@ -6,8 +6,13 @@ import * as path from "node:path";
 import { test } from "node:test";
 
 import { executeProposeStatus } from "../src/app/propose.js";
-import { loadLocalConfig, localConfigPath, validateConfig, validateLocalConfig } from "../src/config.js";
-import { SimError } from "../src/core/errors.js";
+import { validateConfig } from "../src/config.js";
+import {
+  PROPOSE_DIR_ENV,
+  PROPOSE_DIR_GIT_KEY,
+  proposeProjectDirName,
+  resolveProposeParentDir,
+} from "../src/git/propose.js";
 import { executeSimTool } from "../src/mcp.js";
 import { loadProposalStore, proposalsPath, type ProposalBatch } from "../src/proposals.js";
 import { TRANSIENT_EXCLUDE_LINES } from "../src/sync/vcs.js";
@@ -26,8 +31,9 @@ function git(cwd: string, args: string[]): string {
   return res.stdout.trim();
 }
 
-function setupInitializedGitRepo(): string {
-  const dir = makeTempDir("sim-propose-repo-");
+function setupInitializedGitRepo(parentDir?: string, name?: string): string {
+  const dir = parentDir && name ? path.join(parentDir, name) : makeTempDir("sim-propose-repo-");
+  fs.mkdirSync(dir, { recursive: true });
   copyToyProject(dir, true);
   assertOk(runCliSync(dir, ["init", "--tools-dir", ""]));
   git(dir, ["add", "-A"]);
@@ -35,11 +41,43 @@ function setupInitializedGitRepo(): string {
   return dir;
 }
 
+function isolateProposeEnv(
+  t: { after: (fn: () => void) => void },
+  globalGitConfigPath?: string,
+): { globalConfig: string } {
+  const prevEnvDir = process.env[PROPOSE_DIR_ENV];
+  const prevGlobalCfg = process.env.GIT_CONFIG_GLOBAL;
+  const globalDir = globalGitConfigPath ? null : makeTempDir("sim-gitconfig-");
+  const globalConfig = globalGitConfigPath ?? path.join(globalDir!, "gitconfig");
+  if (!fs.existsSync(globalConfig)) {
+    fs.writeFileSync(globalConfig, "", "utf8");
+  }
+  delete process.env[PROPOSE_DIR_ENV];
+  process.env.GIT_CONFIG_GLOBAL = globalConfig;
+  t.after(() => {
+    if (prevEnvDir === undefined) {
+      delete process.env[PROPOSE_DIR_ENV];
+    } else {
+      process.env[PROPOSE_DIR_ENV] = prevEnvDir;
+    }
+    if (prevGlobalCfg === undefined) {
+      delete process.env.GIT_CONFIG_GLOBAL;
+    } else {
+      process.env.GIT_CONFIG_GLOBAL = prevGlobalCfg;
+    }
+    if (globalDir) {
+      rmDir(globalDir);
+    }
+  });
+  return { globalConfig };
+}
+
 test("propose prepare enforces guardrails (required goal, anti-recursion, dirty tree, count bounds, removed base_dir) via CLI & MCP", async (t) => {
   if (!gitAvailable()) {
     t.skip("git not installed");
     return;
   }
+  isolateProposeEnv(t);
   const repo = setupInitializedGitRepo();
   const extDir = makeTempDir("sim-propose-ext-");
   t.after(() => {
@@ -163,6 +201,7 @@ test("propose status joins Q# metadata, diff_stat, and detects dirty trees, merg
     t.skip("git not installed");
     return;
   }
+  isolateProposeEnv(t);
   const repo = setupInitializedGitRepo();
   const fakeNodeModules = makeTempDir("sim-fake-nm-");
   t.after(() => {
@@ -283,12 +322,13 @@ test("end-to-end propose -> parallel queue -> select winner + falsified + dismis
     t.skip("git not installed");
     return;
   }
+  isolateProposeEnv(t);
   const repo = setupInitializedGitRepo();
   t.after(() => {
     rmDir(repo);
   });
 
-  // 1. Prepare 4 worktrees via MCP with default tmpdir (<tmpdir>/sim-propose-<project>/b1-N)
+  // 1. Prepare 4 worktrees via MCP with default tmpdir (<tmpdir>/sim-<project>-<shortHash>/b1-N)
   const prep = await executeSimTool("propose", {
     cwd: repo,
     goal: "Fix bounded cache eviction to respect get() recency",
@@ -299,7 +339,8 @@ test("end-to-end propose -> parallel queue -> select winner + falsified + dismis
   assert.equal(Boolean(prep.isError), false, prep.text);
   const batch = loadProposalStore(repo).batches[0];
   const [s1, s2, s3, s4] = batch.slots;
-  assert.equal(path.basename(path.dirname(s1.worktree)).endsWith("-b1"), false);
+  assert.equal(path.basename(path.dirname(s1.worktree)), proposeProjectDirName(fs.realpathSync(repo)));
+  assert.match(path.basename(path.dirname(s1.worktree)), /^sim-sim-propose-repo-.*-[0-9a-f]{6}$/);
   assert.equal(path.basename(s1.worktree), "b1-1");
 
   // 2. Worker 1 implements winning approach and queues omitting observed/verdict
@@ -397,6 +438,7 @@ test("CLI sim select supports --winner and --falsified flags cleanly", (t) => {
     t.skip("git not installed");
     return;
   }
+  isolateProposeEnv(t);
   const repo = setupInitializedGitRepo();
   t.after(() => {
     rmDir(repo);
@@ -445,82 +487,47 @@ test("CLI sim select supports --winner and --falsified flags cleanly", (t) => {
   assert.equal(git(repo, ["status", "--porcelain"]), "");
 });
 
-test("config.propose_dir validates portable values, resets via empty string, and excludes transient worktrees/local.json", (t) => {
+test("propose placement stays untracked: config.json drops legacy propose_dir, CLI rejects --propose-dir, and exclude lists .sim/worktrees/", (t) => {
   assert.ok((TRANSIENT_EXCLUDE_LINES as readonly string[]).includes(".sim/worktrees/"));
-  assert.ok((TRANSIENT_EXCLUDE_LINES as readonly string[]).includes(".sim/local.json"));
+  assert.equal((TRANSIENT_EXCLUDE_LINES as readonly string[]).includes(".sim/local.json"), false);
 
-  // Valid portable values
-  assert.equal(validateConfig({ propose_dir: ".sim/worktrees" }).propose_dir, ".sim/worktrees");
-  assert.equal(validateConfig({ propose_dir: "./.sim/worktrees/" }).propose_dir, ".sim/worktrees");
-  assert.equal(validateConfig({ propose_dir: ".sim/worktrees/gpu-builds/" }).propose_dir, ".sim/worktrees/gpu-builds");
-
-  // Empty string omits propose_dir
-  const omitted = validateConfig({ propose_dir: "" });
-  assert.equal(Object.hasOwn(omitted, "propose_dir"), false);
-  const wsOmitted = validateConfig({ propose_dir: "   " });
-  assert.equal(Object.hasOwn(wsOmitted, "propose_dir"), false);
-
-  // Invalid portable values rejected
-  for (const bad of [
-    "/mnt/nvme/worktrees",
-    "C:/worktrees",
-    "C:\\worktrees",
-    "../outside",
-    ".sim/worktrees/../other",
-    ".sim/worktrees/a/../b",
-    ".sim/worktrees-alt",
-    ".sim",
-    ".sim/other",
-    "nested-wt",
-    "src/",
-  ]) {
-    assert.throws(() => validateConfig({ propose_dir: bad }), SimError, `expected reject for ${bad}`);
-  }
-  assert.throws(() => validateConfig({ propose_dir: 123 }), SimError);
+  // Legacy propose_dir key in .sim/config.json is ignored/stripped cleanly without error
+  const cleaned = validateConfig({ propose_dir: ".sim/worktrees" } as Record<string, unknown>);
+  assert.equal(Object.hasOwn(cleaned, "propose_dir"), false);
 
   if (!gitAvailable()) {
     t.skip("git not installed");
     return;
   }
+  isolateProposeEnv(t);
   const repo = setupInitializedGitRepo();
   t.after(() => rmDir(repo));
 
-  // CLI rejects invalid propose-dir values
-  const badAbs = runCliSync(repo, ["init", "--propose-dir", "/tmp/ext-wt"]);
-  assert.notEqual(badAbs.status, 0);
-  const badInRepo = runCliSync(repo, ["init", "--propose-dir", "nested-wt"]);
-  assert.notEqual(badInRepo.status, 0);
-
-  // CLI sets portable propose_dir, then resets and omits it with ""
-  assertOk(runCliSync(repo, ["init", "--propose-dir", ".sim/worktrees/nested"]));
-  const cfgSet = JSON.parse(fs.readFileSync(path.join(repo, ".sim", "config.json"), "utf8"));
-  assert.equal(cfgSet.propose_dir, ".sim/worktrees/nested");
-
-  assertOk(runCliSync(repo, ["init", "--propose-dir", ""]));
-  const cfgReset = JSON.parse(fs.readFileSync(path.join(repo, ".sim", "config.json"), "utf8"));
-  assert.equal(Object.hasOwn(cfgReset, "propose_dir"), false);
+  // CLI rejects removed --propose-dir flag
+  const badFlag = runCliSync(repo, ["init", "--propose-dir", ".sim/worktrees"]);
+  assert.equal(badFlag.status, 2);
+  assert.match(badFlag.stderr, /unknown option "--propose-dir"/);
 });
 
-test("propose auto-repairs .git/info/exclude in tracked repos, runs full lifecycle inside .sim/worktrees/sub, and cleans empty dirs", async (t) => {
+test("propose auto-repairs .git/info/exclude in tracked repos, runs full lifecycle inside .sim/worktrees via git config, and cleans empty dirs", async (t) => {
   if (!gitAvailable()) {
     t.skip("git not installed");
     return;
   }
+  isolateProposeEnv(t);
   const repo = setupInitializedGitRepo();
   t.after(() => rmDir(repo));
 
-  // Set nested portable propose_dir via MCP init and commit
-  const initRes = await executeSimTool("init", { cwd: repo, propose_dir: ".sim/worktrees/large-builds" });
-  assert.equal(Boolean(initRes.isError), false, initRes.text);
-  git(repo, ["add", "-A"]);
-  git(repo, ["commit", "--no-gpg-sign", "-m", "chore: configure .sim/worktrees/large-builds"]);
+  // Configure untracked per-repo sim.proposeDir in .git/config (tracked files stay untouched)
+  git(repo, ["config", "--local", PROPOSE_DIR_GIT_KEY, ".sim/worktrees/large-builds"]);
+  assert.equal(git(repo, ["status", "--porcelain"]), "");
 
-  // Simulate an older tracked repo whose .git/info/exclude lacks .sim/worktrees/ and .sim/local.json
+  // Simulate an older tracked repo whose .git/info/exclude lacks .sim/worktrees/
   const excludeFile = path.join(repo, ".git", "info", "exclude");
   const stripped = fs
     .readFileSync(excludeFile, "utf8")
     .split(/\r?\n/)
-    .filter((l) => !l.includes(".sim/worktrees") && !l.includes(".sim/local.json"))
+    .filter((l) => !l.includes(".sim/worktrees"))
     .join("\n");
   fs.writeFileSync(excludeFile, stripped + "\n", "utf8");
 
@@ -533,7 +540,6 @@ test("propose auto-repairs .git/info/exclude in tracked repos, runs full lifecyc
   assert.equal(Boolean(prep1.isError), false, prep1.text);
   const excludeAfter = fs.readFileSync(excludeFile, "utf8");
   assert.ok(excludeAfter.includes(".sim/worktrees/"));
-  assert.ok(excludeAfter.includes(".sim/local.json"));
 
   const b1 = loadProposalStore(repo).batches[0];
   const worktreesRoot = path.join(fs.realpathSync(repo), ".sim", "worktrees");
@@ -582,90 +588,142 @@ test("propose auto-repairs .git/info/exclude in tracked repos, runs full lifecyc
   assert.equal(git(repo, ["status", "--porcelain"]), "");
 });
 
-test(".sim/local.json overrides config.json and default, stays excluded, and rejects invalid JSON/types/paths", async (t) => {
-  // Unit-level validation of validateLocalConfig
-  assert.deepEqual(validateLocalConfig({}), {});
-  assert.deepEqual(validateLocalConfig({ propose_dir: "/mnt/nvme/wt" }), { propose_dir: "/mnt/nvme/wt" });
-  assert.throws(() => validateLocalConfig(null), SimError);
-  assert.throws(() => validateLocalConfig([]), SimError);
-  assert.throws(() => validateLocalConfig("str"), SimError);
-  assert.throws(() => validateLocalConfig({ propose_dir: 42 }), SimError);
-  assert.throws(() => validateLocalConfig({ propose_dir: "" }), SimError);
-  assert.throws(() => validateLocalConfig({ base_dir: "/tmp/x" }), SimError);
-
+test("propose resolves git config --local > SIM_PROPOSE_DIR > git config --global > tmpdir, isolates same-name repos on shared mounts, and validates paths", async (t) => {
   if (!gitAvailable()) {
     t.skip("git not installed");
     return;
   }
-  const repo = setupInitializedGitRepo();
-  const extDir = makeTempDir("sim-local-nvme-");
+  isolateProposeEnv(t);
+  const sharedMount = makeTempDir("sim-shared-mount-");
+  const globalMount = makeTempDir("sim-global-mount-");
+  const parentA = makeTempDir("sim-parent-a-");
+  const parentB = makeTempDir("sim-parent-b-");
+  const repoA = setupInitializedGitRepo(parentA, "same-app");
+  const repoB = setupInitializedGitRepo(parentB, "same-app");
   t.after(() => {
-    rmDir(extDir);
-    rmDir(repo);
+    rmDir(sharedMount);
+    rmDir(globalMount);
+    rmDir(parentA);
+    rmDir(parentB);
   });
 
-  // Configure config.json propose_dir to .sim/worktrees and commit
-  assertOk(runCliSync(repo, ["init", "--propose-dir", ".sim/worktrees"]));
-  git(repo, ["add", "-A"]);
-  git(repo, ["commit", "--no-gpg-sign", "-m", "chore: set portable propose_dir"]);
+  const slugA = proposeProjectDirName(fs.realpathSync(repoA));
+  const slugB = proposeProjectDirName(fs.realpathSync(repoB));
+  assert.match(slugA, /^sim-same-app-[0-9a-f]{6}$/);
+  assert.match(slugB, /^sim-same-app-[0-9a-f]{6}$/);
+  assert.notEqual(slugA, slugB, "same-basename repos must get distinct hashes");
 
-  // 1. .sim/local.json external path beats config.json and stays excluded from git status
-  const localPath = localConfigPath(repo);
-  fs.writeFileSync(localPath, JSON.stringify({ propose_dir: extDir }, null, 2) + "\n", "utf8");
-  assert.deepEqual(loadLocalConfig(repo), { propose_dir: extDir });
-  assert.equal(git(repo, ["status", "--porcelain"]), "");
+  // 1. Default falls back to <tmpdir>/sim-<project>-<shortHash>
+  assert.equal(
+    fs.realpathSync(path.dirname(resolveProposeParentDir({ simRoot: repoA, primaryTop: repoA }))),
+    fs.realpathSync(os.tmpdir()),
+  );
+  assert.equal(path.basename(resolveProposeParentDir({ simRoot: repoA, primaryTop: repoA })), slugA);
 
-  const prepExt = await executeSimTool("propose", { cwd: repo, goal: "Local external override", count: 2 });
-  assert.equal(Boolean(prepExt.isError), false, prepExt.text);
-  const extBatch = loadProposalStore(repo).batches[0];
-  assert.equal(fs.realpathSync(path.dirname(extBatch.slots[0].worktree)), fs.realpathSync(extDir));
-  assert.equal(git(repo, ["status", "--porcelain"]), "");
-  const dismissExt = await executeSimTool("select", { cwd: repo, dismiss_all: true });
-  assert.equal(Boolean(dismissExt.isError), false, dismissExt.text);
-  assert.equal(fs.existsSync(extBatch.slots[0].worktree), false);
-  // External user-owned mount directory itself is preserved
-  assert.equal(fs.existsSync(extDir), true);
+  // 2. git config --global beats default (both external mount and .sim/worktrees)
+  git(repoA, ["config", "--global", PROPOSE_DIR_GIT_KEY, globalMount]);
+  assert.equal(
+    resolveProposeParentDir({ simRoot: repoA, primaryTop: repoA }),
+    path.join(globalMount, slugA),
+  );
 
-  // 2. .sim/local.json also accepts .sim/worktrees subdir override
-  fs.writeFileSync(localPath, JSON.stringify({ propose_dir: ".sim/worktrees/local-sub" }) + "\n", "utf8");
-  const prepSub = await executeSimTool("propose", { cwd: repo, goal: "Local in-repo override", count: 2 });
-  assert.equal(Boolean(prepSub.isError), false, prepSub.text);
-  const subBatch = loadProposalStore(repo).batches[0];
-  const expectedSub = path.join(fs.realpathSync(repo), ".sim", "worktrees", "local-sub");
-  assert.equal(fs.realpathSync(path.dirname(subBatch.slots[0].worktree)), expectedSub);
-  const dismissSub = await executeSimTool("select", { cwd: repo, dismiss_all: true });
-  assert.equal(Boolean(dismissSub.isError), false, dismissSub.text);
-  assert.equal(fs.existsSync(path.join(repo, ".sim", "worktrees")), false);
+  // 3. SIM_PROPOSE_DIR beats git config --global; blank SIM_PROPOSE_DIR falls through to --global
+  process.env[PROPOSE_DIR_ENV] = "   ";
+  assert.equal(
+    resolveProposeParentDir({ simRoot: repoA, primaryTop: repoA }),
+    path.join(globalMount, slugA),
+  );
+  process.env[PROPOSE_DIR_ENV] = sharedMount;
+  assert.equal(
+    resolveProposeParentDir({ simRoot: repoA, primaryTop: repoA }),
+    path.join(sharedMount, slugA),
+  );
 
-  // 3. Rejects unignored in-repo paths (absolute and relative)
-  for (const badPath of [path.join(repo, "bad-dir"), "nested-wt", ".sim/other", "."]) {
-    fs.writeFileSync(localPath, JSON.stringify({ propose_dir: badPath }) + "\n", "utf8");
-    const badRes = await executeSimTool("propose", { cwd: repo, goal: "Reject bad local path", count: 2 });
-    assert.equal(badRes.isError, true, `expected rejection for local.json propose_dir=${badPath}`);
-    assert.match(badRes.text, /local\.json propose_dir/);
+  // 4. Two same-basename repos share SIM_PROPOSE_DIR concurrently without colliding; select cleans only each project subdir
+  const prepA = await executeSimTool("propose", { cwd: repoA, goal: "Shared mount repo A", count: 2 });
+  assert.equal(Boolean(prepA.isError), false, prepA.text);
+  const prepB = await executeSimTool("propose", { cwd: repoB, goal: "Shared mount repo B", count: 2 });
+  assert.equal(Boolean(prepB.isError), false, prepB.text);
+
+  const batchA = loadProposalStore(repoA).batches[0];
+  const batchB = loadProposalStore(repoB).batches[0];
+  const projDirA = path.join(fs.realpathSync(sharedMount), slugA);
+  const projDirB = path.join(fs.realpathSync(sharedMount), slugB);
+  assert.equal(fs.realpathSync(path.dirname(batchA.slots[0].worktree)), projDirA);
+  assert.equal(fs.realpathSync(path.dirname(batchB.slots[0].worktree)), projDirB);
+  assert.equal(path.basename(batchA.slots[0].worktree), "b1-1");
+  assert.equal(path.basename(batchB.slots[0].worktree), "b1-1");
+
+  const dismissA = await executeSimTool("select", { cwd: repoA, dismiss_all: true });
+  assert.equal(Boolean(dismissA.isError), false, dismissA.text);
+  assert.equal(fs.existsSync(projDirA), false, "empty per-project subdir removed on select");
+  assert.equal(fs.existsSync(projDirB), true, "sibling repo subdir preserved");
+  assert.equal(fs.existsSync(sharedMount), true, "shared mount root preserved");
+
+  const dismissB = await executeSimTool("select", { cwd: repoB, dismiss_all: true });
+  assert.equal(Boolean(dismissB.isError), false, dismissB.text);
+  assert.equal(fs.existsSync(projDirB), false);
+  assert.equal(fs.existsSync(sharedMount), true);
+
+  // 5. git config --local beats SIM_PROPOSE_DIR and git config --global
+  git(repoA, ["config", "--local", PROPOSE_DIR_GIT_KEY, ".sim/worktrees"]);
+  const prepLocal = await executeSimTool("propose", { cwd: repoA, goal: "Local overrides env", count: 2 });
+  assert.equal(Boolean(prepLocal.isError), false, prepLocal.text);
+  const localBatch = loadProposalStore(repoA).batches[0];
+  assert.equal(
+    fs.realpathSync(path.dirname(localBatch.slots[0].worktree)),
+    path.join(fs.realpathSync(repoA), ".sim", "worktrees"),
+  );
+  const dismissLocal = await executeSimTool("select", { cwd: repoA, dismiss_all: true });
+  assert.equal(Boolean(dismissLocal.isError), false, dismissLocal.text);
+  assert.equal(fs.existsSync(path.join(repoA, ".sim", "worktrees")), false);
+
+  // 6. git config --global also supports ".sim/worktrees" across repos
+  git(repoA, ["config", "--local", "--unset", PROPOSE_DIR_GIT_KEY]);
+  delete process.env[PROPOSE_DIR_ENV];
+  git(repoA, ["config", "--global", PROPOSE_DIR_GIT_KEY, ".sim/worktrees"]);
+  assert.equal(
+    resolveProposeParentDir({ simRoot: repoB, primaryTop: repoB }),
+    path.join(repoB, ".sim", "worktrees"),
+  );
+
+  // 7. Rejects empty git config value and unignored in-repo paths across local, env, and global
+  git(repoA, ["config", "--local", PROPOSE_DIR_GIT_KEY, ""]);
+  assert.throws(
+    () => resolveProposeParentDir({ simRoot: repoA, primaryTop: repoA }),
+    /cannot be empty/,
+  );
+
+  for (const badPath of [path.join(repoA, "bad-dir"), "nested-wt", ".sim/other", "."]) {
+    git(repoA, ["config", "--local", PROPOSE_DIR_GIT_KEY, badPath]);
+    const badRes = await executeSimTool("propose", { cwd: repoA, goal: "Reject bad local path", count: 2 });
+    assert.equal(badRes.isError, true, `expected rejection for local git config=${badPath}`);
+    assert.match(badRes.text, /git config --local sim\.proposeDir/);
   }
+  git(repoA, ["config", "--local", "--unset", PROPOSE_DIR_GIT_KEY]);
 
-  // 4. Rejects malformed JSON and non-object JSON
-  fs.writeFileSync(localPath, "{broken", "utf8");
-  const badJsonRes = await executeSimTool("propose", { cwd: repo, goal: "Reject broken JSON", count: 2 });
-  assert.equal(badJsonRes.isError, true);
-  assert.match(badJsonRes.text, /not valid JSON/);
+  process.env[PROPOSE_DIR_ENV] = "nested-wt";
+  const badEnvRes = await executeSimTool("propose", { cwd: repoA, goal: "Reject bad env path", count: 2 });
+  assert.equal(badEnvRes.isError, true);
+  assert.match(badEnvRes.text, /SIM_PROPOSE_DIR/);
+  delete process.env[PROPOSE_DIR_ENV];
 
-  fs.writeFileSync(localPath, '["array"]', "utf8");
-  const badArrRes = await executeSimTool("propose", { cwd: repo, goal: "Reject array JSON", count: 2 });
-  assert.equal(badArrRes.isError, true);
-  assert.match(badArrRes.text, /must contain a JSON object/);
+  // 8. Leading ~/ expands to os.homedir() cleanly when outside repo
+  const tildeResolved = resolveProposeParentDir({
+    simRoot: repoA,
+    primaryTop: repoA,
+    env: { [PROPOSE_DIR_ENV]: "~/sim-worktrees-test" },
+  });
+  assert.equal(tildeResolved, path.join(os.homedir(), "sim-worktrees-test", slugA));
 
-  // 5. Removing .sim/local.json and resetting config.json falls back to os.tmpdir()
-  fs.rmSync(localPath, { force: true });
-  assertOk(runCliSync(repo, ["init", "--propose-dir", ""]));
-  git(repo, ["add", "-A"]);
-  git(repo, ["commit", "--no-gpg-sign", "-m", "chore: reset propose_dir"]);
-  const prepDefault = await executeSimTool("propose", { cwd: repo, goal: "Fallback tmpdir", count: 2 });
+  // 9. Unsetting global falls back cleanly to os.tmpdir()/sim-<project>-<shortHash>
+  git(repoA, ["config", "--global", "--unset", PROPOSE_DIR_GIT_KEY]);
+  const prepDefault = await executeSimTool("propose", { cwd: repoA, goal: "Fallback tmpdir", count: 2 });
   assert.equal(Boolean(prepDefault.isError), false, prepDefault.text);
-  const defBatch = loadProposalStore(repo).batches[0];
-  assert.ok(fs.realpathSync(defBatch.slots[0].worktree).startsWith(fs.realpathSync(os.tmpdir()) + path.sep));
-  const dismissDef = await executeSimTool("select", { cwd: repo, dismiss_all: true });
+  const defBatch = loadProposalStore(repoA).batches[0];
+  const expectedTmpProj = path.join(fs.realpathSync(os.tmpdir()), slugA);
+  assert.equal(fs.realpathSync(path.dirname(defBatch.slots[0].worktree)), expectedTmpProj);
+  const dismissDef = await executeSimTool("select", { cwd: repoA, dismiss_all: true });
   assert.equal(Boolean(dismissDef.isError), false, dismissDef.text);
-  assert.equal(fs.existsSync(defBatch.slots[0].worktree), false);
+  assert.equal(fs.existsSync(expectedTmpProj), false);
 });

@@ -1,13 +1,16 @@
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { CONFIG_FILE, loadConfig, loadLocalConfig, LOCAL_CONFIG_FILE, PROPOSE_WORKTREES_DIR, SIM_DIR, } from "../config.js";
+import { PROPOSE_WORKTREES_DIR, SIM_DIR } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { realpathSafe } from "../core/fs.js";
 import { COMMIT_HASH_RE, detectGitWorktree, runGit, runGitReadOnly } from "../core/git.js";
 import { sanitizeDirSegment } from "../proposals.js";
 import { queueIdNum } from "../queue.js";
 import { dirtyNonSimFiles } from "./worktree-helpers.js";
+export const PROPOSE_DIR_ENV = "SIM_PROPOSE_DIR";
+export const PROPOSE_DIR_GIT_KEY = "sim.proposeDir";
 export function requirePrimaryGitWorktree(callingDir, actionLabel) {
     const wt = detectGitWorktree(callingDir);
     if (!wt) {
@@ -64,35 +67,87 @@ export function findMatchingQueueItems(slot, queueItems) {
 function isWithinDir(candidate, parentDir) {
     return candidate === parentDir || candidate.startsWith(parentDir + path.sep);
 }
+export function proposeProjectDirName(canonSimRoot) {
+    const projectSeg = sanitizeDirSegment(path.basename(canonSimRoot), "repo");
+    const shortHash = crypto.createHash("sha256").update(canonSimRoot).digest("hex").slice(0, 6);
+    return `sim-${projectSeg}-${shortHash}`;
+}
+function expandHomeDir(raw) {
+    if (raw === "~") {
+        return os.homedir();
+    }
+    if (raw.startsWith("~/") || raw.startsWith("~\\")) {
+        return path.join(os.homedir(), raw.slice(2));
+    }
+    return raw;
+}
+function readGitProposeDir(primaryTop, scope) {
+    const res = runGit(primaryTop, ["config", `--${scope}`, "--get", PROPOSE_DIR_GIT_KEY]);
+    if (!res.ok) {
+        return undefined;
+    }
+    return res.stdout;
+}
+function resolveConfiguredProposeDir(options) {
+    const { raw, source, simRoot, canonSimRoot, canonPrimaryTop, allowedWorktreesRoot } = options;
+    if (raw === "") {
+        throw new SimError(`${source} cannot be empty; set it to "${PROPOSE_WORKTREES_DIR}" or an external directory outside the Git repository (${canonPrimaryTop}), or unset it`);
+    }
+    const expanded = expandHomeDir(raw);
+    const resolved = path.resolve(simRoot, expanded);
+    const canon = realpathSafe(resolved);
+    const outsideRepo = !isWithinDir(canon, canonPrimaryTop);
+    const insideSimWorktrees = isWithinDir(canon, allowedWorktreesRoot);
+    if (!outsideRepo && !insideSimWorktrees) {
+        throw new SimError(`${source} (${raw}) must be "${PROPOSE_WORKTREES_DIR}" (or a subdirectory under it) or a directory outside the Git repository (${canonPrimaryTop})`);
+    }
+    if (insideSimWorktrees) {
+        return resolved;
+    }
+    return path.join(resolved, proposeProjectDirName(canonSimRoot));
+}
 export function resolveProposeParentDir(options) {
-    const { simRoot, primaryTop, config, localConfig } = options;
+    const { simRoot, primaryTop } = options;
+    const canonSimRoot = realpathSafe(simRoot);
     const canonPrimaryTop = realpathSafe(primaryTop);
-    const allowedWorktreesRoot = realpathSafe(path.join(simRoot, SIM_DIR, "worktrees"));
-    if (localConfig.propose_dir !== undefined) {
-        const raw = localConfig.propose_dir;
-        const resolved = path.resolve(simRoot, raw);
-        const canon = realpathSafe(resolved);
-        const outsideRepo = !isWithinDir(canon, canonPrimaryTop);
-        const insideSimWorktrees = isWithinDir(canon, allowedWorktreesRoot);
-        if (!outsideRepo && !insideSimWorktrees) {
-            throw new SimError(`${SIM_DIR}/${LOCAL_CONFIG_FILE} propose_dir (${raw}) must be "${PROPOSE_WORKTREES_DIR}" (or a subdirectory under it) or a directory outside the Git repository (${canonPrimaryTop})`);
-        }
-        return resolved;
+    const allowedWorktreesRoot = realpathSafe(path.join(canonSimRoot, SIM_DIR, "worktrees"));
+    const localGitRaw = readGitProposeDir(canonPrimaryTop, "local");
+    if (localGitRaw !== undefined) {
+        return resolveConfiguredProposeDir({
+            raw: localGitRaw,
+            source: `git config --local ${PROPOSE_DIR_GIT_KEY}`,
+            simRoot,
+            canonSimRoot,
+            canonPrimaryTop,
+            allowedWorktreesRoot,
+        });
     }
-    if (config.propose_dir !== undefined) {
-        const raw = config.propose_dir;
-        const resolved = path.resolve(simRoot, raw);
-        const canon = realpathSafe(resolved);
-        if (!isWithinDir(canon, allowedWorktreesRoot)) {
-            throw new SimError(`config.propose_dir (${raw}) must resolve inside "${PROPOSE_WORKTREES_DIR}"`);
-        }
-        return resolved;
+    const envRaw = (options.env ?? process.env)[PROPOSE_DIR_ENV];
+    if (envRaw !== undefined && envRaw.trim() !== "") {
+        return resolveConfiguredProposeDir({
+            raw: envRaw.trim(),
+            source: PROPOSE_DIR_ENV,
+            simRoot,
+            canonSimRoot,
+            canonPrimaryTop,
+            allowedWorktreesRoot,
+        });
     }
-    const projectSeg = sanitizeDirSegment(path.basename(canonPrimaryTop), "repo");
-    const defaultDir = path.join(os.tmpdir(), `sim-propose-${projectSeg}`);
+    const globalGitRaw = readGitProposeDir(canonPrimaryTop, "global");
+    if (globalGitRaw !== undefined) {
+        return resolveConfiguredProposeDir({
+            raw: globalGitRaw,
+            source: `git config --global ${PROPOSE_DIR_GIT_KEY}`,
+            simRoot,
+            canonSimRoot,
+            canonPrimaryTop,
+            allowedWorktreesRoot,
+        });
+    }
+    const defaultDir = path.join(os.tmpdir(), proposeProjectDirName(canonSimRoot));
     const canonDefault = realpathSafe(defaultDir);
     if (isWithinDir(canonDefault, canonPrimaryTop)) {
-        throw new SimError(`default temp worktree directory (${defaultDir}) falls inside the Git repository (${canonPrimaryTop}); configure propose_dir in ${SIM_DIR}/${CONFIG_FILE} or ${SIM_DIR}/${LOCAL_CONFIG_FILE}`);
+        throw new SimError(`default temp worktree directory (${defaultDir}) falls inside the Git repository (${canonPrimaryTop}); set \`git config ${PROPOSE_DIR_GIT_KEY} ${PROPOSE_WORKTREES_DIR}\` or \`${PROPOSE_DIR_ENV}\``);
     }
     return defaultDir;
 }
@@ -100,7 +155,8 @@ function tryRemoveEmptyProposalParentDirs(dirPath, simRoot) {
     try {
         const resolved = realpathSafe(dirPath);
         if (simRoot) {
-            const worktreesRoot = realpathSafe(path.join(simRoot, SIM_DIR, "worktrees"));
+            const canonSimRoot = realpathSafe(simRoot);
+            const worktreesRoot = realpathSafe(path.join(canonSimRoot, SIM_DIR, "worktrees"));
             if (isWithinDir(resolved, worktreesRoot)) {
                 let cur = resolved;
                 while (isWithinDir(cur, worktreesRoot)) {
@@ -121,11 +177,19 @@ function tryRemoveEmptyProposalParentDirs(dirPath, simRoot) {
                 }
                 return;
             }
+            const expectedProjectDir = proposeProjectDirName(canonSimRoot);
+            if (path.basename(resolved) === expectedProjectDir) {
+                if (fs.existsSync(resolved) && fs.readdirSync(resolved).length === 0) {
+                    fs.rmdirSync(resolved);
+                }
+                return;
+            }
         }
         const tmpRoot = realpathSafe(os.tmpdir());
+        const baseName = path.basename(resolved);
         if (resolved !== tmpRoot &&
             resolved.startsWith(tmpRoot + path.sep) &&
-            path.basename(resolved).startsWith("sim-propose-")) {
+            (baseName.startsWith("sim-propose-") || /^sim-.+-[0-9a-f]{6}$/.test(baseName))) {
             if (fs.existsSync(resolved) && fs.readdirSync(resolved).length === 0) {
                 fs.rmdirSync(resolved);
             }
@@ -157,13 +221,11 @@ export function prepareProposalWorktrees(options) {
         : resolveProposeParentDir({
             simRoot: options.simRoot,
             primaryTop,
-            config: loadConfig(options.simRoot),
-            localConfig: loadLocalConfig(options.simRoot),
         });
     const allowedWorktreesRoot = realpathSafe(path.join(options.simRoot, SIM_DIR, "worktrees"));
     const canonParentCheck = realpathSafe(rawParentDir);
     if (isWithinDir(canonParentCheck, primaryTop) && !isWithinDir(canonParentCheck, allowedWorktreesRoot)) {
-        throw new SimError(`propose_dir (${rawParentDir}) must be "${PROPOSE_WORKTREES_DIR}" (or a subdirectory under it) or outside the Git repository (${primaryTop})`);
+        throw new SimError(`propose worktree directory (${rawParentDir}) must be "${PROPOSE_WORKTREES_DIR}" (or a subdirectory under it) or outside the Git repository (${primaryTop})`);
     }
     const planned = [];
     for (let i = 1; i <= options.count; i += 1) {
@@ -178,7 +240,16 @@ export function prepareProposalWorktrees(options) {
         planned.push({ index: i, branch, rawPath });
     }
     const parentExisted = fs.existsSync(rawParentDir);
-    fs.mkdirSync(rawParentDir, { recursive: true });
+    try {
+        fs.mkdirSync(rawParentDir, { recursive: true });
+    }
+    catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        const spaceHint = /no space left on device|enospc/i.test(detail)
+            ? `; if tmpfs is full, set \`git config ${PROPOSE_DIR_GIT_KEY} ${PROPOSE_WORKTREES_DIR}\` or \`${PROPOSE_DIR_ENV}=/path/to/mount\``
+            : "";
+        throw new SimError(`failed to create proposal worktree root ${rawParentDir}: ${detail}${spaceHint}`);
+    }
     const resolvedParentDir = realpathSafe(rawParentDir);
     const created = [];
     try {
@@ -186,7 +257,11 @@ export function prepareProposalWorktrees(options) {
             const slotPath = path.join(resolvedParentDir, `${batchLower}-${plan.index}`);
             const addRes = runGit(primaryTop, ["worktree", "add", "-b", plan.branch, slotPath, baseCommit]);
             if (!addRes.ok) {
-                throw new SimError(`failed to create worktree ${slotPath} on branch ${plan.branch}: ${addRes.stderr || addRes.stdout || "unknown error"}`);
+                const detail = addRes.stderr || addRes.stdout || "unknown error";
+                const spaceHint = /no space left on device|enospc/i.test(detail)
+                    ? `; if tmpfs is full, set \`git config ${PROPOSE_DIR_GIT_KEY} ${PROPOSE_WORKTREES_DIR}\` or \`${PROPOSE_DIR_ENV}=/path/to/mount\``
+                    : "";
+                throw new SimError(`failed to create worktree ${slotPath} on branch ${plan.branch}: ${detail}${spaceHint}`);
             }
             created.push({
                 index: plan.index,

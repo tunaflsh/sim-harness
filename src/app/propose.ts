@@ -1,4 +1,4 @@
-import { loadConfig, loadLocalConfig, withProjectLock } from "../config.js";
+import { loadConfig, withProjectLock } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { isStrictInt, nowIso } from "../core/utils.js";
 import {
@@ -220,16 +220,13 @@ export async function executeProposePrepare(options: ExecuteProposePrepareOption
   return withProjectLock(options.simRoot, () => {
     const cfg = loadConfig(options.simRoot);
     const { primaryTop } = requirePrimaryGitWorktree(options.callingDir, "propose prepare");
-    const localCfg = loadLocalConfig(options.simRoot);
     const parentDir = resolveProposeParentDir({
       simRoot: options.simRoot,
       primaryTop,
-      config: cfg,
-      localConfig: localCfg,
     });
 
     // Auto-repair .git/info/exclude (pure-fs in tracked mode) before creating worktrees so
-    // pre-existing tracked repos exclude .sim/worktrees/, .sim/local.json, and .sim/proposals.json.
+    // pre-existing tracked repos exclude .sim/worktrees/ and .sim/proposals.json.
     configureVcs(options.simRoot, cfg.vcs_mode, { useGitBinary: false });
 
     const store = loadProposalStore(options.simRoot);

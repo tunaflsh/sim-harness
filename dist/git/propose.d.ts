@@ -1,6 +1,7 @@
-import { type SimConfig, type SimLocalConfig } from "../config.js";
 import type { ProposalBatch, ProposalSlot } from "../proposals.js";
 import { type QueueItem } from "../queue.js";
+export declare const PROPOSE_DIR_ENV = "SIM_PROPOSE_DIR";
+export declare const PROPOSE_DIR_GIT_KEY = "sim.proposeDir";
 export interface PrepareProposalWorktreesOptions {
     simRoot: string;
     callingDir: string;
@@ -62,11 +63,11 @@ export declare function requirePrimaryGitWorktree(callingDir: string, actionLabe
 export declare function hasSymlinkedNodeModules(worktreeDir: string, simRelPrefix?: string): boolean;
 export declare function readCandidateDiffStat(repoDir: string, baseCommit?: string, tipCommit?: string): string;
 export declare function findMatchingQueueItems(slot: ProposalSlot, queueItems: QueueItem[]): QueueItem[];
+export declare function proposeProjectDirName(canonSimRoot: string): string;
 export declare function resolveProposeParentDir(options: {
     simRoot: string;
     primaryTop: string;
-    config: SimConfig;
-    localConfig: SimLocalConfig;
+    env?: NodeJS.ProcessEnv;
 }): string;
 export declare function prepareProposalWorktrees(options: PrepareProposalWorktreesOptions): PrepareProposalWorktreesResult;
 export declare function inspectProposalBatch(simRoot: string, batch: ProposalBatch, queueItems: QueueItem[]): ProposalBatchStatus;

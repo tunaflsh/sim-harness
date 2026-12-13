@@ -32,7 +32,6 @@ export const SUB_HELP = {
   --sync-target PATH          Repeatable; relative instruction file path (default: AGENTS.md)
   --queue-rule TEXT           Replace SIM instruction 2; pass '' to reset to default
   --tool-rule TEXT            Replace SIM instruction 3; pass '' to reset to default
-  --propose-dir DIR           Portable propose worktree root: '.sim/worktrees' or '' for tmpfs default
   --install-git-hook          Idempotently insert staged pre-commit hook (chains POSIX shell hooks)
   -i, --interactive           Interactive setup prompts (requires a TTY)
   --force                     Reset config to defaults plus passed flags; keeps ledger

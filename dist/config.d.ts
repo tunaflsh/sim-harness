@@ -2,7 +2,6 @@ import { type LockOptions } from "./core/lock.js";
 export declare const VERSION = "1.0.0";
 export declare const SIM_DIR = ".sim";
 export declare const CONFIG_FILE = "config.json";
-export declare const LOCAL_CONFIG_FILE = "local.json";
 export declare const LOCK_FILE = ".lock";
 export declare const PROPOSE_WORKTREES_DIR = ".sim/worktrees";
 export declare const CONFIG_VERSION = 1;
@@ -21,16 +20,11 @@ export interface SimConfig {
     sync_targets: string[];
     queue_rule: string;
     tool_rule?: string;
-    propose_dir?: string;
-}
-export interface SimLocalConfig {
-    propose_dir?: string;
 }
 export declare const DEFAULT_SYNC_TARGETS: string[];
 export declare const DEFAULT_CONFIG: SimConfig;
 export declare function simDir(root: string): string;
 export declare function configPath(root: string): string;
-export declare function localConfigPath(root: string): string;
 export declare function lockPath(root: string): string;
 export declare function isInitialized(root: string): boolean;
 export declare function defaultConfig(): SimConfig;
@@ -50,9 +44,6 @@ export declare function resolveSimRoots(start?: string): SimRoots | null;
  * of `.sim/ledger.json`, `.sim/config.json`, and synced instruction files.
  */
 export declare function withProjectLock<T>(root: string, fn: () => T | Promise<T>, options?: LockOptions): Promise<T>;
-export declare function normalizePortableProposeDir(value: unknown): string;
 export declare function validateConfig(cfg: unknown): SimConfig;
-export declare function validateLocalConfig(raw: unknown): SimLocalConfig;
-export declare function loadLocalConfig(root: string): SimLocalConfig;
 export declare function loadConfig(root: string): SimConfig;
 export declare function writeConfig(root: string, cfg: unknown): SimConfig;

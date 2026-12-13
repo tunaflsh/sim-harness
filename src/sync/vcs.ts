@@ -15,7 +15,6 @@ export const TRANSIENT_EXCLUDE_LINES = [
   ".sim/.lock",
   ".sim/usage.jsonl",
   ".sim/worktrees/",
-  ".sim/local.json",
 ] as const;
 
 export function gitExcludePath(root: string, options: { useGitBinary?: boolean } = {}): string | null {

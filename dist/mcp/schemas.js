@@ -216,7 +216,7 @@ export const SIM_TOOL_DEFINITIONS = [
     {
         name: "propose",
         description: "Prepare isolated linked-worktree proposal batches with a locked goal, or pass status=true to inspect batch readiness, pending Q# metadata, and diff stats. " +
-            'Worktrees resolve deterministically from .sim/local.json > .sim/config.json propose_dir, e.g. ".sim/worktrees" for disk-backed large builds inside mounted workspaces > <tmpdir> tmpfs default.',
+            'Worktrees resolve from untracked git config --local sim.proposeDir > SIM_PROPOSE_DIR > git config --global sim.proposeDir > <tmpdir> default, using ".sim/worktrees" in-repo or sim-<project>-<hash>/ under external mounts and <tmpdir>.',
         inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -379,10 +379,6 @@ export const SIM_TOOL_DEFINITIONS = [
                 tool_rule: {
                     type: "string",
                     description: 'Custom text replacing SIM instruction 3 in synced files to match repo runtime tooling conventions; pass "" to restore the default.',
-                },
-                propose_dir: {
-                    type: "string",
-                    description: 'Portable worktree root for propose: ".sim/worktrees" for large builds that overflow tmpfs, or "" to reset to tmpfs default. Use .sim/local.json for machine-specific external mounts.',
                 },
                 install_git_hook: {
                     type: "boolean",

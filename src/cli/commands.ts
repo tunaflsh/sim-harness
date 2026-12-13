@@ -136,7 +136,6 @@ async function cmdInit(
       "vcs-mode",
       "queue-rule",
       "tool-rule",
-      "propose-dir",
     ]),
     repeatableStrings: new Set(["sync-target", "tools-ignore"]),
     aliases: { "-i": "--interactive" },
@@ -189,9 +188,6 @@ async function cmdInit(
   }
   if (parsed.flags["tool-rule"] !== undefined) {
     patch.toolRule = parsed.flags["tool-rule"] as string;
-  }
-  if (parsed.flags["propose-dir"] !== undefined) {
-    patch.proposeDir = parsed.flags["propose-dir"] as string;
   }
 
   const interactive = Boolean(parsed.flags.interactive);

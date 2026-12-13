@@ -78,7 +78,6 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const syncTargets = optStringArray(rawArgs, "sync_targets", "sync_targets must be a list of relative file path strings");
                 const queueRule = optString(rawArgs, "queue_rule");
                 const toolRule = optString(rawArgs, "tool_rule");
-                const proposeDir = optString(rawArgs, "propose_dir");
                 if (toolGateMode !== undefined && !TOOL_GATE_MODES.includes(toolGateMode)) {
                     throw new SimError(`tool_gate_mode must be one of ${TOOL_GATE_MODES.join(", ")}`);
                 }
@@ -101,7 +100,6 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                         ...(syncTargets !== undefined ? { syncTargets } : {}),
                         ...(queueRule !== undefined ? { queueRule } : {}),
                         ...(toolRule !== undefined ? { toolRule } : {}),
-                        ...(proposeDir !== undefined ? { proposeDir } : {}),
                     },
                 });
                 usageRoots = { simRoot: outcome.root, worktreeRoot: outcome.root };
