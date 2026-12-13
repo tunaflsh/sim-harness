@@ -4,6 +4,7 @@ export declare const SIM_DIR = ".sim";
 export declare const CONFIG_FILE = "config.json";
 export declare const LOCK_FILE = ".lock";
 export declare const PROPOSE_WORKTREES_DIR = ".sim/worktrees";
+export declare const SKILL_DRAFTS_DIR = ".sim/skill-drafts";
 export declare const CONFIG_VERSION = 1;
 export declare const TOOL_GATE_MODES: readonly ["enforce", "warn", "off"];
 export declare const VCS_MODES: readonly ["tracked", "local"];

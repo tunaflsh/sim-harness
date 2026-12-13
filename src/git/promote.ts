@@ -410,6 +410,8 @@ export function applyPromoteGitAction(options: PromoteGitActionOptions): Promote
     if (isLinkedSource) {
       notes.push(
         ...cleanupLandedLinkedWorktree({
+          simRoot,
+          simRelPrefix,
           primaryTop,
           primaryBranch,
           itemWorktree,
@@ -528,6 +530,7 @@ export function continuePromoteGitAction(options: ContinuePromoteGitOptions): Co
     throw new SimError(`cannot continue git operation for ${qid} outside a git repository`);
   }
   const primaryTop = realpathSafe(wt.primaryTop);
+  const simRelPrefix = path.relative(primaryTop, realpathSafe(simRoot));
   const targetDir = realpathSafe(pendingOp.target_dir);
   const gitDirAbs = resolveGitDir(targetDir);
   const { primaryBranch, itemWorktree, isLinkedSource, sharedWtIds, sharedBranchIds } = resolveWorktreeContext(
@@ -566,6 +569,8 @@ export function continuePromoteGitAction(options: ContinuePromoteGitOptions): Co
     if (isLinkedSource) {
       notes.push(
         ...cleanupLandedLinkedWorktree({
+          simRoot,
+          simRelPrefix,
           primaryTop,
           primaryBranch,
           itemWorktree,

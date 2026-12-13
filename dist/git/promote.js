@@ -301,6 +301,8 @@ export function applyPromoteGitAction(options) {
         }
         if (isLinkedSource) {
             notes.push(...cleanupLandedLinkedWorktree({
+                simRoot,
+                simRelPrefix,
                 primaryTop,
                 primaryBranch,
                 itemWorktree,
@@ -408,6 +410,7 @@ export function continuePromoteGitAction(options) {
         throw new SimError(`cannot continue git operation for ${qid} outside a git repository`);
     }
     const primaryTop = realpathSafe(wt.primaryTop);
+    const simRelPrefix = path.relative(primaryTop, realpathSafe(simRoot));
     const targetDir = realpathSafe(pendingOp.target_dir);
     const gitDirAbs = resolveGitDir(targetDir);
     const { primaryBranch, itemWorktree, isLinkedSource, sharedWtIds, sharedBranchIds } = resolveWorktreeContext(primaryTop, provenance, otherPending);
@@ -438,6 +441,8 @@ export function continuePromoteGitAction(options) {
         notes.push(`cherry-picked ${rangeLabel || pendingOp.tip_commit.slice(0, 7)} onto ${primaryBranch ?? "HEAD"}`);
         if (isLinkedSource) {
             notes.push(...cleanupLandedLinkedWorktree({
+                simRoot,
+                simRelPrefix,
                 primaryTop,
                 primaryBranch,
                 itemWorktree,

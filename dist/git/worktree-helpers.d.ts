@@ -34,7 +34,10 @@ export declare function removeUnsharedBranch(params: {
     verifiedTip?: string;
     rangeLabel?: string;
 }): string[];
+export declare function carryOverLinkedSkillDrafts(simRoot: string, itemWorktree: string, simRelPrefix: string): string | null;
 export declare function cleanupLandedLinkedWorktree(params: {
+    simRoot: string;
+    simRelPrefix: string;
     primaryTop: string;
     primaryBranch?: string;
     itemWorktree?: string;

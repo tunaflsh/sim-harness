@@ -11,6 +11,7 @@ export const SIM_DIR = ".sim";
 export const CONFIG_FILE = "config.json";
 export const LOCK_FILE = ".lock";
 export const PROPOSE_WORKTREES_DIR = ".sim/worktrees";
+export const SKILL_DRAFTS_DIR = `${SIM_DIR}/skill-drafts`;
 export const CONFIG_VERSION = 1;
 
 export const TOOL_GATE_MODES = ["enforce", "warn", "off"] as const;

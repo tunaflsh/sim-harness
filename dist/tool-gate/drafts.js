@@ -1,14 +1,14 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { loadConfig, SIM_DIR } from "../config.js";
+import { loadConfig, SKILL_DRAFTS_DIR } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { atomicWrite, isExistingFile } from "../core/fs.js";
 import { detectGitWorktree } from "../core/git.js";
 import { discoverSkills, discoverTools, getStagedSkillStems, getStagedToolEntries } from "./discovery.js";
 import { validateSkill } from "./frontmatter.js";
 import { ToolReport, } from "./types.js";
+export { SKILL_DRAFTS_DIR };
 export const SKILL_FILE = "SKILL.md";
-export const SKILL_DRAFTS_DIR = `${SIM_DIR}/skill-drafts`;
 function normalizeDraftStem(raw) {
     const trimmed = raw.trim().replace(/\.md$/i, "");
     if (!trimmed || trimmed.startsWith(".") || trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes("..")) {

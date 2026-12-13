@@ -297,8 +297,10 @@ test("VCS modes manage .git/info/exclude idempotently without touching .gitignor
   assert.ok(monorepoExclude.split("\n").includes("packages/app/.sim/queue.json"));
   assert.ok(monorepoExclude.split("\n").includes("packages/app/.sim/proposals.json"));
   assert.ok(monorepoExclude.split("\n").includes("packages/app/.sim/.lock"));
+  assert.ok(monorepoExclude.split("\n").includes("packages/app/.sim/skill-drafts/"));
   assert.ok(monorepoExclude.split("\n").includes(".sim/queue.json"));
   assert.ok(monorepoExclude.split("\n").includes(".sim/proposals.json"));
+  assert.ok(monorepoExclude.split("\n").includes(".sim/skill-drafts/"));
 
   // User-written .sim/ entry is left untouched in tracked mode without warning-free clobbering
   fs.writeFileSync(excludePath, ".sim/\n", "utf8");
@@ -344,9 +346,21 @@ test("tracked mode keeps git status clean after sim queue while tracking .sim/co
   );
 
   assert.equal(fs.existsSync(path.join(dir, ".sim", "queue.json")), true);
+  // Scratchpad worker drafts in .sim/skill-drafts/ also stay invisible to git status and git add -A
+  const draftsDir = path.join(dir, ".sim", "skill-drafts");
+  fs.mkdirSync(draftsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(draftsDir, "probe.md"),
+    "---\nname: probe\ndescription: Probe helper\n---\n\n# probe\n",
+    "utf8",
+  );
   const status = spawnSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" });
   assert.equal(status.status, 0, status.stderr);
-  assert.equal(status.stdout.trim(), "", `expected clean git status after sim queue, got:\n${status.stdout}`);
+  assert.equal(status.stdout.trim(), "", `expected clean git status after sim queue and draft, got:\n${status.stdout}`);
+  const addDrafts = spawnSync("git", ["add", "-A"], { cwd: dir, encoding: "utf8" });
+  assert.equal(addDrafts.status, 0, addDrafts.stderr);
+  const stagedAfterAdd = spawnSync("git", ["diff", "--cached", "--name-only"], { cwd: dir, encoding: "utf8" });
+  assert.equal(stagedAfterAdd.stdout.trim(), "", "git add -A must not stage .sim/skill-drafts/");
 
   // Whereas tracked .sim/ledger.json still shows up in git status if edited
   const ledgerFile = path.join(dir, ".sim", "ledger.json");

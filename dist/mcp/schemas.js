@@ -1,6 +1,5 @@
 import { TOOL_GATE_MODES, VCS_MODES } from "../config.js";
 import { ON_PUSHED_MODES } from "../git/types.js";
-import { DEFAULT_QUEUE_RULE } from "../ledger/render.js";
 import { VERDICTS } from "../ledger/types.js";
 export const SIM_TOOL_NAMES = [
     "summary",
@@ -24,10 +23,8 @@ const CWD_PROP = {
 export const SIM_TOOL_DEFINITIONS = [
     {
         name: "summary",
-        description: "Pull the SIM briefing of accepted problems, showing full attempts with inline short commit SHAs when within budget or a 1-line index when over budget. " +
-            "Call once at task start and after compaction; do not re-call after recording your own entry. " +
-            "Pending Q# entries are hidden by default; only top-level coordinators reviewing worker or delayed entries need include_queue=true. " +
-            "Jump straight to git show <sha> from inline SHAs, or use find for keyword search and enriched P#/Q# details.",
+        description: "Print the SIM briefing of accepted problems (full when within budget, 1-line index when over). " +
+            "Call at task start and after compaction; pass include_queue=true only as a coordinator reviewing pending Q# entries.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -36,11 +33,11 @@ export const SIM_TOOL_DEFINITIONS = [
                 tags: {
                     type: "array",
                     items: { type: "string" },
-                    description: "Filter to problems carrying all specified tags, case-insensitive.",
+                    description: "Filter to problems carrying all specified tags.",
                 },
                 include_queue: {
                     type: "boolean",
-                    description: "Coordinator option: include pending Q# entries from workers or awaiting feedback. Solo agents using 1-step record do not need this.",
+                    description: "Coordinator only: append pending Q# entries.",
                 },
             },
             required: ["cwd"],
@@ -48,8 +45,8 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "find",
-        description: "Search accepted SIM problems by query, tags, verdicts, or include_archived, or pass id for exact P# or Q# details including full attempt history, files, predicted, evidence, lineage, and live Git commit metadata with changed files. " +
-            'When summary already showed expanded entries, call find only for relevant IDs whose files or commit details you need, batching multiple IDs as "P1,P3"; do not combine id with query, tags, or verdicts.',
+        description: 'Search accepted SIM problems by query, tags, or verdicts, or pass id (e.g. "P1,P3" or "Q1") for full attempts, files, evidence, lineage, and live Git commit details. ' +
+            "Do not combine id with query, tags, or verdicts.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -57,22 +54,22 @@ export const SIM_TOOL_DEFINITIONS = [
                 cwd: CWD_PROP,
                 id: {
                     type: "string",
-                    description: 'Exact P# or Q# ID, or comma-separated IDs like "P1,P3", for full details (also resolves archived P#s). Mutually exclusive with query, tags, and verdicts.',
+                    description: 'Exact P# or Q# ID, or comma-separated IDs like "P1,P3".',
                 },
-                query: { type: "string", description: "Space-separated search terms; all must match. Cannot combine with id." },
+                query: { type: "string", description: "Space-separated terms; all must match." },
                 tags: {
                     type: "array",
                     items: { type: "string" },
-                    description: "Filter to problems carrying all specified tags, case-insensitive. Cannot combine with id.",
+                    description: "Require all specified tags.",
                 },
                 verdicts: {
                     type: "array",
                     items: { type: "string", enum: [...VERDICTS] },
-                    description: "Filter to attempts matching any of these verdicts. Cannot combine with id.",
+                    description: "Match any of these verdicts.",
                 },
                 include_archived: {
                     type: "boolean",
-                    description: "Include archived problems in search results (ignored when id is passed).",
+                    description: "Include archived problems in search results.",
                 },
             },
             required: ["cwd"],
@@ -193,8 +190,7 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "propose",
-        description: "Prepare isolated linked-worktree proposal batches with a locked goal, or pass status=true to inspect batch readiness, pending Q# metadata, and diff stats. " +
-            'Worktrees resolve from untracked git config --local sim.proposeDir > SIM_PROPOSE_DIR > git config --global sim.proposeDir > <tmpdir> default, using ".sim/worktrees" in-repo or sim-<project>-<hash>/ under external mounts and <tmpdir>.',
+        description: "Prepare 2-5 isolated linked-worktree proposal slots with a locked goal, or pass status=true to inspect batch readiness, pending Q# entries, and diff stats.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -202,31 +198,31 @@ export const SIM_TOOL_DEFINITIONS = [
                 cwd: CWD_PROP,
                 status: {
                     type: "boolean",
-                    description: "Return batch status, pending Q# metadata, and diff stats instead of preparing worktrees. Ignores all other parameters except batch_id.",
+                    description: "Inspect active batch status instead of creating worktrees.",
                 },
                 goal: {
                     type: "string",
-                    description: "Problem statement and constraints locked on the batch for workers and Selector; required unless status is true.",
+                    description: "Problem statement and constraints locked on the batch; required unless status=true.",
                 },
                 count: {
                     type: "integer",
-                    description: "Number of linked worktrees to create (2..5, default 3).",
+                    description: "Worktree count (2-5, default 3).",
                 },
                 eval_cmd: {
                     type: "string",
-                    description: "Verification or Mock E2E command recorded on the batch.",
+                    description: "Verification or Mock E2E command for the batch.",
                 },
                 baseline: {
                     type: "string",
-                    description: "Observed failure when running eval_cmd on base_commit before branching.",
+                    description: "Observed baseline failure from eval_cmd before branching.",
                 },
                 setup_cmd: {
                     type: "string",
-                    description: "Optional per-worktree dependency setup command.",
+                    description: "Optional per-worktree setup command.",
                 },
                 batch_id: {
                     type: "string",
-                    description: "Status-only: target proposal batch ID such as B1.",
+                    description: "Status-only target batch ID such as B1.",
                 },
             },
             required: ["cwd"],
@@ -234,7 +230,7 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "select",
-        description: "Pick one winning Q# candidate from a proposal batch or dismiss all candidates. Automatically promotes the winner, records optional falsified entries, dismisses remaining candidates, and cleans up all batch worktrees and branches.",
+        description: "Promote one winning Q# from a proposal batch or dismiss all candidates, optionally recording falsified runners-up, and clean up all batch worktrees and branches.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -242,36 +238,36 @@ export const SIM_TOOL_DEFINITIONS = [
                 cwd: CWD_PROP,
                 batch_id: {
                     type: "string",
-                    description: "Target proposal batch ID such as B1; optional when only one batch is active.",
+                    description: "Target batch ID; optional when only one batch is active.",
                 },
                 winner: {
                     type: "string",
-                    description: "Winning Q# ID from the batch to promote onto the primary branch; mutually exclusive with dismiss_all.",
+                    description: "Winning Q# ID to promote; exclusive with dismiss_all.",
                 },
                 verdict: {
                     type: "string",
                     enum: [...VERDICTS],
-                    description: "Final evaluated verdict for winner.",
+                    description: "Final verdict for winner.",
                 },
                 observed: {
                     type: "string",
-                    description: "Self-contained observed outcome for winner without transient Q# references.",
+                    description: "Self-contained observed outcome for winner without Q# references.",
                 },
                 dismiss_all: {
                     type: "boolean",
-                    description: "Dismiss every candidate in the batch and clean up all worktrees; mutually exclusive with winner.",
+                    description: "Dismiss all candidates and clean up batch worktrees; exclusive with winner.",
                 },
                 falsified: {
                     type: "array",
-                    description: "Optional non-winning Q# entries in the batch to record as falsified instead of silently dismissing.",
+                    description: "Non-winning batch Q# entries to record as falsified.",
                     items: {
                         type: "object",
                         additionalProperties: false,
                         properties: {
-                            id: { type: "string", description: "Non-winning Q# ID from the batch." },
+                            id: { type: "string", description: "Non-winning batch Q# ID." },
                             observed: {
                                 type: "string",
-                                description: "Self-contained observed failure reason without transient Q# references.",
+                                description: "Self-contained failure reason without Q# references.",
                             },
                         },
                         required: ["id", "observed"],
@@ -283,23 +279,21 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "archive",
-        description: "Archive an obsolete or no-longer-applicable problem out of default briefings, or pass archived=false to restore it. " +
-            "Keep active fixed problems visible unless obsolete.",
+        description: "Hide an obsolete problem from default briefings, or pass archived=false to restore it.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
             properties: {
                 cwd: CWD_PROP,
                 id: { type: "string", description: "P# problem ID." },
-                archived: { type: "boolean", description: "Defaults to true to archive; pass false to unarchive." },
+                archived: { type: "boolean", description: "True to archive (default), false to restore." },
             },
             required: ["cwd", "id"],
         },
     },
     {
         name: "consolidate",
-        description: "Non-destructively generalize multiple problems or re-scope a drifted problem into a new active P#. " +
-            "Merges attempts chronologically, unions tags and aliases, and archives sources with superseded_by pointing to the new ID.",
+        description: "Merge multiple related problems or re-scope a drifted problem into a new active P#, archiving sources with superseded_by pointers.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -308,9 +302,9 @@ export const SIM_TOOL_DEFINITIONS = [
                 sources: {
                     type: "array",
                     items: { type: "string" },
-                    description: 'Source P# IDs to supersede and archive, e.g. ["P1", "P3"] to merge or ["P1"] to re-scope.',
+                    description: 'Source P# IDs to supersede, e.g. ["P1", "P3"] or ["P1"].',
                 },
-                name: { type: "string", description: "Generalized or updated problem title for the new active entry." },
+                name: { type: "string", description: "Title for the new active P#." },
                 tags: { type: "array", items: { type: "string" }, description: "Extra tags to union with source tags." },
             },
             required: ["cwd", "sources", "name"],
@@ -318,8 +312,7 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "init",
-        description: "Create or update .sim/config.json without overwriting an existing ledger, sync the SIM pointer block into sync_targets, " +
-            "warn on undocumented tools, and optionally install a staged pre-commit check.",
+        description: "Create or update .sim/config.json without overwriting the ledger, sync SIM pointer blocks, warn on undocumented tools, and optionally install the staged pre-commit hook.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -327,40 +320,40 @@ export const SIM_TOOL_DEFINITIONS = [
                 cwd: CWD_PROP,
                 tools_dir: {
                     type: "string",
-                    description: 'Optional directory for CLI scripts and standalone tool subprojects; defaults to "tools". Pass "" to disable tools_dir coverage checks while keeping .sim/skill-drafts/ promotion enabled.',
+                    description: 'Tool scripts/subprojects directory (default "tools"; "" disables tools_dir checks).',
                 },
                 skills_dir: {
                     type: "string",
-                    description: 'Skills directory for promoted tool and standalone skills; defaults to ".agents/skills".',
+                    description: 'Skills directory (default ".agents/skills").',
                 },
-                tool_gate_mode: { type: "string", enum: [...TOOL_GATE_MODES], description: 'Tool check mode; defaults to "enforce".' },
+                tool_gate_mode: { type: "string", enum: [...TOOL_GATE_MODES], description: 'Tool check mode (default "enforce").' },
                 tools_ignore: {
                     type: "array",
                     items: { type: "string" },
-                    description: 'Entry globs in tools_dir to ignore, e.g. ["common_*", "docs-site"].',
+                    description: "Globs in tools_dir to ignore.",
                 },
-                summary_budget_chars: { type: "integer", description: "Char budget before summary switches to a 1-line index; defaults to 16000." },
+                summary_budget_chars: { type: "integer", description: "Summary full-vs-index char budget (default 16000)." },
                 vcs_mode: {
                     type: "string",
                     enum: [...VCS_MODES],
-                    description: 'Defaults to "tracked" to commit .sim/; "local" excludes it via .git/info/exclude.',
+                    description: 'Default "tracked"; "local" excludes .sim/ via .git/info/exclude.',
                 },
                 sync_targets: {
                     type: "array",
                     items: { type: "string" },
-                    description: 'Relative instruction files to sync the SIM pointer block into; defaults to ["AGENTS.md"].',
+                    description: 'Instruction files to sync (default ["AGENTS.md"]).',
                 },
                 queue_rule: {
                     type: "string",
-                    description: `Custom text replacing SIM instruction 2 in synced files; pass "" to restore the default: "${DEFAULT_QUEUE_RULE}"`,
+                    description: 'Custom text for SIM instruction 2; "" restores the default.',
                 },
                 tool_rule: {
                     type: "string",
-                    description: 'Custom text replacing SIM instruction 3 in synced files to match repo runtime tooling conventions; pass "" to restore the default.',
+                    description: 'Custom text for SIM instruction 3; "" restores the default.',
                 },
                 install_git_hook: {
                     type: "boolean",
-                    description: "Insert the staged pre-commit tool check into .git/hooks/pre-commit. Preserves POSIX shell hooks and rejects non-shell hooks.",
+                    description: "Install the staged pre-commit tool check into .git/hooks/pre-commit.",
                 },
             },
             required: ["cwd"],

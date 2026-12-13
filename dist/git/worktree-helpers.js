@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { SIM_DIR } from "../config.js";
+import { SIM_DIR, SKILL_DRAFTS_DIR } from "../config.js";
 import { SimError } from "../core/errors.js";
-import { realpathSafe } from "../core/fs.js";
+import { atomicWrite, isExistingFile, realpathSafe } from "../core/fs.js";
 import { commitPatchId, listConflictedFiles, parsePorcelainZPaths, resolveGitDir, runGit } from "../core/git.js";
 import { normalizeSlashes } from "../core/utils.js";
 function simPathPrefix(simRelPrefix) {
@@ -199,10 +199,56 @@ export function removeUnsharedBranch(params) {
     }
     return notes;
 }
+export function carryOverLinkedSkillDrafts(simRoot, itemWorktree, simRelPrefix) {
+    const srcDraftsDir = simRelPrefix
+        ? path.join(itemWorktree, simRelPrefix, SKILL_DRAFTS_DIR)
+        : path.join(itemWorktree, SKILL_DRAFTS_DIR);
+    const dstDraftsDir = path.join(simRoot, SKILL_DRAFTS_DIR);
+    let entries;
+    try {
+        if (!fs.statSync(srcDraftsDir).isDirectory()) {
+            return null;
+        }
+        if (realpathSafe(srcDraftsDir) === realpathSafe(dstDraftsDir)) {
+            return null;
+        }
+        entries = fs.readdirSync(srcDraftsDir, { withFileTypes: true });
+    }
+    catch {
+        return null;
+    }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const copied = [];
+    for (const e of entries) {
+        if (e.isSymbolicLink() || e.name.startsWith(".") || !e.name.endsWith(".md")) {
+            continue;
+        }
+        const stem = e.name.slice(0, -3);
+        if (!stem || stem.includes("..")) {
+            continue;
+        }
+        const srcPath = path.join(srcDraftsDir, e.name);
+        if (!isExistingFile(srcPath)) {
+            continue;
+        }
+        atomicWrite(path.join(dstDraftsDir, e.name), fs.readFileSync(srcPath, "utf8"));
+        copied.push(e.name);
+    }
+    if (copied.length === 0) {
+        return null;
+    }
+    return `carried over ${copied.length} skill draft(s) to ${SKILL_DRAFTS_DIR}/ (${copied.join(", ")})`;
+}
 export function cleanupLandedLinkedWorktree(params) {
-    const { primaryTop, primaryBranch, itemWorktree, branch, verifiedTip, rangeLabel, sharedWtIds, sharedBranchIds } = params;
+    const { simRoot, simRelPrefix, primaryTop, primaryBranch, itemWorktree, branch, verifiedTip, rangeLabel, sharedWtIds, sharedBranchIds, } = params;
     const notes = [];
     if (itemWorktree) {
+        if (fs.existsSync(itemWorktree)) {
+            const carried = carryOverLinkedSkillDrafts(simRoot, itemWorktree, simRelPrefix);
+            if (carried) {
+                notes.push(carried);
+            }
+        }
         if (sharedWtIds.length > 0) {
             notes.push(`kept worktree ${itemWorktree} (still referenced by ${sharedWtIds.join(", ")})`);
         }

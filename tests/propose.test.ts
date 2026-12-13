@@ -818,3 +818,79 @@ test("select forces reverted=true on falsified losers, rejects falsified winner,
   assert.equal(fs.existsSync(path.join(repo, "loser.txt")), false, "falsified loser must NEVER be cherry-picked onto primary");
   assert.equal(git(repo, ["status", "--porcelain"]), "");
 });
+
+test("select carries over winning linked-worktree .sim/skill-drafts/ while keeping git clean and discarding loser drafts", async (t) => {
+  if (!gitAvailable()) {
+    t.skip("git not installed");
+    return;
+  }
+  assert.ok((TRANSIENT_EXCLUDE_LINES as readonly string[]).includes(".sim/skill-drafts/"));
+  isolateProposeEnv(t);
+  const repo = setupInitializedGitRepo();
+  t.after(() => rmDir(repo));
+
+  const prep = await executeSimTool("propose", {
+    cwd: repo,
+    goal: "Carry over winning worker skill drafts",
+    count: 2,
+  });
+  assert.equal(Boolean(prep.isError), false, prep.text);
+  const [s1, s2] = loadProposalStore(repo).batches[0].slots;
+
+  // Winner writes code + a valid scratchpad draft in .sim/skill-drafts/probe.md, then runs `git add -A`
+  fs.writeFileSync(path.join(s1.worktree, "src", "app.py"), "print('winner-with-draft')\n", "utf8");
+  fs.mkdirSync(path.join(s1.worktree, ".sim", "skill-drafts"), { recursive: true });
+  const winnerDraft = "---\nname: probe\ndescription: Inspect live state.\n---\n\n# probe\n\nRun probe.\n";
+  fs.writeFileSync(path.join(s1.worktree, ".sim", "skill-drafts", "probe.md"), winnerDraft, "utf8");
+  git(s1.worktree, ["add", "-A"]);
+  git(s1.worktree, ["commit", "--no-gpg-sign", "-m", "feat: winner with draft"]);
+  assert.equal(git(s1.worktree, ["status", "--porcelain"]), "", "linked worktree must exclude .sim/skill-drafts/");
+  assert.equal(
+    git(s1.worktree, ["show", "--name-only", "--pretty=format:", "HEAD"]).includes("skill-drafts"),
+    false,
+    "git add -A must never commit .sim/skill-drafts/",
+  );
+  const q1 = await executeSimTool("record", {
+    cwd: s1.worktree,
+    name: "Carry over winner drafts",
+    what: "Added probe helper and drafted skill",
+  });
+  assert.equal(Boolean(q1.isError), false, q1.text);
+
+  // Loser writes its own competing draft in .sim/skill-drafts/loser.md
+  fs.writeFileSync(path.join(s2.worktree, "src", "app.py"), "print('loser-with-draft')\n", "utf8");
+  fs.mkdirSync(path.join(s2.worktree, ".sim", "skill-drafts"), { recursive: true });
+  fs.writeFileSync(
+    path.join(s2.worktree, ".sim", "skill-drafts", "loser.md"),
+    "---\nname: loser\ndescription: Discarded draft.\n---\n\n# loser\n",
+    "utf8",
+  );
+  git(s2.worktree, ["add", "-A"]);
+  git(s2.worktree, ["commit", "--no-gpg-sign", "-m", "feat: loser with draft"]);
+  const q2 = await executeSimTool("record", {
+    cwd: s2.worktree,
+    name: "Carry over winner drafts",
+    what: "Alternative loser patch with draft",
+  });
+  assert.equal(Boolean(q2.isError), false, q2.text);
+
+  // Select Q1: carries probe.md to primary, drops loser.md with s2, leaves git status clean
+  const sel = await executeSimTool("select", {
+    cwd: repo,
+    winner: "Q1",
+    verdict: "fixed",
+    observed: "Winner landed cleanly and carried over probe draft.",
+  });
+  assert.equal(Boolean(sel.isError), false, sel.text);
+  assert.match(sel.text, /carried over 1 skill draft\(s\) to \.sim\/skill-drafts\/ \(probe\.md\)/);
+  assert.equal(fs.readFileSync(path.join(repo, ".sim", "skill-drafts", "probe.md"), "utf8"), winnerDraft);
+  assert.equal(fs.existsSync(path.join(repo, ".sim", "skill-drafts", "loser.md")), false);
+  assert.equal(git(repo, ["status", "--porcelain"]), "");
+
+  // Coordinator promotes the carried-over draft via check_tools(promote: true)
+  const promoted = await executeSimTool("check_tools", { cwd: repo, promote: true });
+  assert.equal(Boolean(promoted.isError), false, promoted.text);
+  assert.match(promoted.text, /Promoted \.sim\/skill-drafts\/probe\.md -> \.agents\/skills\/probe\/SKILL\.md/);
+  assert.equal(fs.readFileSync(path.join(repo, ".agents", "skills", "probe", "SKILL.md"), "utf8"), winnerDraft);
+  assert.equal(fs.existsSync(path.join(repo, ".sim", "skill-drafts", "probe.md")), false);
+});
