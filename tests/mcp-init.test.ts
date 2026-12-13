@@ -147,8 +147,8 @@ test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across queue/promot
     assert.equal(st.ino, initialStat.ino, `AGENTS.md inode changed after ${step}`);
   };
 
-  // queue + promote (create + update)
-  const q1 = await executeSimTool("queue", {
+  // record stage + promote (create + update)
+  const q1 = await executeSimTool("record", {
     cwd: project,
     name: "MCP cache bug",
     what: "Tried bypass",
@@ -156,23 +156,21 @@ test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across queue/promot
     verdict: "falsified",
   });
   assert.equal(Boolean(q1.isError), false, q1.text);
-  assertAgentsUntouched("queue (create)");
-  const p1 = await executeSimTool("promote", { cwd: project, id: "Q1" });
+  assertAgentsUntouched("record stage (create)");
+  const p1 = await executeSimTool("record", { cwd: project, id: "Q1", promote: true });
   assert.equal(Boolean(p1.isError), false, p1.text);
-  assertAgentsUntouched("promote (create)");
+  assertAgentsUntouched("record promote (create)");
 
-  const q2 = await executeSimTool("queue", {
+  const p2 = await executeSimTool("record", {
     cwd: project,
     id: "P1",
     what: "Tried key prefix",
     observed: "Partially fixed",
     verdict: "partial",
+    promote: true,
   });
-  assert.equal(Boolean(q2.isError), false, q2.text);
-  assertAgentsUntouched("queue (update)");
-  const p2 = await executeSimTool("promote", { cwd: project, id: "Q1" });
   assert.equal(Boolean(p2.isError), false, p2.text);
-  assertAgentsUntouched("promote (update)");
+  assertAgentsUntouched("record 1-step (update)");
 
   // archive & unarchive
   assert.equal(Boolean((await executeSimTool("archive", { cwd: project, id: "P1" })).isError), false);
@@ -210,9 +208,9 @@ test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across queue/promot
     "---\nname: mcp-helper\ndescription: MCP helper script\n---\n\n# mcp-helper\n",
     "utf8",
   );
-  const promoted = await executeSimTool("promote", { cwd: project, skills: true });
+  const promoted = await executeSimTool("check_tools", { cwd: project, promote: true });
   assert.equal(Boolean(promoted.isError), false, promoted.text);
-  assertAgentsUntouched("promote (skills)");
+  assertAgentsUntouched("check_tools (promote)");
 
   // re-init
   const resynced = await executeSimTool("init", { cwd: project });
@@ -310,19 +308,19 @@ test("MCP check_tools and promote govern standalone skill drafts with tools_dir 
   assert.ok(checkRes.text.includes("[draft] .sim/skill-drafts/broken-skill.md: invalid draft:"));
 
   // Targeted promote succeeds for valid standalone skill, rejects invalid standalone skill
-  const promoOne = await executeSimTool("promote", { cwd: project, skill: "rtx-console" });
+  const promoOne = await executeSimTool("check_tools", { cwd: project, promote: true, skill: "rtx-console" });
   assert.equal(Boolean(promoOne.isError), false, promoOne.text);
   assert.ok(promoOne.text.includes("Promoted .sim/skill-drafts/rtx-console.md -> .agents/skills/rtx-console/SKILL.md"));
   assert.equal(fs.existsSync(path.join(project, ".agents", "skills", "rtx-console", "SKILL.md")), true);
 
-  const promoBad = await executeSimTool("promote", { cwd: project, skill: "broken-skill" });
+  const promoBad = await executeSimTool("check_tools", { cwd: project, promote: true, skill: "broken-skill" });
   assert.equal(promoBad.isError, true);
   assert.equal(fs.existsSync(path.join(project, ".agents", "skills", "broken-skill", "SKILL.md")), false);
 
   // Dismiss invalid draft then bulk promote remaining standalone draft
-  const dismissBad = await executeSimTool("promote", { cwd: project, skill: "broken-skill", dismiss: true });
+  const dismissBad = await executeSimTool("check_tools", { cwd: project, skill: "broken-skill", dismiss: true });
   assert.equal(Boolean(dismissBad.isError), false, dismissBad.text);
-  const promoBulk = await executeSimTool("promote", { cwd: project, skills: true });
+  const promoBulk = await executeSimTool("check_tools", { cwd: project, promote: true });
   assert.equal(Boolean(promoBulk.isError), false, promoBulk.text);
   assert.ok(promoBulk.text.includes("Promoted .sim/skill-drafts/http-bridge.md -> .agents/skills/http-bridge/SKILL.md"));
   assert.equal(fs.existsSync(draftsDir), false);

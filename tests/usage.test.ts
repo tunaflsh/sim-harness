@@ -73,9 +73,9 @@ test("cross-channel instrumentation (MCP, DSH, CLI), linked worktree aggregation
     ["Unused metrics spike", "metrics", "Capped labels", "Bounded"],
     ["Auth token race", "auth", "Deduplicated refresh", "Zero dupes"],
   ]) {
-    const q = assertOk(
+    assertOk(
       runCliSync(repoDir, [
-        "queue",
+        "record",
         "--name",
         name,
         "--tags",
@@ -87,10 +87,9 @@ test("cross-channel instrumentation (MCP, DSH, CLI), linked worktree aggregation
         "--verdict",
         "fixed",
         "--backfill",
+        "--promote",
       ]),
     );
-    const qid = q.stdout.match(/\b(Q\d+)\b/)![1];
-    assertOk(runCliSync(repoDir, ["promote", qid]));
   }
 
   // Reset before exact cross-channel measurement
@@ -181,8 +180,8 @@ test("cross-channel instrumentation (MCP, DSH, CLI), linked worktree aggregation
 
   // Tracked git working tree stays 100% clean
   assert.equal(git(repoDir, ["status", "--porcelain"]).stdout.trim(), "");
-  // Zero MCP/DSH tool expansion
-  assert.equal(SIM_TOOL_NAMES.length, 10);
+  // 9-tool MCP/DSH surface (stats stays CLI-only)
+  assert.equal(SIM_TOOL_NAMES.length, 9);
   assert.equal((SIM_TOOL_NAMES as readonly string[]).includes("stats"), false);
 });
 
@@ -252,8 +251,8 @@ test("summary health (expanded vs index overflow vs empty), lifecycle updates, a
   // Empty summary pull
   assert.equal((await executeSimTool("summary", { cwd: dir })).isError, undefined);
 
-  // Queue + promote P1 and P2
-  const q1 = await executeSimTool("queue", {
+  // Stage + promote P1 and 1-step record P2
+  const q1 = await executeSimTool("record", {
     cwd: dir,
     name: "First issue",
     what: "Applied fix one",
@@ -261,17 +260,27 @@ test("summary health (expanded vs index overflow vs empty), lifecycle updates, a
     verdict: "fixed",
   });
   assert.equal(q1.isError, undefined);
-  assert.equal((await executeSimTool("promote", { cwd: dir, id: "Q1" })).isError, undefined);
+  assert.equal((await executeSimTool("record", { cwd: dir, id: "Q1", promote: true })).isError, undefined);
 
-  const q2 = await executeSimTool("queue", {
+  const r2 = await executeSimTool("record", {
     cwd: dir,
     name: "Second issue",
     what: "Applied fix two",
     observed: "Tests pass",
     verdict: "fixed",
+    promote: true,
   });
-  assert.equal(q2.isError, undefined);
-  assert.equal((await executeSimTool("promote", { cwd: dir, id: "Q1" })).isError, undefined);
+  assert.equal(r2.isError, undefined);
+
+  // Legacy queue/promote lines in usage.jsonl remain parseable and backward-compatible
+  fs.appendFileSync(
+    usagePath(dir),
+    JSON.stringify({ ts: "2026-12-10T00:00:00Z", tool: "queue", channel: "mcp", ok: true, duration_ms: 4 }) +
+      "\n" +
+      JSON.stringify({ ts: "2026-12-10T00:01:00Z", tool: "promote", channel: "mcp", ok: true, duration_ms: 5 }) +
+      "\n",
+    "utf8",
+  );
 
   // Expanded summary pull (default 16000 budget)
   assert.equal((await executeSimTool("summary", { cwd: dir })).isError, undefined);
@@ -297,6 +306,10 @@ test("summary health (expanded vs index overflow vs empty), lifecycle updates, a
     activeStats.problems.map((p) => p.id),
     ["P1"],
   );
+  assert.equal(activeStats.malformed_lines, 0);
+  assert.equal(activeStats.by_tool.record.calls, 3);
+  assert.equal(activeStats.by_tool.queue.calls, 1);
+  assert.equal(activeStats.by_tool.promote.calls, 1);
   assert.equal(activeStats.problems[0].updates, 1); // promoted P1
   assert.equal(activeStats.problems[0].summary_impressions, 2); // expanded + index pulls
 
@@ -465,19 +478,19 @@ test("window filtering (--days N) and --reset flag validation", async (t) => {
   assert.equal(
     Boolean(
       (
-        await executeSimTool("queue", {
+        await executeSimTool("record", {
           cwd: dir,
           name: "Archived only problem",
           what: "Test archived stats message",
           observed: "Done",
           verdict: "fixed",
           backfill: true,
+          promote: true,
         })
       ).isError,
     ),
     false,
   );
-  assert.equal(Boolean((await executeSimTool("promote", { cwd: dir, id: "Q1" })).isError), false);
   assert.equal(Boolean((await executeSimTool("archive", { cwd: dir, id: "P1", archived: true })).isError), false);
   const archStatsOut = assertOk(runCliSync(dir, ["stats"])).stdout;
   assert.match(archStatsOut, /No active problems in ledger \(1 archived; pass --include-archived to show\)/);

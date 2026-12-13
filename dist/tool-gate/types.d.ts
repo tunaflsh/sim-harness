@@ -24,6 +24,13 @@ export interface ToolStatus {
     description: string;
     draft?: DraftStatus;
 }
+export interface SkillStatus {
+    name: string;
+    skill_path: string;
+    ok: boolean;
+    problem: string;
+    description: string;
+}
 export interface ToolReportDict {
     ok: boolean;
     enabled: boolean;
@@ -31,6 +38,7 @@ export interface ToolReportDict {
     tools_dir: string;
     skills_dir: string;
     tools: ToolStatus[];
+    skills: SkillStatus[];
     promoted: PromotedSkill[];
     standalone_drafts: StandaloneDraftStatus[];
 }
@@ -45,6 +53,7 @@ export declare class ToolReport {
     readonly tools_dir: string;
     readonly skills_dir: string;
     readonly tools: ToolStatus[];
+    readonly skills: SkillStatus[];
     readonly promoted: PromotedSkill[];
     readonly standalone_drafts: StandaloneDraftStatus[];
     constructor(opts: {
@@ -53,11 +62,13 @@ export declare class ToolReport {
         skills_dir: string;
         staged?: boolean;
         tools?: ToolStatus[];
+        skills?: SkillStatus[];
         promoted?: PromotedSkill[];
         standalone_drafts?: StandaloneDraftStatus[];
     });
     get ok(): boolean;
     get failing(): ToolStatus[];
+    get failingSkills(): SkillStatus[];
     failureMessage(): string;
     toDict(): ToolReportDict;
 }

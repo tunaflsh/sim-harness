@@ -6,7 +6,7 @@ export declare const USAGE_ERROR_MAX_CHARS = 160;
 export declare const USAGE_MAX_IDS_PER_EVENT = 200;
 export declare const USAGE_CHANNELS: readonly ["mcp", "dsh", "cli"];
 export type UsageChannel = (typeof USAGE_CHANNELS)[number];
-export declare const USAGE_TOOL_NAMES: readonly ["summary", "find", "check_tools", "queue", "promote", "propose", "select", "archive", "consolidate", "init"];
+export declare const USAGE_TOOL_NAMES: readonly ["summary", "find", "check_tools", "record", "queue", "promote", "propose", "select", "archive", "consolidate", "init"];
 export type UsageToolName = (typeof USAGE_TOOL_NAMES)[number];
 export type SummaryRenderMode = "expanded" | "index" | "empty";
 export interface UsageEventMeta {

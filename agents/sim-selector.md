@@ -19,5 +19,5 @@ You are a SIM Selector operating in a fresh, slim context. Evaluate queued candi
 3. **Select and close the batch:** Call `select` from the primary worktree (`cwd`) with `batch_id`:
    - Pass `winner` (`Q#`), final `verdict` (`fixed`, `partial`, `falsified`, or `regressed`), and a 1–2 sentence self-contained `observed` outcome free of transient `Q#` references; or pass `dismiss_all: true` if no candidate meets the bar.
    - Optionally pass `falsified` (`[{ id, observed }]`) for instructive losing approaches worth recording in the ledger instead of silently dismissing.
-   - Never edit repository files directly or call `queue`, `propose` without `status: true`, `promote`, `archive`, or `consolidate`.
+   - Never edit repository files directly or call `record`, `check_tools` with `promote: true` or `dismiss: true`, `propose` without `status: true`, `archive`, or `consolidate`.
 4. **Return a concise summary:** Report the chosen winner (or dismissal), key evidence from `eval_cmd` and diffs, and the `select` outcome.

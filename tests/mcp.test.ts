@@ -26,7 +26,7 @@ import {
 } from "./helpers.js";
 import { McpStdioClient, recordDirect, recordViaClient } from "./mcp-helpers.js";
 
-test("stdio MCP server handles initialize, tools/list (10 focused tools), and full workflow via explicit cwd", async (t) => {
+test("stdio MCP server handles initialize, tools/list (9 focused tools), and full workflow via explicit cwd", async (t) => {
   const project = makeTempDir("sim-mcp-");
   copyToyProject(project, true);
 
@@ -58,7 +58,7 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
   const pingRpc = await client.request("ping");
   assert.deepEqual(pingRpc.result, {});
 
-  // 2. tools/list exposes all 10 focused tools with strict typed schemas & required `cwd`
+  // 2. tools/list exposes all 9 focused tools with strict typed schemas & required `cwd`
   const listRpc = await client.request("tools/list");
   assert.equal(listRpc.error, undefined);
   const tools = (listRpc.result as { tools: McpToolDefinition[] }).tools;
@@ -66,7 +66,7 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
     tools.map((tool) => tool.name),
     [...SIM_TOOL_NAMES],
   );
-  assert.equal(tools.length, 10);
+  assert.equal(tools.length, 9);
   assert.equal(tools.length, SIM_TOOL_DEFINITIONS.length);
   for (const tool of tools) {
     assert.equal(tool.inputSchema.type, "object");
@@ -82,13 +82,9 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
     }
   }
   const checkToolsSchema = tools.find((tool) => tool.name === "check_tools");
-  assert.ok(
-    checkToolsSchema &&
-      checkToolsSchema.description.includes("1:1 tools_dir") &&
-      checkToolsSchema.description.includes("slim hub skill") &&
-      checkToolsSchema.description.includes("split capability skills"),
-    `check_tools description should explain hub + split capability skills: ${checkToolsSchema?.description ?? ""}`,
-  );
+  assert.ok(checkToolsSchema && "promote" in checkToolsSchema.inputSchema.properties && "dismiss" in checkToolsSchema.inputSchema.properties);
+  const recordSchema = tools.find((tool) => tool.name === "record");
+  assert.ok(recordSchema && "promote" in recordSchema.inputSchema.properties && "dismiss" in recordSchema.inputSchema.properties);
 
   // 3. init against temp project passed via `cwd` (including flat options + unknown-key rejection)
   const badInitKey = await client.callTool("init", { cwd: project, toolsDir: "scripts" });
@@ -180,7 +176,7 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
   assert.equal(arch.isError, false, arch.text);
   assert.ok(arch.text.includes("P1: archived"));
 
-  const qReopen = await client.callTool("queue", {
+  const qReopen = await client.callTool("record", {
     cwd: project,
     id: "P1",
     what: "Retested after refactor",
@@ -190,13 +186,13 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
   });
   assert.equal(qReopen.isError, false, qReopen.text);
 
-  const blocked = await client.callTool("promote", { cwd: project, id: "Q1" });
+  const blocked = await client.callTool("record", { cwd: project, id: "Q1", promote: true });
   assert.equal(blocked.isError, true);
   assert.match(blocked.text, /P1 is archived.*unarchive/);
 
   const unarchForPromo = await client.callTool("archive", { cwd: project, id: "P1", archived: false });
   assert.equal(unarchForPromo.isError, false, unarchForPromo.text);
-  const afterUnarch = await client.callTool("promote", { cwd: project, id: "Q1" });
+  const afterUnarch = await client.callTool("record", { cwd: project, id: "Q1", promote: true });
   assert.equal(afterUnarch.isError, false, afterUnarch.text);
   assert.ok(afterUnarch.text.includes("Promoted Q1 -> Updated P1: attempt 4 regressed (reverted)"));
 
@@ -305,11 +301,11 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
     assert.match(commitBlocked.stdout + commitBlocked.stderr, /\[FAIL\] tools\/undoc-hook\.sh: missing/);
   }
 
-  // 11. JSON-RPC error paths (including removed log / show tools)
+  // 11. JSON-RPC error paths (including removed log / show / queue / promote tools)
   const unknownMethod = await client.request("nonexistent/method");
   assert.equal(unknownMethod.error?.code, -32601);
 
-  for (const removedName of ["sim", "log", "show"]) {
+  for (const removedName of ["sim", "log", "show", "queue", "promote"]) {
     const unknownTool = await client.request("tools/call", { name: removedName, arguments: {} });
     assert.equal(unknownTool.error?.code, -32602);
   }
@@ -352,12 +348,12 @@ test("stdio MCP server requires cwd, supports queue/promote/dismiss, check_tools
   const hostFallback = await executeSimTool("summary", {}, { defaultCwd: project });
   assert.equal(Boolean(hostFallback.isError), false, hostFallback.text);
 
-  // Parallel queue + parallel promote from two independent MCP server processes coordinate via .sim/.lock
+  // Parallel record (stage + promote) from two independent MCP server processes coordinate via .sim/.lock
   const queuedWrites = await Promise.all([
-    c1.callTool("queue", { cwd: project, name: "Concurrent A", what: "A1", observed: "O1", verdict: "falsified" }),
-    c2.callTool("queue", { cwd: project, name: "Concurrent B", what: "B1", observed: "O2", verdict: "partial" }),
-    c1.callTool("queue", { cwd: project, name: "Concurrent C", what: "C1", observed: "O3", verdict: "fixed" }),
-    c2.callTool("queue", { cwd: project, name: "Concurrent D", what: "D1", observed: "O4", verdict: "regressed" }),
+    c1.callTool("record", { cwd: project, name: "Concurrent A", what: "A1", observed: "O1", verdict: "falsified" }),
+    c2.callTool("record", { cwd: project, name: "Concurrent B", what: "B1", observed: "O2", verdict: "partial" }),
+    c1.callTool("record", { cwd: project, name: "Concurrent C", what: "C1", observed: "O3", verdict: "fixed" }),
+    c2.callTool("record", { cwd: project, name: "Concurrent D", what: "D1", observed: "O4", verdict: "regressed" }),
   ]);
   const qids = queuedWrites.map((w) => {
     assert.equal(w.isError, false, w.text);
@@ -367,7 +363,7 @@ test("stdio MCP server requires cwd, supports queue/promote/dismiss, check_tools
   });
   assert.equal(new Set(qids).size, 4);
   const promotedWrites = await Promise.all(
-    qids.map((qid, i) => (i % 2 === 0 ? c1 : c2).callTool("promote", { cwd: project, id: qid })),
+    qids.map((qid, i) => (i % 2 === 0 ? c1 : c2).callTool("record", { cwd: project, id: qid, promote: true })),
   );
   for (const pRes of promotedWrites) {
     assert.equal(pRes.isError, false, pRes.text);
@@ -378,8 +374,8 @@ test("stdio MCP server requires cwd, supports queue/promote/dismiss, check_tools
     assert.ok(summary.text.includes(label), `missing ${label} in summary`);
   }
 
-  // Queue candidate attempts (one awaiting feedback, one pre-tested by worker) -> find(id) -> promote / dismiss
-  const q1 = await c1.callTool("queue", {
+  // Stage candidate attempts (one awaiting feedback, one pre-tested by worker) -> find(id) -> promote / dismiss
+  const q1 = await c1.callTool("record", {
     cwd: project,
     name: "Delayed feedback experiment",
     what: "Tweaked shader pipeline layout",
@@ -389,7 +385,7 @@ test("stdio MCP server requires cwd, supports queue/promote/dismiss, check_tools
   assert.equal(q1.isError, false, q1.text);
   assert.ok(q1.text.includes("Queued Q1 (new: Delayed feedback experiment | awaiting feedback)"));
 
-  const q2 = await c2.callTool("queue", {
+  const q2 = await c2.callTool("record", {
     cwd: project,
     id: "P1",
     what: "Low-signal scratch attempt",
@@ -421,14 +417,23 @@ test("stdio MCP server requires cwd, supports queue/promote/dismiss, check_tools
   assert.ok(showQ1.text.includes("Q1 [queued | awaiting feedback] Delayed feedback experiment"));
   assert.ok(showQ1.text.includes("predicted: Fixes dark specular on hardware"));
 
-  // Promoting Q1 without observed/verdict fails cleanly; providing them promotes Q1 into P5
-  const promoteIncomplete = await c1.callTool("promote", { cwd: project, id: "Q1" });
+  // Bare Q# without action fails; new-attempt-only keys on Q# fail; promoting Q1 without observed/verdict fails
+  const bareQ = await c1.callTool("record", { cwd: project, id: "Q1" });
+  assert.equal(bareQ.isError, true);
+  assert.match(bareQ.text, /'promote: true', 'dismiss: true', or 'continue: true'/);
+
+  const badKeyOnQ = await c1.callTool("record", { cwd: project, id: "Q1", promote: true, what: "not allowed" });
+  assert.equal(badKeyOnQ.isError, true);
+  assert.match(badKeyOnQ.text, /cannot pass 'what'/);
+
+  const promoteIncomplete = await c1.callTool("record", { cwd: project, id: "Q1", promote: true });
   assert.equal(promoteIncomplete.isError, true);
   assert.match(promoteIncomplete.text, /'observed' is required to promote Q1/);
 
-  const promoteQ1 = await c1.callTool("promote", {
+  const promoteQ1 = await c1.callTool("record", {
     cwd: project,
     id: "Q1",
+    promote: true,
     observed: "Verified on Linux RTX hardware",
     verdict: "fixed",
   });
@@ -436,17 +441,17 @@ test("stdio MCP server requires cwd, supports queue/promote/dismiss, check_tools
   assert.ok(promoteQ1.text.includes("Promoted Q1 -> Created P5: attempt 1 fixed"));
 
   // Dismissing Q2 removes it cleanly without touching ledger.json, and deletes empty .sim/queue.json
-  const dismissQ2 = await c1.callTool("promote", { cwd: project, id: "Q2", dismiss: true });
+  const dismissQ2 = await c1.callTool("record", { cwd: project, id: "Q2", dismiss: true });
   assert.equal(dismissQ2.isError, false, dismissQ2.text);
   assert.equal(dismissQ2.text, "Dismissed Q2");
   assert.equal(fs.existsSync(path.join(project, ".sim", "queue.json")), false);
 
-  // check_tools is read-only and rejects unknown args; unified promote(skills: true) promotes finalized draft
+  // check_tools validates tools/skills and promotes/dismisses drafts cleanly
   if (gitAvailable()) {
     makeTool(project, "unstaged-wip.sh", "#!/bin/sh\necho wip\n");
-    const badPromoteOnCheck = await c1.callTool("check_tools", { cwd: project, promote: true });
-    assert.equal(badPromoteOnCheck.isError, true);
-    assert.match(badPromoteOnCheck.text, /unknown argument\(s\) for tool 'check_tools': promote/);
+    const badCombo = await c1.callTool("check_tools", { cwd: project, promote: true, dismiss: true });
+    assert.equal(badCombo.isError, true);
+    assert.match(badCombo.text, /cannot combine 'promote: true' with 'dismiss: true'/);
 
     const draftsDir = path.join(project, ".sim", "skill-drafts");
     fs.mkdirSync(draftsDir, { recursive: true });
@@ -455,7 +460,7 @@ test("stdio MCP server requires cwd, supports queue/promote/dismiss, check_tools
       "---\nname: unstaged-wip\ndescription: Run WIP helper\n---\n\n# unstaged-wip\n",
       "utf8",
     );
-    const promoted = await c1.callTool("promote", { cwd: project, skills: true });
+    const promoted = await c1.callTool("check_tools", { cwd: project, promote: true });
     assert.equal(promoted.isError, false, promoted.text);
     assert.ok(promoted.text.includes("Promoted .sim/skill-drafts/unstaged-wip.md"));
     assert.equal(fs.existsSync(path.join(project, ".agents", "skills", "unstaged-wip", "SKILL.md")), true);
@@ -480,7 +485,7 @@ test("MCP server input validation, protocol fallback, split >64KB UTF-8 EOF, and
   await executeSimTool("init", { cwd: project });
 
   // Malformed types return isError: true cleanly
-  const badFiles = await executeSimTool("queue", {
+  const badFiles = await executeSimTool("record", {
     cwd: project,
     name: "Bad files",
     what: "w",
@@ -525,7 +530,7 @@ test("MCP server input validation, protocol fallback, split >64KB UTF-8 EOF, and
       id: 42,
       method: "tools/call",
       params: {
-        name: "queue",
+        name: "record",
         arguments: {
           cwd: project,
           name: "Large UTF-8 chunk test",
@@ -546,7 +551,7 @@ test("MCP server input validation, protocol fallback, split >64KB UTF-8 EOF, and
   const bigResp = JSON.parse(out.trim()) as JsonRpcResponse;
   assert.equal(bigResp.id, 42);
   assert.ok(((bigResp.result as { content: Array<{ text: string }> }).content[0].text).includes("Queued Q1"));
-  const bigPromo = await executeSimTool("promote", { cwd: project, id: "Q1" });
+  const bigPromo = await executeSimTool("record", { cwd: project, id: "Q1", promote: true });
   assert.equal(Boolean(bigPromo.isError), false, bigPromo.text);
   assert.ok(bigPromo.text.includes("Created P2"));
 

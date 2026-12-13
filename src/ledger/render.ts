@@ -23,13 +23,14 @@ export const INDEX_HEADING = "### Problem Index";
 
 export const PULL_RULE = "1. Call `summary` at task start and after compaction.";
 export const DEFAULT_QUEUE_RULE =
-  "Queue problems with non-obvious root causes and recurring regressions via `queue`. Skip routine fixes, features, and refactors.";
+  "Record problems with non-obvious root causes and recurring regressions via `record`. Skip routine fixes, features, and refactors.";
 
-export function defaultToolRule(toolsDir = ""): string {
+export function defaultToolRule(toolsDir = "", skillsDir = ".agents/skills"): string {
   const scope = toolsDir ? `existing skills and \`${brief(toolsDir, 200)}/\`` : "existing skills";
+  const sd = brief(skillsDir || ".agents/skills", 200);
   return (
     `Check ${scope} before adding tooling; match the repo's runtime model such as in-process commands, live client APIs, helper mods, or scripts. ` +
-    `Draft tool or standalone skills in \`.sim/skill-drafts/<name>.md\` with matching \`name\` and \`description\` frontmatter.`
+    `When adding or changing tools or runtime capabilities, update their skill docs: solo agents and top-level coordinators edit \`${sd}/<name>/SKILL.md\` directly with valid \`name\` and \`description\` frontmatter; subagents, workers, and internal coordinators draft in \`.sim/skill-drafts/<name>.md\`.`
   );
 }
 
@@ -38,12 +39,12 @@ export const DEFAULT_TOOL_RULE = defaultToolRule("");
 export const SUMMARY_RULES = [
   "How to use these entries:",
   "1. Treat entries as prior experience, not rigid rules.",
-  "2. Expanded entries already show each attempt's `what`, `observed`, inline commit SHAs like `[@abc1234]`, and `evidence`. Jump straight to `git show <sha>` when an inline SHA is shown, or call `find` by ID for relevant entries to get full `files`, `predicted`, and live commit metadata with changed files, and verify prior claims still hold after major refactors or environment changes.",
-  "3. Reuse an existing problem by passing `id: \"P#\"` to `queue` whenever it explains the current failure; open a new problem via `name` only when no existing entry applies (avoid duplicates).",
+  "2. Expanded entries already show each attempt's `what`, `observed`, inline commit SHAs like `[@abc1234]`, and `evidence`. Jump straight to `git show <sha>` when an inline SHA is shown, or call `find` by ID for relevant entries to inspect `files`, `predicted`, and live commit metadata with changed files, and verify prior claims still hold after major refactors or environment changes.",
+  "3. Reuse an existing problem by passing `id: \"P#\"` to `record` whenever it explains the current failure; open a new problem via `name` only when no existing entry applies to avoid duplicates.",
   "4. Revisit a `falsified` approach only when new evidence, code changes, or context justify it.",
   "5. Revise, replace, or override a `fixed` solution when new evidence warrants it, and record the new outcome against the same `P#`.",
-  "6. Use `consolidate` only for a shared verified root cause or drifted framing, not broad categories; use `archive` only when a problem is obsolete, not merely because it is `fixed`.",
-  "7. Recording workflow: commit code fixes first unless using `backfill: true`, then call `queue` with `id: \"P#\"` or `name`, `what`, `observed`, and `verdict`. Pass `commits` with the exact commit SHA(s) when using `backfill: true`; normal non-reverted `promote` auto-records landed commit SHAs. Solo agents immediately call `promote` on the returned `Q#` without re-running `summary` or manually committing `.sim/ledger.json`, since `promote` auto-commits it in tracked mode. Subagents stop after `queue` and let the top-level coordinator review via `summary` with `include_queue: true` and `promote`.",
+  "6. Use `consolidate` only for a verified shared root cause or drifted framing, not broad categories; use `archive` only when a problem is obsolete, not merely because it is `fixed`.",
+  "7. Recording modes on `record`: commit code fixes first unless using `backfill: true`, and pass `commits` on backfills; normal non-reverted promotes auto-record landed commit SHAs. Solo agents and top-level coordinators use 1-step `record` with `promote: true`, `id: \"P#\"` or `name`, `what`, `observed`, and `verdict`—this writes and auto-commits `.sim/ledger.json` in tracked mode so do not run a follow-up `summary` or manual ledger commit. Subagents, workers, and internal coordinators call `record` without `promote` to stage `Q#` safely, letting the top-level coordinator review via `summary` with `include_queue: true` and finalize `Q#` with `record` (`promote: true` or `dismiss: true`).",
 ];
 
 export function verdictCounts(problem: Problem): string {
@@ -133,19 +134,16 @@ function formatToolRule(cfg: SimConfig): string {
     .replace(/^3\.\s+/, "")
     .replace(/<!--/g, "&lt;!--")
     .replace(/-->/g, "--&gt;");
-  return `3. ${custom || defaultToolRule(cfg.tools_dir)}`;
+  return `3. ${custom || defaultToolRule(cfg.tools_dir, cfg.skills_dir)}`;
 }
 
 function buildPointerRules(cfg: SimConfig): string[] {
   const sd = brief(cfg.skills_dir || ".agents/skills", 200);
-  const draftCommitClause = cfg.tools_dir
-    ? "Only solo agents or top-level coordinators promote finalized skill drafts via `promote` before committing tools."
-    : "Only solo agents or top-level coordinators promote finalized skill drafts via `promote`.";
   return [
     PULL_RULE,
     formatQueueRule(cfg),
     formatToolRule(cfg),
-    `4. Subagents, workers, and internal coordinators must not edit \`${sd}/\` or run \`promote\`, \`archive\`, or \`consolidate\`. Solo agents commit code first unless \`backfill: true\`, call \`queue\` with existing \`id: "P#"\` or \`name\` if new, \`observed\`, and \`verdict\`, then call \`promote\` with the returned \`Q#\` directly; \`promote\` auto-commits \`.sim/ledger.json\` in tracked mode so no extra \`summary\` or manual ledger commit is needed. Top-level coordinators review worker queues via \`summary\` with \`include_queue: true\` before calling \`promote\`. ${draftCommitClause}`,
+    `4. Role boundaries: Subagents, workers, and internal coordinators must never edit \`${sd}/\`, pass \`promote: true\` or \`dismiss: true\` on \`record\` or \`check_tools\`, or run \`archive\` or \`consolidate\`; stage attempts via \`record\` without \`promote\` and draft skills in \`.sim/skill-drafts/<name>.md\`. Solo agents and top-level coordinators commit code first unless \`backfill: true\`, call \`record\` once with \`promote: true\`, \`id: "P#"\` or \`name\`, \`what\`, \`observed\`, and \`verdict\` to auto-commit \`.sim/ledger.json\` in tracked mode with no extra \`summary\` or manual ledger commit, review worker queues via \`summary\` with \`include_queue: true\`, and accept or dismiss worker skill drafts via \`check_tools\` with \`promote: true\` or \`dismiss: true\`.`,
   ];
 }
 
@@ -219,7 +217,7 @@ export function renderSummaryDetailed(
     const tagList = requestedTags.map((t) => brief(t, 40)).join(", ");
     fullLines.push(`- No active problems match tags: ${tagList}.`);
   } else {
-    fullLines.push("- None yet. Queue tested fixes or findings with `queue` and accept them via `promote`.");
+    fullLines.push("- None yet. Record tested fixes or findings via `record` with `promote: true` for solo/coordinators, or without `promote` as a worker.");
   }
   const full = [...fullLines, ...pendingSuffix].join("\n") + "\n";
 

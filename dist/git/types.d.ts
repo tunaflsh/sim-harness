@@ -30,6 +30,9 @@ export declare class PromoteConflictError extends SimError {
     readonly pendingGitOp: PendingGitOp;
     constructor(message: string, pendingGitOp: PendingGitOp);
 }
+export declare class OnPushedGuardError extends SimError {
+    constructor(message: string);
+}
 export interface PromoteGitActionOptions {
     /** Primary project root owning `.sim/`. */
     simRoot: string;

@@ -42,8 +42,15 @@ export interface PromoteQueueResult {
     warnings: string[];
     logResult?: LogResult;
 }
+export declare function assertNotInProposalSlot(simRoot: string, callingWorktreeRoot?: string): void;
+export interface ExecuteRecordOneStepOptions extends ExecuteQueueOptions {
+    onPushed?: OnPushedMode;
+    style?: PromoteMessageStyle;
+}
+export declare function executeRecordOneStep(options: ExecuteRecordOneStepOptions): Promise<PromoteQueueResult>;
 export interface ExecutePromoteContinueOptions {
     simRoot: string;
+    callingWorktreeRoot?: string;
     qid: string;
     dismiss?: boolean;
     overrides?: PendingPromoteOverrides;
@@ -52,12 +59,14 @@ export interface ExecutePromoteContinueOptions {
 export declare function executePromoteContinue(options: ExecutePromoteContinueOptions): Promise<PromoteQueueResult>;
 export interface ExecutePromoteDismissOptions {
     simRoot: string;
+    callingWorktreeRoot?: string;
     qid: string;
     onPushed?: OnPushedMode;
 }
 export declare function executePromoteDismiss(options: ExecutePromoteDismissOptions): Promise<PromoteQueueResult>;
 export interface ExecutePromoteAcceptOptions {
     simRoot: string;
+    callingWorktreeRoot?: string;
     qid: string;
     onPushed?: OnPushedMode;
     overrides?: PendingPromoteOverrides;

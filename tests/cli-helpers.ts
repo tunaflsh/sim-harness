@@ -38,7 +38,7 @@ export function queueArgs(
   } = {},
 ): string[] {
   const i = opts.i ?? 0;
-  const args = ["queue"];
+  const args = ["record"];
   if (opts.pid) {
     args.push("--id", opts.pid);
   } else {
@@ -76,5 +76,5 @@ export function recordAttempt(
   const queued = assertOk(runCliSync(project, queueArgs(opts), runOpts));
   const match = queued.stdout.match(/Queued (Q\d+)/);
   assert.ok(match, `expected Queued Q# in output, got: ${queued.stdout}`);
-  return assertOk(runCliSync(project, ["promote", match[1]], runOpts));
+  return assertOk(runCliSync(project, ["record", match[1], "--promote"], runOpts));
 }

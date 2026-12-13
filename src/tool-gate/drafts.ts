@@ -4,7 +4,8 @@ import * as path from "node:path";
 import { loadConfig, SIM_DIR, type SimConfig } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { atomicWrite, isExistingFile } from "../core/fs.js";
-import { discoverTools, getStagedToolEntries } from "./discovery.js";
+import { detectGitWorktree } from "../core/git.js";
+import { discoverSkills, discoverTools, getStagedSkillStems, getStagedToolEntries } from "./discovery.js";
 import { validateSkill } from "./frontmatter.js";
 import {
   ToolReport,
@@ -129,10 +130,6 @@ export function checkTools(root: string, cfg?: SimConfig, options: CheckToolsOpt
     skills_dir: skillsDir,
   });
 
-  if (staged && !toolsDir) {
-    return report;
-  }
-
   const onlyEntries = toolsDir && staged ? getStagedToolEntries(root, toolsDir) : undefined;
   const discovered = toolsDir ? discoverTools(root, config, onlyEntries) : [];
 
@@ -185,6 +182,26 @@ export function checkTools(root: string, cfg?: SimConfig, options: CheckToolsOpt
     });
   }
 
+  const onlySkillStems = staged
+    ? toolsDir || detectGitWorktree(root)
+      ? getStagedSkillStems(root, skillsDir)
+      : new Set<string>()
+    : undefined;
+  const discoveredSkills = discoverSkills(root, skillsDir, onlySkillStems);
+  for (const { name, skillPath } of discoveredSkills) {
+    if (discoveredNames.has(name)) {
+      continue;
+    }
+    const res = validateSkill(path.join(root, skillPath), name);
+    report.skills.push({
+      name,
+      skill_path: skillPath,
+      ok: res.ok,
+      problem: res.problem,
+      description: res.description,
+    });
+  }
+
   if (!staged) {
     for (const [stem, draftRel] of remainingDrafts) {
       if (!discoveredNames.has(stem)) {
@@ -213,6 +230,12 @@ function appendStandaloneDraftLines(lines: string[], report: ToolReport): void {
   }
 }
 
+function appendFailingSkillLines(lines: string[], report: ToolReport): void {
+  for (const s of report.failingSkills) {
+    lines.push(`[FAIL] ${s.skill_path}: ${s.problem}`);
+  }
+}
+
 function appendStandaloneDraftHints(
   lines: string[],
   report: ToolReport,
@@ -221,11 +244,11 @@ function appendStandaloneDraftHints(
   const hasReadyStandalone = report.standalone_drafts.some((d) => d.ok);
   const hasInvalidStandalone = report.standalone_drafts.some((d) => !d.ok);
   if (includeReadyHint && hasReadyStandalone) {
-    lines.push("Promote ready drafts via `promote` with `skills: true` or `sim promote --skills`.");
+    lines.push("Promote ready drafts via `check_tools` with `promote: true` or `sim check-tools --promote`.");
   }
   if (hasInvalidStandalone) {
     lines.push(
-      "Fix invalid drafts or dismiss via `promote` with `skill` and `dismiss: true`, or `sim promote --skill <name> --dismiss`.",
+      "Fix invalid drafts or dismiss via `check_tools` with `dismiss: true` and `skill`, or `sim check-tools --dismiss --skill <name>`.",
     );
   }
 }
@@ -236,14 +259,27 @@ export function formatToolReport(report: ToolReport): string {
     lines.push(`Promoted ${p.from} -> ${p.to}`);
   }
   if (!report.enabled) {
+    appendFailingSkillLines(lines, report);
     appendStandaloneDraftLines(lines, report);
-    lines.push("Tool gate disabled: tools_dir is empty.");
+    if (report.failingSkills.length > 0) {
+      lines.push(`Fix invalid SKILL.md files in ${report.skills_dir}/.`);
+    } else {
+      lines.push("Tool gate disabled: tools_dir is empty.");
+    }
     appendStandaloneDraftHints(lines, report, true);
     return lines.join("\n");
   }
   if (report.tools.length === 0) {
+    appendFailingSkillLines(lines, report);
     appendStandaloneDraftLines(lines, report);
-    lines.push(`OK: no ${report.staged ? "staged " : ""}tools in ${report.tools_dir}/.`);
+    if (report.failingSkills.length > 0) {
+      lines.push(`Fix invalid SKILL.md files in ${report.skills_dir}/.`);
+    } else if (report.staged && report.skills.length > 0) {
+      const noun = report.skills.length === 1 ? "skill" : "skills";
+      lines.push(`OK: ${report.skills.length} staged ${noun} valid in ${report.skills_dir}/.`);
+    } else {
+      lines.push(`OK: no ${report.staged ? "staged " : ""}tools in ${report.tools_dir}/.`);
+    }
     appendStandaloneDraftHints(lines, report, true);
     return lines.join("\n");
   }
@@ -261,23 +297,29 @@ export function formatToolReport(report: ToolReport): string {
       lines.push(`[ok  ] ${t.path}: ${status}`);
     }
   }
+  appendFailingSkillLines(lines, report);
   appendStandaloneDraftLines(lines, report);
   if (report.ok) {
     const noun = report.tools.length === 1 ? "tool" : "tools";
     const scope = report.staged ? `staged ${noun}` : noun;
     lines.push(`OK: ${report.tools.length} ${scope} documented in ${report.tools_dir}/.`);
     appendStandaloneDraftHints(lines, report, true);
+  } else if (report.failing.length === 0 && report.failingSkills.length > 0) {
+    lines.push(`Fix invalid SKILL.md files in ${report.skills_dir}/.`);
+    appendStandaloneDraftHints(lines, report, true);
   } else {
     const readyCount = report.failing.filter((t) => t.draft?.ok).length;
     if (readyCount === report.failing.length) {
-      lines.push("Promote ready drafts via `promote` with `skills: true` or `sim promote --skills`.");
+      lines.push("Promote ready drafts via `check_tools` with `promote: true` or `sim check-tools --promote`.");
       appendStandaloneDraftHints(lines, report, false);
     } else if (readyCount > 0) {
-      lines.push("Promote ready drafts via `promote` with `skills: true` or `sim promote --skills`, or add missing SKILL.md files.");
+      lines.push(
+        "Promote ready drafts via `check_tools` with `promote: true` or `sim check-tools --promote`, or add missing SKILL.md files.",
+      );
       appendStandaloneDraftHints(lines, report, false);
     } else {
       lines.push(
-        `Add missing ${report.skills_dir}/<stem>/SKILL.md, or draft it in ${SKILL_DRAFTS_DIR}/<stem>.md and run \`promote\`.`,
+        `Add missing ${report.skills_dir}/<stem>/SKILL.md, or draft it in ${SKILL_DRAFTS_DIR}/<stem>.md and run \`check_tools\` with \`promote: true\`.`,
       );
       appendStandaloneDraftHints(lines, report, true);
     }

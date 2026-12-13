@@ -40,6 +40,13 @@ export class PromoteConflictError extends SimError {
   }
 }
 
+export class OnPushedGuardError extends SimError {
+  constructor(message: string) {
+    super(message);
+    this.name = "OnPushedGuardError";
+  }
+}
+
 export interface PromoteGitActionOptions {
   /** Primary project root owning `.sim/`. */
   simRoot: string;

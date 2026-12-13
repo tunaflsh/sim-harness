@@ -63,7 +63,7 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   assert.ok(wtSummary.text.includes("Post-branch primary bug"), wtSummary.text);
 
   // Queueing from wt writes to primary's .sim/queue.json and promoting from primary leaves wt's ledger untouched
-  const wtQueued = await executeSimTool("queue", {
+  const wtQueued = await executeSimTool("record", {
     cwd: path.join(wt, "src"),
     name: "Worktree discovery",
     what: "Tested in worktree",
@@ -82,7 +82,7 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
     (await executeSimTool("summary", { cwd: primary, include_queue: true })).text.includes("Worktree discovery"),
   );
 
-  const promotedWt = await executeSimTool("promote", { cwd: primary, id: "Q1" });
+  const promotedWt = await executeSimTool("record", { cwd: primary, id: "Q1", promote: true });
   assert.equal(Boolean(promotedWt.isError), false, promotedWt.text);
   assert.ok(promotedWt.text.includes("Created P3"));
   assert.ok(promotedWt.text.includes("git: committed .sim/ledger.json"));
@@ -112,7 +112,7 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
     "---\nname: wt-probe\ndescription: Probe inside worktree\n---\n\n# wt-probe\n",
     "utf8",
   );
-  const wtPromo = await executeSimTool("promote", { cwd: wt, skills: true });
+  const wtPromo = await executeSimTool("check_tools", { cwd: wt, promote: true });
   assert.equal(Boolean(wtPromo.isError), false, wtPromo.text);
   assert.equal(fs.existsSync(path.join(wt, ".agents", "skills", "wt-probe", "SKILL.md")), true);
   assert.equal(fs.existsSync(path.join(primary, ".agents", "skills", "wt-probe", "SKILL.md")), false);
@@ -135,7 +135,7 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   spawnSync("git", ["commit", "-q", "-m", "wt commit 2"], { cwd: wt, encoding: "utf8" });
   const wtCommit2 = spawnSync("git", ["rev-parse", "HEAD"], { cwd: wt, encoding: "utf8" }).stdout.trim();
 
-  const wtQueue = await executeSimTool("queue", {
+  const wtQueue = await executeSimTool("record", {
     cwd: wt,
     name: "Queued from linked worktree",
     what: "Proposed multi-commit fix awaiting feedback",
@@ -161,7 +161,7 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   assert.equal(q1Json.tip_commit, wtCommit2);
 
   // Commit hash verification rejects nonexistent hashes, flag-like refs, and non-ancestor ranges
-  const badBase = await executeSimTool("queue", {
+  const badBase = await executeSimTool("record", {
     cwd: wt,
     name: "Bad base",
     what: "Should reject bogus base",
@@ -170,7 +170,7 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   assert.equal(badBase.isError, true);
   assert.match(badBase.text, /invalid base_commit/);
 
-  const badTip = await executeSimTool("queue", {
+  const badTip = await executeSimTool("record", {
     cwd: wt,
     name: "Bad tip",
     what: "Should reject bogus tip",
@@ -179,7 +179,7 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   assert.equal(badTip.isError, true);
   assert.match(badTip.text, /invalid tip_commit/);
 
-  const swappedRange = await executeSimTool("queue", {
+  const swappedRange = await executeSimTool("record", {
     cwd: wt,
     name: "Swapped range",
     what: "Should reject non-ancestor base",
@@ -190,10 +190,10 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   assert.match(swappedRange.text, /not an ancestor of tip_commit/);
 
   // Dismiss Q1 deterministically cleans up wt and feat/wt
-  assert.equal(Boolean((await executeSimTool("promote", { cwd: primary, id: "Q1", dismiss: true })).isError), false);
+  assert.equal(Boolean((await executeSimTool("record", { cwd: primary, id: "Q1", dismiss: true })).isError), false);
   assert.equal(fs.existsSync(wt), false);
 
-  // 2. Local mode: even when linked worktree has NO .sim/ directory at all, summary & queue still work and ledger is not auto-committed!
+  // 2. Local mode: even when linked worktree has NO .sim/ directory at all, summary & record still work and ledger is not auto-committed!
   assert.equal(Boolean((await executeSimTool("init", { cwd: primary, vcs_mode: "local" })).isError), false);
   const wtLocalAdd = spawnSync("git", ["worktree", "add", "-q", "-b", "feat/wt-local", wtLocal], {
     cwd: primary,
@@ -204,7 +204,7 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   const localSummary = await executeSimTool("summary", { cwd: wtLocal });
   assert.equal(Boolean(localSummary.isError), false, localSummary.text);
   assert.ok(localSummary.text.includes("Worktree discovery"));
-  const localQueue = await executeSimTool("queue", {
+  const localQueue = await executeSimTool("record", {
     cwd: wtLocal,
     name: "Local mode worktree queue",
     what: "Queued with no local .sim dir",
@@ -214,7 +214,7 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
   });
   assert.equal(Boolean(localQueue.isError), false, localQueue.text);
   assert.equal(fs.existsSync(path.join(wtLocal, ".sim")), false, "linked worktree must not create a local .sim/");
-  const localPromote = await executeSimTool("promote", { cwd: primary, id: "Q1" });
+  const localPromote = await executeSimTool("record", { cwd: primary, id: "Q1", promote: true });
   assert.equal(Boolean(localPromote.isError), false, localPromote.text);
   assert.equal(localPromote.text.includes("committed .sim/ledger.json"), false, "local mode must not auto-commit .sim/ledger.json");
   assert.equal(fs.existsSync(path.join(wtLocal, ".sim")), false, "linked worktree must not create a local .sim/");
@@ -253,7 +253,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   git(wt1, "add", "land-2.txt");
   git(wt1, "commit", "-q", "-m", "land commit 2");
 
-  const qLand = await executeSimTool("queue", {
+  const qLand = await executeSimTool("record", {
     cwd: wt1,
     name: "Multi-commit landing",
     what: "Implemented feature across two commits",
@@ -262,7 +262,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   });
   assert.equal(Boolean(qLand.isError), false, qLand.text);
 
-  const pLand = await executeSimTool("promote", { cwd: primary, id: "Q1" });
+  const pLand = await executeSimTool("record", { cwd: primary, id: "Q1", promote: true });
   assert.equal(Boolean(pLand.isError), false, pLand.text);
   assert.ok(pLand.text.includes("Promoted Q1 -> Created P1: attempt 1 fixed"));
   assert.ok(pLand.text.includes("git: cherry-picked "));
@@ -289,7 +289,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   assert.equal(
     Boolean(
       (
-        await executeSimTool("queue", {
+        await executeSimTool("record", {
           cwd: wt2,
           name: "Conflicting change",
           what: "Edited shared.txt on branch",
@@ -300,9 +300,10 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
     false,
   );
 
-  const conflictRes = await executeSimTool("promote", {
+  const conflictRes = await executeSimTool("record", {
     cwd: primary,
     id: "Q1",
+    promote: true,
     observed: "Needs conflict resolution",
     verdict: "fixed",
   });
@@ -319,20 +320,21 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   const findConflict = await executeSimTool("find", { cwd: primary, id: "Q1" });
   assert.ok(findConflict.text.includes("pending_git_op: cherry-pick"), findConflict.text);
 
-  const midPick = await executeSimTool("promote", {
+  const midPick = await executeSimTool("record", {
     cwd: primary,
     id: "Q1",
+    promote: true,
     observed: "Still mid-cherry-pick",
     verdict: "fixed",
   });
   assert.equal(midPick.isError, true);
   assert.match(midPick.text, /unfinished cherry-pick/);
 
-  // Agent resolves conflict and stages with git add, then calls promote(continue: true) — auto-continues cherry-pick, cleans up wt2 & feat/conflict, and finishes ledger!
+  // Agent resolves conflict and stages with git add, then calls record(continue: true) — auto-continues cherry-pick, cleans up wt2 & feat/conflict, and finishes ledger!
   fs.writeFileSync(path.join(primary, "shared.txt"), "resolved both\n", "utf8");
   git(primary, "add", "shared.txt");
 
-  const resolvedPromote = await executeSimTool("promote", {
+  const resolvedPromote = await executeSimTool("record", {
     cwd: primary,
     id: "Q1",
     continue: true,
@@ -354,7 +356,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   assert.equal(
     Boolean(
       (
-        await executeSimTool("queue", {
+        await executeSimTool("record", {
           cwd: wt3,
           name: "Failed hypothesis",
           what: "Added bad-attempt.txt",
@@ -365,7 +367,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
     ),
     false,
   );
-  const pFalsified = await executeSimTool("promote", { cwd: primary, id: "Q1" });
+  const pFalsified = await executeSimTool("record", { cwd: primary, id: "Q1", promote: true });
   assert.equal(Boolean(pFalsified.isError), false, pFalsified.text);
   assert.ok(pFalsified.text.includes("Created P3: attempt 1 falsified (reverted)"));
   assert.ok(pFalsified.text.includes(`git: removed worktree ${wt3}`));
@@ -379,8 +381,8 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   fs.writeFileSync(path.join(wt4, "noise.txt"), "noise\n", "utf8");
   git(wt4, "add", "noise.txt");
   git(wt4, "commit", "-q", "-m", "noise commit");
-  await executeSimTool("queue", { cwd: wt4, name: "Noisy attempt", what: "Scratch edit" });
-  const dismissed = await executeSimTool("promote", { cwd: primary, id: "Q1", dismiss: true });
+  await executeSimTool("record", { cwd: wt4, name: "Noisy attempt", what: "Scratch edit" });
+  const dismissed = await executeSimTool("record", { cwd: primary, id: "Q1", dismiss: true });
   assert.equal(Boolean(dismissed.isError), false, dismissed.text);
   assert.ok(dismissed.text.includes("Dismissed Q1"));
   assert.ok(dismissed.text.includes(`git: removed worktree ${wt4}`));
@@ -396,7 +398,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   git(wt5, "add", "part1.txt");
   git(wt5, "commit", "-q", "-m", "part 1");
   const wt5C1 = git(wt5, "rev-parse", "HEAD");
-  await executeSimTool("queue", {
+  await executeSimTool("record", {
     cwd: wt5,
     name: "Shared part 1 (to drop)",
     what: "Part 1",
@@ -408,7 +410,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   git(wt5, "add", "part2.txt");
   git(wt5, "commit", "-q", "-m", "part 2");
   const wt5C2 = git(wt5, "rev-parse", "HEAD");
-  await executeSimTool("queue", {
+  await executeSimTool("record", {
     cwd: wt5,
     name: "Shared part 2 (to keep)",
     what: "Part 2",
@@ -418,7 +420,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
     tip_commit: wt5C2,
   });
 
-  const dropShared1 = await executeSimTool("promote", { cwd: primary, id: "Q1", dismiss: true });
+  const dropShared1 = await executeSimTool("record", { cwd: primary, id: "Q1", dismiss: true });
   assert.equal(Boolean(dropShared1.isError), false, dropShared1.text);
   assert.ok(dropShared1.text.includes("remapped Q2"), dropShared1.text);
   assert.ok(dropShared1.text.includes("still referenced by Q2"), dropShared1.text);
@@ -431,7 +433,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   assert.equal(q2AfterRemap.base_commit, wt5Base);
   assert.equal(q2AfterRemap.tip_commit, wt5NewHead);
 
-  const pShared2 = await executeSimTool("promote", { cwd: primary, id: "Q2" });
+  const pShared2 = await executeSimTool("record", { cwd: primary, id: "Q2", promote: true });
   assert.equal(Boolean(pShared2.isError), false, pShared2.text);
   assert.ok(pShared2.text.includes("git: cherry-picked "));
   assert.ok(pShared2.text.includes(`git: removed worktree ${wt5}`));
@@ -447,7 +449,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   git(wt5b, "add", "ooo-1.txt");
   git(wt5b, "commit", "-q", "-m", "ooo commit 1");
   const oooC1 = git(wt5b, "rev-parse", "HEAD");
-  await executeSimTool("queue", {
+  await executeSimTool("record", {
     cwd: wt5b,
     name: "OOO part 1",
     what: "First stacked commit",
@@ -457,7 +459,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   git(wt5b, "add", "ooo-2.txt");
   git(wt5b, "commit", "-q", "-m", "ooo commit 2");
   const oooC2 = git(wt5b, "rev-parse", "HEAD");
-  await executeSimTool("queue", {
+  await executeSimTool("record", {
     cwd: wt5b,
     name: "OOO part 2",
     what: "Second stacked commit",
@@ -475,7 +477,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   assert.equal(oooQ2.tip_commit, oooC2);
 
   // Promote Q2 first: lands ONLY ooo-2.txt (never leaks ooo-1.txt!) and keeps wt5b for Q1
-  const pOoo2 = await executeSimTool("promote", { cwd: primary, id: "Q2" });
+  const pOoo2 = await executeSimTool("record", { cwd: primary, id: "Q2", promote: true });
   assert.equal(Boolean(pOoo2.isError), false, pOoo2.text);
   assert.ok(pOoo2.text.includes("git: cherry-picked "));
   assert.ok(pOoo2.text.includes("still referenced by Q1"));
@@ -484,7 +486,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   assert.equal(fs.existsSync(wt5b), true);
 
   // Dismiss Q1 next: removes wt5b and feat/ooo cleanly
-  const dOoo1 = await executeSimTool("promote", { cwd: primary, id: "Q1", dismiss: true });
+  const dOoo1 = await executeSimTool("record", { cwd: primary, id: "Q1", dismiss: true });
   assert.equal(Boolean(dOoo1.isError), false, dOoo1.text);
   assert.ok(dOoo1.text.includes(`git: removed worktree ${wt5b}`));
   assert.equal(fs.existsSync(wt5b), false);
@@ -496,7 +498,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   git(primary, "add", "stack-1.txt");
   git(primary, "commit", "-q", "-m", "stack commit 1");
   const stackC1 = git(primary, "rev-parse", "HEAD");
-  await executeSimTool("queue", {
+  await executeSimTool("record", {
     cwd: primary,
     name: "Stack 1",
     what: "Added stack-1.txt",
@@ -508,7 +510,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   git(primary, "add", "stack-2.txt");
   git(primary, "commit", "-q", "-m", "stack commit 2");
   const stackC2 = git(primary, "rev-parse", "HEAD");
-  await executeSimTool("queue", {
+  await executeSimTool("record", {
     cwd: primary,
     name: "Stack 2",
     what: "Added stack-2.txt",
@@ -520,7 +522,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   git(primary, "add", "stack-3.txt");
   git(primary, "commit", "-q", "-m", "stack commit 3");
   const stackC3 = git(primary, "rev-parse", "HEAD");
-  await executeSimTool("queue", {
+  await executeSimTool("record", {
     cwd: primary,
     name: "Stack 3",
     what: "Added stack-3.txt",
@@ -531,7 +533,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   // Dismiss Q1 (oldest): rebases Q2 & Q3 onto stackBase, removes stack-1.txt commit for real, remaps Q2 & Q3; .sim/ledger.json stays clean & intact
   assert.equal(git(primary, "status", "--porcelain", "--", ".sim/ledger.json"), "");
   const ledgerBeforeRebase = fs.readFileSync(path.join(primary, ".sim", "ledger.json"), "utf8");
-  const dropStack1 = await executeSimTool("promote", { cwd: primary, id: "Q1", dismiss: true });
+  const dropStack1 = await executeSimTool("record", { cwd: primary, id: "Q1", dismiss: true });
   assert.equal(Boolean(dropStack1.isError), false, dropStack1.text);
   assert.ok(dropStack1.text.includes("rebased 2 commit(s); remapped Q2, Q3"), dropStack1.text);
   assert.equal(fs.existsSync(path.join(primary, "stack-1.txt")), false);
@@ -549,7 +551,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   assert.equal(q3Stack.tip_commit, git(primary, "rev-parse", "HEAD"));
 
   // Dismiss Q3 (now at HEAD): resets cleanly back to Q2's tip commit!
-  const dropStack3 = await executeSimTool("promote", { cwd: primary, id: "Q3", dismiss: true });
+  const dropStack3 = await executeSimTool("record", { cwd: primary, id: "Q3", dismiss: true });
   assert.equal(Boolean(dropStack3.isError), false, dropStack3.text);
   assert.ok(dropStack3.text.includes(`reset to ${q2Stack.tip_commit!.slice(0, 7)}`), dropStack3.text);
   assert.equal(git(primary, "rev-parse", "HEAD"), q2Stack.tip_commit);
@@ -557,15 +559,15 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   assert.equal(fs.existsSync(path.join(primary, "stack-2.txt")), true);
 
   // Clean up Q2 (promote as fixed)
-  const keepStack2 = await executeSimTool("promote", { cwd: primary, id: "Q2", observed: "Kept stack-2", verdict: "fixed" });
+  const keepStack2 = await executeSimTool("record", { cwd: primary, id: "Q2", promote: true, observed: "Kept stack-2", verdict: "fixed" });
   assert.equal(Boolean(keepStack2.isError), false, keepStack2.text);
 
-  // 7. Rebase conflict on primary with stacked Q2 & Q3 -> promote(continue: true) finishes rebase AND remaps Q2 & Q3!
+  // 7. Rebase conflict on primary with stacked Q2 & Q3 -> record(continue: true) finishes rebase AND remaps Q2 & Q3!
   const confBase = git(primary, "rev-parse", "HEAD");
   fs.writeFileSync(path.join(primary, "shared.txt"), "v2 from experiment\n", "utf8");
   git(primary, "add", "shared.txt");
   git(primary, "commit", "-q", "-m", "experiment edit shared");
-  await executeSimTool("queue", {
+  await executeSimTool("record", {
     cwd: primary,
     name: "Primary rebase conflict test",
     what: "Edited shared.txt to v2",
@@ -575,7 +577,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   git(primary, "add", "shared.txt");
   git(primary, "commit", "-q", "-m", "later edit on same line");
   // Q2 auto-chains base_commit from Q1's tip_commit
-  await executeSimTool("queue", {
+  await executeSimTool("record", {
     cwd: primary,
     name: "Stacked Q2 over conflict",
     what: "Edited shared.txt to v3",
@@ -584,15 +586,16 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   git(primary, "add", "after-conflict.txt");
   git(primary, "commit", "-q", "-m", "commit after conflict");
   // Q3 auto-chains base_commit from Q2's tip_commit
-  await executeSimTool("queue", {
+  await executeSimTool("record", {
     cwd: primary,
     name: "Stacked Q3 over Q2",
     what: "Added after-conflict.txt",
   });
 
-  const rebConf = await executeSimTool("promote", {
+  const rebConf = await executeSimTool("record", {
     cwd: primary,
     id: "Q1",
+    promote: true,
     observed: "Falsified after later edit",
     verdict: "falsified",
   });
@@ -602,20 +605,21 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   assert.equal(fs.existsSync(path.join(primary, ".sim", "queue.json")), true);
 
   // Re-running without continue while unfinished rebase exists reports unfinished rebase cleanly
-  const midRebase = await executeSimTool("promote", {
+  const midRebase = await executeSimTool("record", {
     cwd: primary,
     id: "Q1",
+    promote: true,
     observed: "Still mid-rebase",
     verdict: "falsified",
   });
   assert.equal(midRebase.isError, true);
   assert.match(midRebase.text, /unfinished rebase/);
 
-  // Agent resolves conflict and runs git add, then calls promote(continue: true) — finishes rebase AND remaps Q2 & Q3!
+  // Agent resolves conflict and runs git add, then calls record(continue: true) — finishes rebase AND remaps Q2 & Q3!
   fs.writeFileSync(path.join(primary, "shared.txt"), "v3 without v2\n", "utf8");
   git(primary, "add", "shared.txt");
 
-  const finishContinue = await executeSimTool("promote", {
+  const finishContinue = await executeSimTool("record", {
     cwd: primary,
     id: "Q1",
     continue: true,
@@ -634,8 +638,8 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   assert.equal(git(primary, "log", "-1", "--format=%s"), "sim: promote Q1 -> P7A1 (falsified)");
 
   // Clean up Q2 and Q3, and verify archive + consolidate auto-commit .sim/ledger.json cleanly
-  assert.equal(Boolean((await executeSimTool("promote", { cwd: primary, id: "Q2", observed: "ok", verdict: "fixed" })).isError), false);
-  assert.equal(Boolean((await executeSimTool("promote", { cwd: primary, id: "Q3", observed: "ok", verdict: "fixed" })).isError), false);
+  assert.equal(Boolean((await executeSimTool("record", { cwd: primary, id: "Q2", promote: true, observed: "ok", verdict: "fixed" })).isError), false);
+  assert.equal(Boolean((await executeSimTool("record", { cwd: primary, id: "Q3", promote: true, observed: "ok", verdict: "fixed" })).isError), false);
   const archRes = await executeSimTool("archive", { cwd: primary, id: "P1", archived: true });
   assert.equal(Boolean(archRes.isError), false, archRes.text);
   assert.ok(archRes.text.includes("git: committed .sim/ledger.json"));
@@ -644,7 +648,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   assert.ok(consRes.text.includes("git: committed .sim/ledger.json"));
   assert.equal(git(primary, "status", "--porcelain"), "");
 
-  // 8. queue rejects merge commits inside base..tip with squash/rebase/cherry-pick instructions
+  // 8. record rejects merge commits inside base..tip with squash/rebase/cherry-pick instructions
   const wtMerge = path.join(base, "wt-merge-reject");
   git(primary, "worktree", "add", "-q", "-b", "feat/has-merge", wtMerge);
   fs.writeFileSync(path.join(wtMerge, "branch-work.txt"), "b\n", "utf8");
@@ -658,7 +662,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   // Merge main into wtMerge creating a merge commit in base..tip
   const primaryBranch = git(primary, "symbolic-ref", "--short", "HEAD");
   git(wtMerge, "-c", "commit.gpgsign=false", "merge", "--no-edit", primaryBranch);
-  const badMergeQueue = await executeSimTool("queue", {
+  const badMergeQueue = await executeSimTool("record", {
     cwd: wtMerge,
     name: "Branch with merge commit",
     what: "Merged main into feature branch",
@@ -671,13 +675,13 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   git(primary, "worktree", "remove", "--force", wtMerge);
   git(primary, "branch", "-D", "feat/has-merge");
 
-  // 9. Partially-pushed range triggers MCP on_pushed guard; revert + primary SIM-only clamp + deleted-worktree prune
+  // 9. Partially-pushed range triggers MCP on_pushed guard; 1-step record stages Q# cleanly for on_pushed retry
   const bareOrigin = path.join(base, "origin.git");
   git(base, "init", "--bare", "-q", bareOrigin);
   git(primary, "remote", "add", "origin", bareOrigin);
   git(primary, "push", "-q", "-u", "origin", primaryBranch);
 
-  // Push C1 to origin, then add unpushed C2 locally, and queue explicit C0..C2
+  // Push C1 to origin, then add unpushed C2 locally, and record 1-step with explicit C0..HEAD
   const c0 = git(primary, "rev-parse", "HEAD");
   fs.writeFileSync(path.join(primary, "pushed-part.txt"), "c1\n", "utf8");
   git(primary, "add", "pushed-part.txt");
@@ -687,25 +691,22 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   fs.writeFileSync(path.join(primary, "local-part.txt"), "c2\n", "utf8");
   git(primary, "add", "local-part.txt");
   git(primary, "commit", "-q", "-m", "feat: local part c2");
-  const qPart = await executeSimTool("queue", {
+  const blockedPush = await executeSimTool("record", {
     cwd: primary,
     name: "Partially pushed experiment",
     what: "Two commits where first is already pushed",
     observed: "Failed checks",
     verdict: "falsified",
     base_commit: c0,
+    promote: true,
   });
-  assert.equal(Boolean(qPart.isError), false, qPart.text);
-  const qPartId = qPart.text.match(/Queued (Q\d+)/)![1];
-
-  // Without on_pushed, dropping a partially-pushed range MUST be blocked
-  const blockedPush = await executeSimTool("promote", { cwd: primary, id: qPartId });
   assert.equal(blockedPush.isError, true);
   assert.match(blockedPush.text, /already pushed/);
   assert.match(blockedPush.text, /on_pushed: "revert"/);
+  const qPartId = loadQueue(primary).items[0]!.id;
 
   // With on_pushed: "revert", non-rewriting revert commits cleanly and auto-commits ledger
-  const revertedPush = await executeSimTool("promote", { cwd: primary, id: qPartId, on_pushed: "revert" });
+  const revertedPush = await executeSimTool("record", { cwd: primary, id: qPartId, promote: true, on_pushed: "revert" });
   assert.equal(Boolean(revertedPush.isError), false, revertedPush.text);
   assert.ok(revertedPush.text.includes("non-rewriting revert commit"));
   assert.equal(fs.existsSync(path.join(primary, "pushed-part.txt")), false);
@@ -717,7 +718,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   fs.writeFileSync(path.join(primary, "after-sim.txt"), "c3\n", "utf8");
   git(primary, "add", "after-sim.txt");
   git(primary, "commit", "-q", "-m", "feat: local commit after sim ledger commit");
-  const qClamped = await executeSimTool("queue", {
+  const qClamped = await executeSimTool("record", {
     cwd: primary,
     name: "Clamped primary range",
     what: "Commit after unpushed SIM ledger commit",
@@ -728,7 +729,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   const qClampedId = qClamped.text.match(/Queued (Q\d+)/)![1];
   const clampedItem = loadQueue(primary).items.find((x) => x.id === qClampedId)!;
   assert.equal(clampedItem.base_commit, simCommitBeforeC3, "primary auto-base must clamp at newest SIM-only commit");
-  const dropClamped = await executeSimTool("promote", { cwd: primary, id: qClampedId });
+  const dropClamped = await executeSimTool("record", { cwd: primary, id: qClampedId, promote: true });
   assert.equal(Boolean(dropClamped.isError), false, dropClamped.text);
   assert.equal(fs.existsSync(path.join(primary, "after-sim.txt")), false);
   // Prior SIM ledger commit survived intact
@@ -740,7 +741,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   fs.writeFileSync(path.join(wtGone, "gone.txt"), "x\n", "utf8");
   git(wtGone, "add", "gone.txt");
   git(wtGone, "commit", "-q", "-m", "work in soon-deleted wt");
-  const qGone = await executeSimTool("queue", {
+  const qGone = await executeSimTool("record", {
     cwd: wtGone,
     name: "Externally deleted worktree",
     what: "Committed before external dir deletion",
@@ -748,7 +749,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   assert.equal(Boolean(qGone.isError), false, qGone.text);
   const qGoneId = qGone.text.match(/Queued (Q\d+)/)![1];
   fs.rmSync(wtGone, { recursive: true, force: true });
-  const dismissGone = await executeSimTool("promote", { cwd: primary, id: qGoneId, dismiss: true });
+  const dismissGone = await executeSimTool("record", { cwd: primary, id: qGoneId, dismiss: true });
   assert.equal(Boolean(dismissGone.isError), false, dismissGone.text);
   assert.ok(dismissGone.text.includes("deleted branch feat/deleted-wt"));
 
@@ -766,7 +767,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   git(primary, "add", "seq.txt");
   git(primary, "commit", "-q", "-m", "primary conflicting seq.txt");
 
-  const qSeq = await executeSimTool("queue", {
+  const qSeq = await executeSimTool("record", {
     cwd: wtSeq,
     name: "Multi-commit sequencer conflict",
     what: "Two commits where first conflicts",
@@ -776,17 +777,17 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   assert.equal(Boolean(qSeq.isError), false, qSeq.text);
   const qSeqId = qSeq.text.match(/Queued (Q\d+)/)![1];
 
-  const seqConflict = await executeSimTool("promote", { cwd: primary, id: qSeqId });
+  const seqConflict = await executeSimTool("record", { cwd: primary, id: qSeqId, promote: true });
   assert.equal(seqConflict.isError, true);
   assert.match(seqConflict.text, /cherry-pick conflict/);
 
   // Cannot pass dismiss: true when continuing a cherry-pick conflict
-  const badDismissCont = await executeSimTool("promote", { cwd: primary, id: qSeqId, continue: true, dismiss: true });
+  const badDismissCont = await executeSimTool("record", { cwd: primary, id: qSeqId, continue: true, dismiss: true });
   assert.equal(badDismissCont.isError, true);
   assert.match(badDismissCont.text, /cannot dismiss/);
 
   // Invalid verdict on continue fails BEFORE mutating git
-  const badVerdictCont = await executeSimTool("promote", { cwd: primary, id: qSeqId, continue: true, verdict: "bogus" });
+  const badVerdictCont = await executeSimTool("record", { cwd: primary, id: qSeqId, continue: true, verdict: "bogus" });
   assert.equal(badVerdictCont.isError, true);
   assert.match(badVerdictCont.text, /'verdict' must be one of/);
 
@@ -795,7 +796,7 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
   git(primary, "add", "seq.txt");
   git(primary, "commit", "-q", "-m", "resolved seq commit 1");
 
-  const contSeq = await executeSimTool("promote", { cwd: primary, id: qSeqId, continue: true });
+  const contSeq = await executeSimTool("record", { cwd: primary, id: qSeqId, continue: true });
   assert.equal(Boolean(contSeq.isError), false, contSeq.text);
   assert.equal(fs.readFileSync(path.join(primary, "seq2.txt"), "utf8"), "branch-2\n", "commit 2 from sequencer/todo must be landed");
   assert.equal(fs.existsSync(wtSeq), false);

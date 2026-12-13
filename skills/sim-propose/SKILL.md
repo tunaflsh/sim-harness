@@ -13,6 +13,6 @@ Use the SIM tools, or the `sim` CLI if MCP is unavailable.
 4. **Dispatch parallel workers:** Assign one slot and approach to each worker with its `worktree`, `branch`, `goal`, `eval_cmd`, and optional `setup_cmd`. Every worker must:
    - Edit only its assigned worktree and never modify the primary worktree or sibling slots.
    - Keep dependencies isolated per worktree; never symlink `node_modules` across worktrees.
-   - Verify locally, create linear non-merge commits, and call `queue` omitting `observed` and `verdict`.
-   - Never call `promote`, `select`, `archive`, `consolidate`, or `propose`.
+   - Verify locally, create linear non-merge commits, and call `record` omitting `promote`, `observed`, and `verdict` to stage `Q#` cleanly.
+   - Never edit `<skills_dir>/` directly (draft skill updates in `.sim/skill-drafts/<name>.md`), never pass `promote: true` or `dismiss: true` on `record` or `check_tools`, and never call `select`, `archive`, `consolidate`, or `propose`.
 5. **Delegate selection via `/sim-select`:** Follow `/sim-select` to spawn a fresh Selector subagent with a 1-line batch pointer; the Selector pulls `summary` and `propose` status directly and calls `select` to promote the winner (or dismiss all) and clean up the batch automatically.

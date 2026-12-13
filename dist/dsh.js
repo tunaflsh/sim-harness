@@ -184,7 +184,14 @@ export function createDshSimTools(ctx) {
                 schema: { type: "string" },
                 render: (_args, value) => [{ type: "text", text: String(value ?? "") }],
             },
-            isConcurrencySafe: () => readOnly,
+            isConcurrencySafe: (args) => {
+                if (readOnly)
+                    return true;
+                if (def.name === "check_tools") {
+                    return !(isPlainObject(args) && (Boolean(args.promote) || Boolean(args.dismiss)));
+                }
+                return false;
+            },
             async execute(args, exec) {
                 if (exec?.signal?.aborted) {
                     throw new SimError(`${dshName} tool call aborted`);

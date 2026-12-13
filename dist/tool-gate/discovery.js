@@ -197,6 +197,88 @@ export function getStagedToolEntries(root, toolsDir) {
     }
     return entries;
 }
+export function getStagedSkillStems(root, skillsDir) {
+    const inside = runGit(root, ["rev-parse", "--is-inside-work-tree"], undefined, { timeout: 10_000 });
+    if (inside.missingGit || !inside.ok || inside.stdout !== "true") {
+        throw new SimError("staged tool check requires a git repository");
+    }
+    const diff = runGit(root, ["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--relative", "--", skillsDir], undefined, { timeout: 10_000, trim: false });
+    if (diff.missingGit || !diff.ok) {
+        const detail = diff.stderr.trim() || "git diff --cached failed";
+        throw new SimError(`failed to inspect staged files: ${detail}`);
+    }
+    const prefix = normalizeSlashes(skillsDir).replace(/\/+$/, "") + "/";
+    const stems = new Set();
+    for (const rawPath of diff.stdout.split("\0")) {
+        if (!rawPath)
+            continue;
+        const norm = normalizeSlashes(rawPath);
+        if (!norm.startsWith(prefix))
+            continue;
+        const rest = norm.slice(prefix.length);
+        const parts = rest.split("/");
+        const stem = parts[0];
+        if (stem && !stem.startsWith(".") && parts.length >= 2) {
+            stems.add(stem);
+        }
+    }
+    return stems;
+}
+export function discoverSkills(root, skillsDir, onlyStems) {
+    if (!skillsDir) {
+        return [];
+    }
+    const absDir = path.join(root, skillsDir);
+    if (onlyStems) {
+        const sorted = [...onlyStems].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+        const found = [];
+        for (const stem of sorted) {
+            if (!stem || stem.startsWith("."))
+                continue;
+            const skillDir = path.join(absDir, stem);
+            try {
+                if (!fs.statSync(skillDir).isDirectory())
+                    continue;
+            }
+            catch {
+                continue;
+            }
+            found.push({ name: stem, skillPath: `${skillsDir}/${stem}/SKILL.md` });
+        }
+        return found;
+    }
+    let dirEntries;
+    try {
+        if (!fs.statSync(absDir).isDirectory()) {
+            return [];
+        }
+        dirEntries = fs.readdirSync(absDir, { withFileTypes: true });
+    }
+    catch {
+        return [];
+    }
+    dirEntries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const found = [];
+    for (const entry of dirEntries) {
+        if (entry.name.startsWith("."))
+            continue;
+        const full = path.join(absDir, entry.name);
+        let st;
+        try {
+            st = fs.statSync(full);
+        }
+        catch {
+            continue;
+        }
+        if (!st.isDirectory())
+            continue;
+        const skillAbs = path.join(full, "SKILL.md");
+        if (!fs.existsSync(skillAbs))
+            continue;
+        found.push({ name: entry.name, skillPath: `${skillsDir}/${entry.name}/SKILL.md` });
+    }
+    return found;
+}
 export function discoverTools(root, cfg, onlyEntries) {
     const toolsDir = cfg.tools_dir || "";
     if (!toolsDir) {

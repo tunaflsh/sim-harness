@@ -328,12 +328,12 @@ test("check-tools reports drafts in .sim/skill-drafts/ and promote --skills / --
   assert.ok(formatted.includes("draft invalid: .sim/skill-drafts/broken.md"));
   assert.ok(formatted.includes("[draft] .sim/skill-drafts/live-console.md -> .agents/skills/live-console/SKILL.md: ready"));
   assert.ok(formatted.includes("[draft] .sim/skill-drafts/bad-standalone.md: invalid draft:"));
-  assert.ok(formatted.includes("sim promote --skills"));
+  assert.ok(formatted.includes("sim check-tools --promote"));
   assert.equal(fs.existsSync(path.join(dir, ".agents", "skills", "capture", "SKILL.md")), false);
   assert.equal(fs.existsSync(path.join(dir, ".agents", "skills", "live-console", "SKILL.md")), false);
 
-  // Promoting via `sim promote --skills` publishes valid tool + standalone drafts and leaves invalid drafts untouched
-  const promo1 = runCliSync(dir, ["promote", "--skills", "--json"]);
+  // Promoting via `sim check-tools --promote` publishes valid tool + standalone drafts and leaves invalid drafts untouched
+  const promo1 = runCliSync(dir, ["check-tools", "--promote", "--json"]);
   assert.equal(promo1.status, 1); // broken.py undocumented and bad-standalone invalid
   const d1 = JSON.parse(promo1.stdout) as ToolReportDict;
   assert.deepEqual(d1.promoted, [
@@ -348,32 +348,32 @@ test("check-tools reports drafts in .sim/skill-drafts/ and promote --skills / --
   assert.equal(fs.existsSync(path.join(draftsDir, "bad-standalone.md")), true);
 
   // Targeted promote rejects invalid standalone draft without publishing; --dismiss removes it cleanly
-  const badSingle = runCliSync(dir, ["promote", "--skill", "bad-standalone"]);
+  const badSingle = runCliSync(dir, ["check-tools", "--promote", "--skill", "bad-standalone"]);
   assert.equal(badSingle.status, 2);
   assert.match(badSingle.stderr, /invalid draft/);
   assert.equal(fs.existsSync(path.join(dir, ".agents", "skills", "bad-standalone", "SKILL.md")), false);
-  const dismissed = assertOk(runCliSync(dir, ["promote", "--skill", "bad-standalone", "--dismiss"]));
+  const dismissed = assertOk(runCliSync(dir, ["check-tools", "--dismiss", "--skill", "bad-standalone"]));
   assert.ok(dismissed.stdout.includes("Dismissed .sim/skill-drafts/bad-standalone.md"));
   assert.equal(fs.existsSync(path.join(draftsDir, "bad-standalone.md")), false);
 
-  // Fixing broken.md + drafting an update for capture.md -> promote --skill broken, then --skills cleans up .sim/skill-drafts/
+  // Fixing broken.md + drafting an update for capture.md -> check-tools --promote --skill broken, then --promote cleans up .sim/skill-drafts/
   const updatedCapture = "---\nname: capture\ndescription: Capture and diff frame buffer\n---\n\n# capture v2\n";
   fs.writeFileSync(path.join(draftsDir, "capture.md"), updatedCapture, "utf8");
   fs.writeFileSync(path.join(draftsDir, "broken.md"), "---\nname: broken\ndescription: Fixed draft\n---\n", "utf8");
 
-  const promoSingle = assertOk(runCliSync(dir, ["promote", "--skill", "broken"]));
+  const promoSingle = assertOk(runCliSync(dir, ["check-tools", "--promote", "--skill", "broken"]));
   assert.ok(promoSingle.stdout.includes("Promoted .sim/skill-drafts/broken.md -> .agents/skills/broken/SKILL.md"));
   assert.equal(fs.existsSync(path.join(draftsDir, "capture.md")), true);
 
-  const promo2 = assertOk(runCliSync(dir, ["promote", "--skills"]));
+  const promo2 = assertOk(runCliSync(dir, ["check-tools", "--promote"]));
   assert.ok(promo2.stdout.includes("Promoted .sim/skill-drafts/capture.md -> .agents/skills/capture/SKILL.md"));
   assert.ok(promo2.stdout.includes("OK: 2 tools documented in tools/."));
   assert.equal(fs.readFileSync(path.join(dir, ".agents", "skills", "capture", "SKILL.md"), "utf8"), updatedCapture);
   assert.equal(fs.existsSync(draftsDir), false); // empty drafts dir removed cleanly
 
-  // Low-level library guard still rejects staged + promote combination; CLI check-tools rejects --promote
+  // Low-level library guard and CLI both reject staged + promote combination
   assert.throws(() => checkTools(dir, loadConfig(dir), { staged: true, promote: true }), SimError);
-  assert.equal(runCliSync(dir, ["check-tools", "--promote"]).status, 2);
+  assert.equal(runCliSync(dir, ["check-tools", "--staged", "--promote"]).status, 2);
 });
 
 test("standalone skill drafts work end-to-end when tools_dir is disabled and fail cleanly when invalid", (t) => {
@@ -416,12 +416,12 @@ test("standalone skill drafts work end-to-end when tools_dir is disabled and fai
   assert.deepEqual(stagedJson.standalone_drafts, []);
 
   // Targeted promote of a valid standalone skill exits 0 even while an invalid sibling draft exists
-  const singleRes = assertOk(runCliSync(dir, ["promote", "--skill", "live-debug"]));
+  const singleRes = assertOk(runCliSync(dir, ["check-tools", "--promote", "--skill", "live-debug"]));
   assert.ok(singleRes.stdout.includes("Promoted .sim/skill-drafts/live-debug.md -> .agents/skills/live-debug/SKILL.md"));
   assert.equal(fs.readFileSync(path.join(dir, ".agents", "skills", "live-debug", "SKILL.md"), "utf8"), liveDebugDraft);
 
   // Bulk promote publishes remaining valid standalone draft (hot-reload) but fails on invalid bad-draft
-  const bulkPartial = runCliSync(dir, ["promote", "--skills", "--json"]);
+  const bulkPartial = runCliSync(dir, ["check-tools", "--promote", "--json"]);
   assert.equal(bulkPartial.status, 1);
   const bulkJson = JSON.parse(bulkPartial.stdout) as ToolReportDict;
   assert.deepEqual(bulkJson.promoted, [
@@ -431,7 +431,7 @@ test("standalone skill drafts work end-to-end when tools_dir is disabled and fai
   assert.equal(fs.existsSync(path.join(dir, ".agents", "skills", "bad-draft", "SKILL.md")), false);
 
   // Dismiss invalid draft cleans up .sim/skill-drafts/ completely
-  assertOk(runCliSync(dir, ["promote", "--skill", "bad-draft", "--dismiss"]));
+  assertOk(runCliSync(dir, ["check-tools", "--dismiss", "--skill", "bad-draft"]));
   assert.equal(fs.existsSync(draftsDir), false);
 });
 
@@ -450,7 +450,7 @@ test("targeted standalone promote succeeds while unrelated tools_dir entry is un
   );
 
   // Targeted promote exits 0 despite unrelated undocumented tool in tools/
-  const promo = assertOk(runCliSync(dir, ["promote", "--skill", "client-api", "--json"]));
+  const promo = assertOk(runCliSync(dir, ["check-tools", "--promote", "--skill", "client-api", "--json"]));
   const json = JSON.parse(promo.stdout) as ToolReportDict;
   assert.equal(json.ok, false);
   assert.deepEqual(json.promoted, [
@@ -465,7 +465,7 @@ test("targeted standalone promote succeeds while unrelated tools_dir entry is un
     "---\nname: client-api\ndescription: Call localhost client debug HTTP API (v2).\n---\n\n# client-api\n",
     "utf8",
   );
-  const strictPromo = runCliSync(dir, ["promote", "--skill", "client-api", "--strict"]);
+  const strictPromo = runCliSync(dir, ["check-tools", "--promote", "--skill", "client-api", "--strict"]);
   assert.equal(strictPromo.status, 1);
 });
 
@@ -578,7 +578,7 @@ test("check-tools --staged and draft promotion work end-to-end for Gradle and Ca
     "---\nname: rtx-devtools\ndescription: Build and run the Gradle devtools subproject.\n---\n\n# rtx-devtools\n",
     "utf8",
   );
-  const promoGradle = assertOk(runCliSync(dir, ["promote", "--skill", "rtx-devtools", "--json"]));
+  const promoGradle = assertOk(runCliSync(dir, ["check-tools", "--promote", "--skill", "rtx-devtools", "--json"]));
   const promoGradleJson = JSON.parse(promoGradle.stdout) as ToolReportDict;
   assert.equal(promoGradleJson.ok, false); // shader-inspector still undocumented in full tree
   assert.deepEqual(promoGradleJson.promoted, [
@@ -594,7 +594,7 @@ test("check-tools --staged and draft promotion work end-to-end for Gradle and Ca
     "---\nname: rtx-devtools\ndescription: Build and run the Gradle devtools subproject (v2).\n---\n\n# rtx-devtools\n",
     "utf8",
   );
-  const promoGradleStrict = runCliSync(dir, ["promote", "--skill", "rtx-devtools", "--strict"]);
+  const promoGradleStrict = runCliSync(dir, ["check-tools", "--promote", "--skill", "rtx-devtools", "--strict"]);
   assert.equal(promoGradleStrict.status, 1);
 
   // Draft and promote skill for shader-inspector -> full check-tools passes
@@ -604,7 +604,7 @@ test("check-tools --staged and draft promotion work end-to-end for Gradle and Ca
     "---\nname: shader-inspector\ndescription: Inspect SPIR-V shaders with the Rust CLI subproject.\n---\n\n# shader-inspector\n",
     "utf8",
   );
-  const promoCargo = assertOk(runCliSync(dir, ["promote", "--skills"]));
+  const promoCargo = assertOk(runCliSync(dir, ["check-tools", "--promote"]));
   assert.ok(promoCargo.stdout.includes("Promoted .sim/skill-drafts/shader-inspector.md -> .agents/skills/shader-inspector/SKILL.md"));
   assert.ok(promoCargo.stdout.includes("OK: 2 tools documented in tools/."));
 
@@ -615,7 +615,7 @@ test("check-tools --staged and draft promotion work end-to-end for Gradle and Ca
     "---\nname: extra-skill\ndescription: Extra standalone skill.\n---\n\n# extra-skill\n",
     "utf8",
   );
-  const emptySkillCli = runCliSync(dir, ["promote", "--skill", "   "]);
+  const emptySkillCli = runCliSync(dir, ["check-tools", "--promote", "--skill", "   "]);
   assert.equal(emptySkillCli.status, 2);
   assert.match(emptySkillCli.stderr, /--skill requires a non-empty draft name/);
   assert.equal(fs.existsSync(path.join(draftsDir, "extra-skill.md")), true);
@@ -652,4 +652,42 @@ test("check-tools --staged and draft promotion work end-to-end for Gradle and Ca
   const blockRes = validateSkill(blockPath, "block-skill");
   assert.equal(blockRes.ok, true, blockRes.problem);
   assert.ok(blockRes.description.includes("Second line after indented dashes"));
+});
+
+test("check-tools validates direct standalone SKILL.md files in both full and --staged modes (including tools_dir='')", (t) => {
+  if (!gitAvailable()) {
+    t.skip("git not installed");
+    return;
+  }
+  const dir = makeTempDir("sim-standalone-skill-check-");
+  t.after(() => rmDir(dir));
+  copyToyProject(dir, true);
+  assertOk(runCliSync(dir, ["init", "--tools-dir", ""]));
+  spawnSync("git", ["add", "."], { cwd: dir, encoding: "utf8" });
+  spawnSync("git", ["commit", "-q", "-m", "initial"], { cwd: dir, encoding: "utf8" });
+
+  // Broken standalone SKILL.md staged -> check-tools --staged --strict fails even when tools_dir is ""
+  const skillFile = path.join(dir, ".agents", "skills", "client-bridge", "SKILL.md");
+  fs.mkdirSync(path.dirname(skillFile), { recursive: true });
+  fs.writeFileSync(skillFile, "---\nname: wrong-stem\ndescription:\n---\n# broken\n", "utf8");
+  spawnSync("git", ["add", ".agents/skills/client-bridge/SKILL.md"], { cwd: dir, encoding: "utf8" });
+
+  const stagedFail = runCliSync(dir, ["check-tools", "--staged", "--strict"]);
+  assert.equal(stagedFail.status, 1);
+  assert.ok(stagedFail.stdout.includes("[FAIL] .agents/skills/client-bridge/SKILL.md:"));
+
+  // Full check-tools also catches broken standalone skill
+  const fullFail = runCliSync(dir, ["check-tools"]);
+  assert.equal(fullFail.status, 1);
+  assert.ok(fullFail.stdout.includes("[FAIL] .agents/skills/client-bridge/SKILL.md:"));
+
+  // Fix frontmatter -> both --staged and full pass
+  fs.writeFileSync(
+    skillFile,
+    "---\nname: client-bridge\ndescription: Talk to live client debug bridge.\n---\n# client-bridge\n",
+    "utf8",
+  );
+  spawnSync("git", ["add", ".agents/skills/client-bridge/SKILL.md"], { cwd: dir, encoding: "utf8" });
+  assertOk(runCliSync(dir, ["check-tools", "--staged", "--strict"]));
+  assertOk(runCliSync(dir, ["check-tools"]));
 });

@@ -219,7 +219,7 @@ test("propose status joins Q# metadata, diff_stat, and detects dirty trees, merg
   fs.writeFileSync(path.join(s1.worktree, "src", "app.py"), "print('option 1')\n", "utf8");
   git(s1.worktree, ["add", "src/app.py"]);
   git(s1.worktree, ["commit", "--no-gpg-sign", "-m", "feat: option 1"]);
-  const q1 = await executeSimTool("queue", {
+  const q1 = await executeSimTool("record", {
     cwd: s1.worktree,
     name: "Cache eviction strategy",
     what: "Implemented option 1 in src/app.py",
@@ -339,7 +339,7 @@ test("end-to-end propose -> parallel queue -> select winner + falsified + dismis
   fs.writeFileSync(path.join(s1.worktree, "src", "app.py"), "print('winner-lru')\n", "utf8");
   git(s1.worktree, ["add", "src/app.py"]);
   git(s1.worktree, ["commit", "--no-gpg-sign", "-m", "fix: map-based LRU"]);
-  const q1 = await executeSimTool("queue", {
+  const q1 = await executeSimTool("record", {
     cwd: s1.worktree,
     name: "Bounded cache eviction bug",
     what: "Implemented Map insertion-order LRU in src/app.py",
@@ -348,11 +348,23 @@ test("end-to-end propose -> parallel queue -> select winner + falsified + dismis
   });
   assert.equal(Boolean(q1.isError), false, q1.text);
 
+  // Guard: workers inside an active proposal slot cannot bypass Selector with promote: true
+  const bypassRes = await executeSimTool("record", {
+    cwd: s1.worktree,
+    name: "Bypass attempt",
+    what: "Tried direct promote inside proposal slot",
+    observed: "Should fail",
+    verdict: "fixed",
+    promote: true,
+  });
+  assert.equal(bypassRes.isError, true);
+  assert.match(bypassRes.text, /active proposal batch B1/);
+
   // 3. Worker 2 implements instructive failing approach (to be recorded as falsified)
   fs.writeFileSync(path.join(s2.worktree, "src", "app.py"), "print('falsified-fifo')\n", "utf8");
   git(s2.worktree, ["add", "src/app.py"]);
   git(s2.worktree, ["commit", "--no-gpg-sign", "-m", "fix: fifo eviction"]);
-  const q2 = await executeSimTool("queue", {
+  const q2 = await executeSimTool("record", {
     cwd: s2.worktree,
     name: "Bounded cache eviction bug",
     what: "Implemented FIFO eviction in src/app.py",
@@ -365,7 +377,7 @@ test("end-to-end propose -> parallel queue -> select winner + falsified + dismis
   fs.writeFileSync(path.join(s3.worktree, "src", "app.py"), "print('dismissed-extra')\n", "utf8");
   git(s3.worktree, ["add", "src/app.py"]);
   git(s3.worktree, ["commit", "--no-gpg-sign", "-m", "fix: array scan LRU"]);
-  const q3 = await executeSimTool("queue", {
+  const q3 = await executeSimTool("record", {
     cwd: s3.worktree,
     name: "Bounded cache eviction bug",
     what: "Implemented linear-scan LRU array in src/app.py",
@@ -452,12 +464,12 @@ test("CLI sim select supports --winner and --falsified flags cleanly", (t) => {
   fs.writeFileSync(path.join(s1.worktree, "src", "app.py"), "print('cli-win')\n", "utf8");
   git(s1.worktree, ["add", "src/app.py"]);
   git(s1.worktree, ["commit", "--no-gpg-sign", "-m", "fix: cli winner"]);
-  assertOk(runCliSync(s1.worktree, ["queue", "--name", "CLI bug", "--what", "Fixed CLI bug cleanly"]));
+  assertOk(runCliSync(s1.worktree, ["record", "--name", "CLI bug", "--what", "Fixed CLI bug cleanly"]));
 
   fs.writeFileSync(path.join(s2.worktree, "src", "app.py"), "print('cli-fail')\n", "utf8");
   git(s2.worktree, ["add", "src/app.py"]);
   git(s2.worktree, ["commit", "--no-gpg-sign", "-m", "fix: cli fail"]);
-  assertOk(runCliSync(s2.worktree, ["queue", "--name", "CLI bug", "--what", "Alternative broken patch"]));
+  assertOk(runCliSync(s2.worktree, ["record", "--name", "CLI bug", "--what", "Alternative broken patch"]));
 
   const selCli = assertOk(
     runCliSync(repo, [
@@ -552,7 +564,7 @@ test("propose auto-repairs .git/info/exclude in tracked repos, runs full lifecyc
   fs.writeFileSync(path.join(b1.slots[0].worktree, "src", "app.py"), "print('disk-backed-win')\n", "utf8");
   git(b1.slots[0].worktree, ["add", "src/app.py"]);
   git(b1.slots[0].worktree, ["commit", "--no-gpg-sign", "-m", "feat: disk-backed winner"]);
-  const q1 = await executeSimTool("queue", {
+  const q1 = await executeSimTool("record", {
     cwd: b1.slots[0].worktree,
     name: "Disk-backed worktree test",
     what: "Updated src/app.py inside .sim/worktrees/large-builds",
@@ -755,7 +767,7 @@ test("select forces reverted=true on falsified losers, rejects falsified winner,
   assert.equal(
     Boolean(
       (
-        await executeSimTool("queue", {
+        await executeSimTool("record", {
           cwd: s1.worktree,
           name: "Select polarity check",
           what: "Winner queued with reverted: true",
@@ -772,7 +784,7 @@ test("select forces reverted=true on falsified losers, rejects falsified winner,
   assert.equal(
     Boolean(
       (
-        await executeSimTool("queue", {
+        await executeSimTool("record", {
           cwd: s2.worktree,
           name: "Select polarity check",
           what: "Loser queued with reverted: false",

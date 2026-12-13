@@ -2,21 +2,33 @@ import { executeInit } from "../app/init.js";
 import { executeArchive, executeConsolidate } from "../app/ledger-ops.js";
 import { executeProposePrepare, executeProposeStatus, executeSelect, } from "../app/propose.js";
 import { executeCheckTools, executeFind, executeSummary } from "../app/query.js";
-import { executeDismissSkill, executePromoteAccept, executePromoteContinue, executePromoteDismiss, executePromoteSkills, executeQueue, } from "../app/queue-promote.js";
+import { executeDismissSkill, executePromoteAccept, executePromoteContinue, executePromoteDismiss, executePromoteSkills, executeQueue, executeRecordOneStep, } from "../app/queue-promote.js";
 import { CONFIG_FILE, resolveSimRoots, SIM_DIR, TOOL_GATE_MODES, VCS_MODES, } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { isPlainObject } from "../core/utils.js";
 import { ON_PUSHED_MODES } from "../git/types.js";
 import { LEDGER_FILE } from "../ledger/store.js";
 import { isVerdict, VERDICTS } from "../ledger/types.js";
+import { isQueueId } from "../queue.js";
 import { buildUsageEvent, extractErrorInfo, isUsageToolName, recordUsageEvent, } from "../usage/store.js";
 import { optBool, optInt, optNonEmptyString, optString, optStringArray, rejectUnknownKeys, reqString, requireProjectRoots, resolveStartCwd, } from "./args.js";
 import { SIM_TOOL_NAMES, TOOL_BY_NAME } from "./schemas.js";
 const MCP_PROMOTE_STYLE = {
     observedLabel: "'observed'",
     verdictLabel: "'verdict'",
-    rerunPromoteHint: (id) => `\`promote\` for ${id} without \`continue: true\``,
+    rerunPromoteHint: (id) => `\`record\` for ${id} without \`continue: true\``,
 };
+const NEW_ATTEMPT_ONLY_KEYS = [
+    "what",
+    "predicted",
+    "files",
+    "evidence",
+    "commits",
+    "timestamp",
+    "base_commit",
+    "tip_commit",
+    "backfill",
+];
 function extractPromoteOverrides(rawArgs) {
     const overridePid = optNonEmptyString(rawArgs, "problem_id");
     const overrideName = optNonEmptyString(rawArgs, "name");
@@ -148,11 +160,78 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 usageMeta.shown_ids = res.shownIds;
                 return emitSuccess("summary", roots, { text: res.text.trimEnd() });
             }
-            case "queue": {
+            case "record": {
                 const roots = requireProjectRoots(cwd);
                 usageRoots = roots;
                 const { simRoot, worktreeRoot } = roots;
-                const pid = optNonEmptyString(rawArgs, "id");
+                const rawId = optNonEmptyString(rawArgs, "id");
+                const promote = optBool(rawArgs, "promote") ?? false;
+                const dismiss = optBool(rawArgs, "dismiss") ?? false;
+                const continueOp = optBool(rawArgs, "continue") ?? false;
+                const onPushedRaw = optString(rawArgs, "on_pushed");
+                if (onPushedRaw !== undefined && !ON_PUSHED_MODES.includes(onPushedRaw)) {
+                    throw new SimError(`on_pushed must be one of ${ON_PUSHED_MODES.join(", ")}`);
+                }
+                const onPushed = onPushedRaw;
+                if (promote && dismiss) {
+                    throw new SimError("cannot combine 'promote: true' with 'dismiss: true'");
+                }
+                if (continueOp && onPushed !== undefined) {
+                    throw new SimError("cannot combine 'continue: true' with 'on_pushed'");
+                }
+                if (rawId !== undefined && isQueueId(rawId)) {
+                    for (const key of NEW_ATTEMPT_ONLY_KEYS) {
+                        if (rawArgs[key] !== undefined) {
+                            throw new SimError(`cannot pass '${key}' when targeting queued entry ${rawId}`);
+                        }
+                    }
+                    if (!promote && !dismiss && !continueOp) {
+                        throw new SimError(`pass 'promote: true', 'dismiss: true', or 'continue: true' when targeting queued entry ${rawId}`);
+                    }
+                    const explicitOverrides = extractPromoteOverrides(rawArgs);
+                    const res = continueOp
+                        ? await executePromoteContinue({
+                            simRoot,
+                            callingWorktreeRoot: worktreeRoot,
+                            qid: rawId,
+                            dismiss,
+                            overrides: explicitOverrides,
+                            style: MCP_PROMOTE_STYLE,
+                        })
+                        : dismiss
+                            ? await executePromoteDismiss({ simRoot, callingWorktreeRoot: worktreeRoot, qid: rawId, onPushed })
+                            : await executePromoteAccept({
+                                simRoot,
+                                callingWorktreeRoot: worktreeRoot,
+                                qid: rawId,
+                                onPushed,
+                                overrides: explicitOverrides,
+                                style: MCP_PROMOTE_STYLE,
+                            });
+                    usageMeta.outcome = res.dismissed ? "dismissed" : "accepted";
+                    if (res.logResult) {
+                        usageMeta.problem_ids = [res.logResult.problem.id];
+                    }
+                    const lines = [
+                        res.summaryLine,
+                        ...res.gitNotes.map((n) => `  git: ${n}`),
+                        ...res.warnings.map((w) => `warning: ${w}`),
+                    ];
+                    return emitSuccess("record", roots, { text: lines.join("\n") });
+                }
+                if (dismiss) {
+                    throw new SimError("'dismiss: true' requires a queued 'id' (Q#)");
+                }
+                if (continueOp) {
+                    throw new SimError("'continue: true' requires a queued 'id' (Q#)");
+                }
+                if (rawArgs.problem_id !== undefined) {
+                    throw new SimError("'problem_id' is only valid when reviewing a queued 'id' (Q#); pass 'id: \"P#\"' directly");
+                }
+                if (!promote && onPushed !== undefined) {
+                    throw new SimError("'on_pushed' requires 'promote: true' or 'dismiss: true'");
+                }
+                const pid = rawId;
                 const name = optNonEmptyString(rawArgs, "name");
                 const what = reqString(rawArgs, "what");
                 const predicted = optString(rawArgs, "predicted");
@@ -171,6 +250,39 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const tipCommit = optString(rawArgs, "tip_commit");
                 const backfill = optBool(rawArgs, "backfill") ?? false;
                 usageMeta.backfill = backfill;
+                if (promote) {
+                    const res = await executeRecordOneStep({
+                        simRoot,
+                        worktreeRoot,
+                        pid,
+                        name,
+                        what,
+                        predicted,
+                        observed,
+                        verdict,
+                        reverted,
+                        files,
+                        evidence,
+                        commits,
+                        tags,
+                        timestamp,
+                        baseCommit,
+                        tipCommit,
+                        backfill,
+                        onPushed,
+                        style: MCP_PROMOTE_STYLE,
+                    });
+                    if (res.logResult) {
+                        usageMeta.problem_ids = [res.logResult.problem.id];
+                    }
+                    usageMeta.outcome = "recorded";
+                    const lines = [
+                        res.summaryLine,
+                        ...res.gitNotes.map((n) => `  git: ${n}`),
+                        ...res.warnings.map((w) => `warning: ${w}`),
+                    ];
+                    return emitSuccess("record", roots, { text: lines.join("\n") });
+                }
                 const res = await executeQueue({
                     simRoot,
                     worktreeRoot,
@@ -195,81 +307,7 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 }
                 usageMeta.outcome = "queued";
                 const lines = [res.summaryLine, ...res.warnings.map((w) => `warning: ${w}`)];
-                return emitSuccess("queue", roots, { text: lines.join("\n") });
-            }
-            case "promote": {
-                const roots = requireProjectRoots(cwd);
-                usageRoots = roots;
-                const { simRoot, worktreeRoot } = roots;
-                const qid = optNonEmptyString(rawArgs, "id");
-                const skillsAll = optBool(rawArgs, "skills") ?? false;
-                const skill = optNonEmptyString(rawArgs, "skill");
-                const dismiss = optBool(rawArgs, "dismiss") ?? false;
-                const continueOp = optBool(rawArgs, "continue") ?? false;
-                const onPushedRaw = optString(rawArgs, "on_pushed");
-                if (onPushedRaw !== undefined && !ON_PUSHED_MODES.includes(onPushedRaw)) {
-                    throw new SimError(`on_pushed must be one of ${ON_PUSHED_MODES.join(", ")}`);
-                }
-                const onPushed = onPushedRaw;
-                const hasQueueTarget = qid !== undefined;
-                const hasSkillTarget = skillsAll || skill !== undefined;
-                if (!hasQueueTarget && !hasSkillTarget) {
-                    throw new SimError("pass 'id' (Q#), 'skills: true', or 'skill' (<name>) to promote or dismiss");
-                }
-                if (hasQueueTarget && hasSkillTarget) {
-                    throw new SimError("cannot combine queue 'id' with 'skills'/'skill' in one promote call");
-                }
-                if (skillsAll && skill !== undefined) {
-                    throw new SimError("pass either 'skills: true' or 'skill', not both");
-                }
-                if (continueOp && hasSkillTarget) {
-                    throw new SimError("cannot combine 'continue: true' with 'skills'/'skill'");
-                }
-                if (continueOp && onPushed !== undefined) {
-                    throw new SimError("cannot combine 'continue: true' with 'on_pushed'");
-                }
-                if (hasQueueTarget) {
-                    const explicitOverrides = extractPromoteOverrides(rawArgs);
-                    const res = continueOp
-                        ? await executePromoteContinue({
-                            simRoot,
-                            qid,
-                            dismiss,
-                            overrides: explicitOverrides,
-                            style: MCP_PROMOTE_STYLE,
-                        })
-                        : dismiss
-                            ? await executePromoteDismiss({ simRoot, qid, onPushed })
-                            : await executePromoteAccept({
-                                simRoot,
-                                qid,
-                                onPushed,
-                                overrides: explicitOverrides,
-                                style: MCP_PROMOTE_STYLE,
-                            });
-                    usageMeta.outcome = res.dismissed ? "dismissed" : "accepted";
-                    if (res.logResult) {
-                        usageMeta.problem_ids = [res.logResult.problem.id];
-                    }
-                    const lines = [
-                        res.summaryLine,
-                        ...res.gitNotes.map((n) => `  git: ${n}`),
-                        ...res.warnings.map((w) => `warning: ${w}`),
-                    ];
-                    return emitSuccess("promote", roots, { text: lines.join("\n") });
-                }
-                if (dismiss) {
-                    if (!skill) {
-                        throw new SimError("pass 'skill' (<name>) with dismiss=true (cannot bulk-dismiss with skills=true)");
-                    }
-                    const res = await executeDismissSkill({ simRoot, worktreeRoot, skill });
-                    usageMeta.outcome = "skill_dismissed";
-                    return emitSuccess("promote", roots, { text: res.summaryLine });
-                }
-                const strict = optBool(rawArgs, "strict") ?? false;
-                const res = await executePromoteSkills({ simRoot, worktreeRoot, skill, strict });
-                usageMeta.outcome = res.failed ? "skills_failed" : "skills_promoted";
-                return emitSuccess("promote", roots, { text: res.text, isError: res.failed }, res.failed ? "CheckToolsFailed" : undefined, res.failed ? res.text : undefined);
+                return emitSuccess("record", roots, { text: lines.join("\n") });
             }
             case "propose": {
                 const roots = requireProjectRoots(cwd);
@@ -428,7 +466,29 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const roots = requireProjectRoots(cwd);
                 usageRoots = roots;
                 const { simRoot, worktreeRoot } = roots;
+                const promote = optBool(rawArgs, "promote") ?? false;
+                const dismiss = optBool(rawArgs, "dismiss") ?? false;
+                const skill = optNonEmptyString(rawArgs, "skill");
                 const strict = optBool(rawArgs, "strict") ?? false;
+                if (promote && dismiss) {
+                    throw new SimError("cannot combine 'promote: true' with 'dismiss: true'");
+                }
+                if (dismiss && !skill) {
+                    throw new SimError("pass 'skill' (<name>) with 'dismiss: true'");
+                }
+                if (skill !== undefined && !promote && !dismiss) {
+                    throw new SimError("'skill' requires 'promote: true' or 'dismiss: true'");
+                }
+                if (dismiss) {
+                    const res = await executeDismissSkill({ simRoot, worktreeRoot, skill: skill });
+                    usageMeta.outcome = "skill_dismissed";
+                    return emitSuccess("check_tools", roots, { text: res.summaryLine });
+                }
+                if (promote) {
+                    const res = await executePromoteSkills({ simRoot, worktreeRoot, skill, strict });
+                    usageMeta.outcome = res.failed ? "skills_failed" : "skills_promoted";
+                    return emitSuccess("check_tools", roots, { text: res.text, isError: res.failed }, res.failed ? "CheckToolsFailed" : undefined, res.failed ? res.text : undefined);
+                }
                 const res = executeCheckTools({ simRoot, worktreeRoot, staged: false, strict });
                 usageMeta.outcome = res.failed ? "failed" : "ok";
                 return emitSuccess("check_tools", roots, { text: res.text, isError: res.failed }, res.failed ? "CheckToolsFailed" : undefined, res.failed ? res.text : undefined);

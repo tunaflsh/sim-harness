@@ -450,7 +450,7 @@ export function renderQueueShow(item: QueueItem): string {
   }
   if (item.pending_git_op) {
     lines.push(
-      `pending_git_op: ${item.pending_git_op.kind} — resolve conflicts, run git add, then promote ${item.id} --continue`,
+      `pending_git_op: ${item.pending_git_op.kind} — resolve conflicts, run git add, then record ${item.id} --continue`,
     );
   }
   lines.push(`what: ${item.what}`);

@@ -8,3 +8,9 @@ export class PromoteConflictError extends SimError {
         this.pendingGitOp = pendingGitOp;
     }
 }
+export class OnPushedGuardError extends SimError {
+    constructor(message) {
+        super(message);
+        this.name = "OnPushedGuardError";
+    }
+}

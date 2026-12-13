@@ -48,15 +48,15 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
     }
   };
 
-  // 1. sim queue + sim promote (create + update)
+  // 1. sim record stage + promote (create + update)
   const q1 = assertOk(runCliSync(p, queueArgs({ name: "Cache invalidation bug", i: 1 })));
-  assertAgentsUntouched("sim queue (create P1)", q1.stdout);
-  const p1 = assertOk(runCliSync(p, ["promote", "Q1"]));
-  assertAgentsUntouched("sim promote (create P1)", p1.stdout);
+  assertAgentsUntouched("sim record stage (create P1)", q1.stdout);
+  const p1 = assertOk(runCliSync(p, ["record", "Q1", "--promote"]));
+  assertAgentsUntouched("sim record promote (create P1)", p1.stdout);
   const q2 = assertOk(runCliSync(p, queueArgs({ pid: "P1", verdict: "partial", i: 2 })));
-  assertAgentsUntouched("sim queue (update P1)", q2.stdout);
-  const p2 = assertOk(runCliSync(p, ["promote", "Q1"]));
-  assertAgentsUntouched("sim promote (update P1)", p2.stdout);
+  assertAgentsUntouched("sim record stage (update P1)", q2.stdout);
+  const p2 = assertOk(runCliSync(p, ["record", "Q1", "--promote"]));
+  assertAgentsUntouched("sim record promote (update P1)", p2.stdout);
 
   // 2. sim archive / sim archive --unarchive
   const arch = assertOk(runCliSync(p, ["archive", "P1"]));
@@ -297,12 +297,12 @@ test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -
   assert.ok(assertOk(runCliSync(p, ["find", "--id", "P1"])).stdout.startsWith("P1 [archived]"));
 
   assertOk(runCliSync(p, queueArgs({ pid: "P1", verdict: "regressed", i: 99 })));
-  const blocked = runCliSync(p, ["promote", "Q1"]);
+  const blocked = runCliSync(p, ["record", "Q1", "--promote"]);
   assert.equal(blocked.status, 2);
   assert.match(blocked.stderr, /P1 is archived.*unarchive/);
 
   assertOk(runCliSync(p, ["archive", "P1", "--unarchive"]));
-  const unarchivedPromo = assertOk(runCliSync(p, ["promote", "Q1"]));
+  const unarchivedPromo = assertOk(runCliSync(p, ["record", "Q1", "--promote"]));
   assert.ok(unarchivedPromo.stdout.includes("Promoted Q1 -> Updated P1: attempt 3 regressed"));
   assert.ok(summaryOf(p).includes("**P1**"));
 
@@ -350,10 +350,10 @@ test("consolidate, lineage pointers, repeatable list flags, and subdirectory dis
 
   // Promoting against archived source P2 fails with pointer to P3; promoting against P3 succeeds
   assertOk(runCliSync(p, queueArgs({ pid: "P2", verdict: "fixed", i: 3 })));
-  const blockedP2 = runCliSync(p, ["promote", "Q1"]);
+  const blockedP2 = runCliSync(p, ["record", "Q1", "--promote"]);
   assert.equal(blockedP2.status, 2);
   assert.match(blockedP2.stderr, /P2 is archived \(superseded by P3\)/);
-  assertOk(runCliSync(p, ["promote", "Q1", "--dismiss"]));
+  assertOk(runCliSync(p, ["record", "Q1", "--dismiss"]));
 
   const onP3 = recordAttempt(p, { pid: "P3", verdict: "fixed", i: 3 });
   assert.ok(onP3.stdout.includes("Promoted Q1 -> Updated P3: attempt 3 fixed"));

@@ -88,7 +88,7 @@ test("root package.json has zero runtime deps, sim bin, mcp_config.json in files
   const ruleText = fs.readFileSync(rulePath, "utf8");
   assert.match(ruleText, /trigger:\s*model_decision/);
   assert.ok(ruleText.includes("internal coordinators"));
-  assert.ok(ruleText.includes("`promote`, `archive`, or `consolidate`"));
+  assert.ok(ruleText.includes("`archive`") && ruleText.includes("`consolidate`"));
   assert.ok(ruleText.includes("<skills_dir>/"));
   assert.ok(ruleText.includes("`include_queue: true`"));
   assert.ok(ruleText.includes("`EnableMCPTools: true`"));
@@ -164,7 +164,7 @@ test("skills/sim/SKILL.md validates and stays focused on /sim onboarding", () =>
       body.includes("**Apply:**") &&
       body.includes("**Verify:**"),
   );
-  assert.ok(body.includes("`queue`") && body.includes("`timestamp`") && body.includes("`consolidate`") && body.includes("`archive`"));
+  assert.ok(body.includes("`record`") && body.includes("`timestamp`") && body.includes("`consolidate`") && body.includes("`archive`"));
   assert.ok(
     body.includes(".sim/skill-drafts/<name>.md") &&
       body.includes("`tool_rule`") &&
@@ -173,8 +173,8 @@ test("skills/sim/SKILL.md validates and stays focused on /sim onboarding", () =>
       body.includes("slim hub") &&
       body.includes("focused standalone capability skills") &&
       body.includes("no 1:1 script requirement") &&
-      body.includes("`promote`") &&
-      body.includes("`skills: true`") &&
+      body.includes("`check_tools`") &&
+      body.includes("`promote: true`") &&
       body.includes("`include_queue: true`") &&
       body.includes("`install_git_hook: true`"),
   );
@@ -193,7 +193,7 @@ test("skills/sim-propose/SKILL.md validates and stays harness-agnostic", () => {
   const body = fs.readFileSync(skillPath, "utf8");
   assert.ok(body.includes("# /sim-propose"));
   assert.ok(body.includes("`propose`") && body.includes("`select`") && body.includes("`goal`"));
-  assert.ok(body.includes("`/sim-select`") && body.includes("`queue`") && body.includes("`promote`"));
+  assert.ok(body.includes("`/sim-select`") && body.includes("`record`"));
   assert.ok(body.includes("node_modules"));
 
   for (const harnessLeak of ["define_subagent", "/teamwork", "/boost", "EnableMCPTools", "sim_propose", "Antigravity", "Claude"]) {
@@ -241,7 +241,7 @@ function assertBooleanAdditionalProperties(node: unknown, schemaPath: string): v
   }
 }
 
-test("Cordis/DSH apply() registers SkillProvider (3 skills) and 10 native sim_* tools without shadowing /sim", async (t) => {
+test("Cordis/DSH apply() registers SkillProvider (3 skills) and 9 native sim_* tools without shadowing /sim", async (t) => {
   assert.equal(pluginName, "sim-harness");
   assert.deepEqual([...inject], ["skills", "tools"]);
   assert.equal(BUNDLED_SKILL_RANK, 600);
@@ -285,7 +285,7 @@ test("Cordis/DSH apply() registers SkillProvider (3 skills) and 10 native sim_* 
   } as Parameters<typeof apply>[0]);
 
   assert.equal(registeredProviders.length, 1);
-  assert.equal(registeredTools.length, 10);
+  assert.equal(registeredTools.length, 9);
   // Never register on ctx.commands so `/sim` always invokes the `/sim` skill.
   assert.equal(registeredCommands.length, 0);
 
@@ -320,8 +320,7 @@ test("Cordis/DSH apply() registers SkillProvider (3 skills) and 10 native sim_* 
       "sim_summary",
       "sim_find",
       "sim_check_tools",
-      "sim_queue",
-      "sim_promote",
+      "sim_record",
       "sim_propose",
       "sim_select",
       "sim_archive",
@@ -339,19 +338,17 @@ test("Cordis/DSH apply() registers SkillProvider (3 skills) and 10 native sim_* 
     assertBooleanAdditionalProperties(tool.parameters, `${tool.name}.parameters`);
     assert.equal(tool.isConcurrencySafe({}), readOnlyNames.has(tool.name), `${tool.name} concurrency safety mismatch`);
   }
-  const dshCheckToolsDesc = byName.get("sim_check_tools")!.description;
-  assert.ok(
-    dshCheckToolsDesc.includes("1:1 tools_dir") &&
-      dshCheckToolsDesc.includes("slim hub skill") &&
-      dshCheckToolsDesc.includes("split capability skills"),
-    `sim_check_tools description should explain hub + split capability skills: ${dshCheckToolsDesc}`,
-  );
+  const dshCheckTools = byName.get("sim_check_tools")!;
+  assert.equal(dshCheckTools.isConcurrencySafe({}), true);
+  assert.equal(dshCheckTools.isConcurrencySafe({ strict: true }), true);
+  assert.equal(dshCheckTools.isConcurrencySafe({ promote: true }), false);
+  assert.equal(dshCheckTools.isConcurrencySafe({ dismiss: true, skill: "foo" }), false);
 
   // Exercise registered DSH `sim_*` tools inheriting cwd from workingDirectory.get(exec.agent.session)
   const initOut = await byName.get("sim_init")!.execute({}, { agent: { session: fakeSession } });
   assert.ok(initOut.includes("Initialized sim-harness"), initOut);
 
-  const queueOut = await byName.get("sim_queue")!.execute(
+  const queueOut = await byName.get("sim_record")!.execute(
     {
       name: "DSH tool bug",
       what: "Tested via DSH ctx.tools",
@@ -362,8 +359,23 @@ test("Cordis/DSH apply() registers SkillProvider (3 skills) and 10 native sim_* 
   );
   assert.ok(queueOut.includes("Queued Q1"));
 
-  const promoOut = await byName.get("sim_promote")!.execute({ id: "Q1" }, { agent: { session: fakeSession } });
+  const promoOut = await byName.get("sim_record")!.execute(
+    { id: "Q1", promote: true },
+    { agent: { session: fakeSession } },
+  );
   assert.ok(promoOut.includes("Promoted Q1 -> Created P1: attempt 1 falsified (reverted)"));
+
+  const oneStepOut = await byName.get("sim_record")!.execute(
+    {
+      id: "P1",
+      what: "Fixed directly via 1-step record",
+      observed: "Tests pass",
+      verdict: "fixed",
+      promote: true,
+    },
+    { agent: { session: fakeSession } },
+  );
+  assert.ok(oneStepOut.includes("Recorded -> Updated P1: attempt 2 fixed"));
 
   const summaryOut = await byName.get("sim_summary")!.execute({}, { agent: { session: fakeSession } });
   assert.ok(summaryOut.includes("DSH tool bug"));

@@ -50,6 +50,7 @@ export {
 export { resolveQueueCommits, resolveQueueGitProvenance } from "./git/provenance.js";
 export {
   ON_PUSHED_MODES,
+  OnPushedGuardError,
   PromoteConflictError,
   type ContinuePromoteGitOptions,
   type ContinuePromoteGitResult,
@@ -196,13 +197,16 @@ export {
   type CheckToolsOptions,
   type DraftStatus,
   type PromotedSkill,
+  type SkillStatus,
   type StandaloneDraftStatus,
   type ToolReportDict,
   type ToolStatus,
 } from "./tool-gate/types.js";
 export { parseFrontmatter, validateSkill } from "./tool-gate/frontmatter.js";
 export {
+  discoverSkills,
   discoverTools,
+  getStagedSkillStems,
   getStagedToolEntries,
   IGNORED_NAMES,
   IGNORED_SUFFIXES,

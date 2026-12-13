@@ -12,6 +12,7 @@ export const USAGE_TOOL_NAMES = [
   "summary",
   "find",
   "check_tools",
+  "record",
   "queue",
   "promote",
   "propose",

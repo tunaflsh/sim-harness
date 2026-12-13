@@ -5,15 +5,14 @@ Usage: sim [-C DIR] <command> [options]
 
 Commands:
   init         Create or reconfigure .sim/, sync instruction files, optionally install hook
-  queue        Queue a candidate Q# problem entry for coordinator review or delayed feedback
-  promote      Accept or dismiss queued Q# entries and finalized .sim/skill-drafts/*.md
+  record       Stage Q# in .sim/queue.json, promote directly (--promote), or review <Q#>
   propose      Prepare isolated linked-worktree proposal batches or inspect batch status
   select       Pick one winning Q# candidate or dismiss all and clean up the batch
   archive      Archive an obsolete problem out of default briefings (--unarchive to restore)
   consolidate  Non-destructively generalize or re-scope problems into a new entry
   summary      Print the SIM briefing of accepted problems (--include-queue for coordinator)
   find         Search accepted problems, or pass --id P#|Q# for full details
-  check-tools  Read-only check for tools_dir coverage and pending .sim/skill-drafts/*.md
+  check-tools  Validate tools_dir/skills coverage, or accept/dismiss .sim/skill-drafts/*.md
   stats        Inspect local SIM usage metrics and per-problem ledger relevance
 
 Global options:
@@ -36,18 +35,16 @@ export const SUB_HELP = {
   -i, --interactive           Interactive setup prompts (requires a TTY)
   --force                     Reset config to defaults plus passed flags; keeps ledger
 `,
-    queue: `Usage: sim queue (--id P# | --name "...") --what "..." [--predicted "..."]
-                 [--observed "..."] [--verdict falsified|partial|fixed|regressed]
-                 [--reverted | --no-reverted] [--files ...] [--evidence ...]
-                 [--commits ...] [--tags ...]
-                 [--backfill | --base-commit REV --tip-commit REV]
-                 [--timestamp ISO]
-`,
-    promote: `Usage: sim promote <Q#> [--dismiss] [--continue] [--on-pushed revert|rewrite]
-                   [--observed "..."] [--verdict V] [--problem-id P# | --name "..."]
-                   [--reverted | --no-reverted] [--tags ...]
-       sim promote --skills [--strict] [--json]
-       sim promote --skill <name> [--dismiss] [--strict] [--json]
+    record: `Usage: sim record (--id P# | --name "...") --what "..." [--predicted "..."]
+                  [--observed "..."] [--verdict falsified|partial|fixed|regressed]
+                  [--reverted | --no-reverted] [--files ...] [--evidence ...]
+                  [--commits ...] [--tags ...]
+                  [--backfill | --base-commit REV --tip-commit REV]
+                  [--timestamp ISO] [--promote] [--on-pushed revert|rewrite]
+       sim record <Q#> (--promote | --dismiss | --continue)
+                  [--on-pushed revert|rewrite] [--observed "..."] [--verdict V]
+                  [--problem-id P# | --name "..."] [--reverted | --no-reverted]
+                  [--tags ...]
 `,
     propose: `Usage: sim propose --goal TEXT [--count N]
                    [--eval-cmd CMD] [--baseline TEXT] [--setup-cmd CMD] [--json]
@@ -70,6 +67,8 @@ export const SUB_HELP = {
        sim find --id <P#|Q#> [--id ...] [--json]
 `,
     "check-tools": `Usage: sim check-tools [--staged] [--strict] [--json]
+       sim check-tools --promote [--skill <name>] [--strict] [--json]
+       sim check-tools --dismiss --skill <name> [--json]
 `,
     stats: `Usage: sim stats [--days N] [--include-archived] [--json]
        sim stats --reset [--json]

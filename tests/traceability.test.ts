@@ -248,7 +248,7 @@ test("queue backfill commits validation, soft warning in Git repos, and non-Git 
   const c2 = commitFile(repo, "src/old_parser.ts", "export const v = 2;\n", "fix: handle leap second");
 
   // 1. Backfill inside Git repo with short SHA + duplicate + HEAD resolves to canonical full SHAs without warning
-  const qGood = await executeSimTool("queue", {
+  const qGood = await executeSimTool("record", {
     cwd: repo,
     name: "Clock skew loop",
     what: "Clamped negative clock skew",
@@ -260,14 +260,14 @@ test("queue backfill commits validation, soft warning in Git repos, and non-Git 
   });
   assert.equal(Boolean(qGood.isError), false, qGood.text);
   assert.equal(qGood.text.includes("warning:"), false, qGood.text);
-  const pGood = await executeSimTool("promote", { cwd: repo, id: "Q1" });
+  const pGood = await executeSimTool("record", { cwd: repo, id: "Q1", promote: true });
   assert.equal(Boolean(pGood.isError), false, pGood.text);
 
   const led1 = loadLedger(repo);
   assert.deepEqual(led1.problems[0].attempts[0].commits, [c1, c2]);
 
   // 2. Invalid commit ref inside Git repo fails cleanly
-  const qBad = await executeSimTool("queue", {
+  const qBad = await executeSimTool("record", {
     cwd: repo,
     name: "Bad ref",
     what: "Invalid commit",
@@ -280,7 +280,7 @@ test("queue backfill commits validation, soft warning in Git repos, and non-Git 
   assert.match(qBad.text, /invalid commits/i);
 
   // 3. Backfill omitting both commits and evidence inside Git repo emits a soft non-fatal warning
-  const qWarn = await executeSimTool("queue", {
+  const qWarn = await executeSimTool("record", {
     cwd: repo,
     name: "Historical without refs",
     what: "Noted old outage",
@@ -291,10 +291,10 @@ test("queue backfill commits validation, soft warning in Git repos, and non-Git 
   assert.equal(Boolean(qWarn.isError), false, qWarn.text);
   assert.ok(qWarn.text.includes("Queued Q1"), qWarn.text);
   assert.ok(qWarn.text.includes("warning: backfill entry inside a Git repo omits both 'commits' and 'evidence'"), qWarn.text);
-  assert.equal(Boolean((await executeSimTool("promote", { cwd: repo, id: "Q1", dismiss: true })).isError), false);
+  assert.equal(Boolean((await executeSimTool("record", { cwd: repo, id: "Q1", dismiss: true })).isError), false);
 
   // 4. Backfill with evidence (no commits) emits no warning
-  const qEv = await executeSimTool("queue", {
+  const qEv = await executeSimTool("record", {
     cwd: repo,
     name: "Benchmark evidence only",
     what: "Captured flamegraph",
@@ -305,12 +305,12 @@ test("queue backfill commits validation, soft warning in Git repos, and non-Git 
   });
   assert.equal(Boolean(qEv.isError), false, qEv.text);
   assert.equal(qEv.text.includes("warning:"), false, qEv.text);
-  assert.equal(Boolean((await executeSimTool("promote", { cwd: repo, id: "Q1", dismiss: true })).isError), false);
+  assert.equal(Boolean((await executeSimTool("record", { cwd: repo, id: "Q1", dismiss: true })).isError), false);
 
   // 5. CLI --commits flag works (comma-separated and space-separated)
   const cliQ = assertOk(
     runCliSync(repo, [
-      "queue",
+      "record",
       "--id",
       "P1",
       "--what",
@@ -326,7 +326,7 @@ test("queue backfill commits validation, soft warning in Git repos, and non-Git 
   );
   assert.ok(cliQ.stdout.includes("Queued Q1"), cliQ.stdout);
   assert.equal(cliQ.stderr.includes("warning:"), false, cliQ.stderr);
-  assertOk(runCliSync(repo, ["promote", "Q1"]));
+  assertOk(runCliSync(repo, ["record", "Q1", "--promote"]));
   const led2 = loadLedger(repo);
   assert.deepEqual(led2.problems[0].attempts[1].commits, [c2, c1]);
 
@@ -336,20 +336,20 @@ test("queue backfill commits validation, soft warning in Git repos, and non-Git 
   copyToyProject(nonGit, false);
   assert.equal(Boolean((await executeSimTool("init", { cwd: nonGit })).isError), false);
 
-  const ngWarnCheck = await executeSimTool("queue", {
+  const ngWarnCheck = await executeSimTool("record", {
     cwd: nonGit,
     name: "Non-git backfill",
     what: "No git repo here",
     observed: "Recorded",
     verdict: "fixed",
     backfill: true,
+    promote: true,
   });
   assert.equal(Boolean(ngWarnCheck.isError), false, ngWarnCheck.text);
   assert.equal(ngWarnCheck.text.includes("warning:"), false, ngWarnCheck.text);
-  assert.equal(Boolean((await executeSimTool("promote", { cwd: nonGit, id: "Q1" })).isError), false);
 
   const hexSha = "abcdef0123456789abcdef0123456789abcdef01";
-  const ngCommit = await executeSimTool("queue", {
+  const ngCommit = await executeSimTool("record", {
     cwd: nonGit,
     name: "Non-git with hex SHA",
     what: "External commit reference",
@@ -357,19 +357,19 @@ test("queue backfill commits validation, soft warning in Git repos, and non-Git 
     verdict: "fixed",
     backfill: true,
     commits: [hexSha],
+    promote: true,
   });
   assert.equal(Boolean(ngCommit.isError), false, ngCommit.text);
-  assert.equal(Boolean((await executeSimTool("promote", { cwd: nonGit, id: "Q1" })).isError), false);
 
   const ngFind = executeFind({ simRoot: nonGit, ids: ["P2"] });
   assert.ok(ngFind.text.includes(`     commits: ${hexSha}\n`), ngFind.text);
 
-  // DSH sim_queue exposes commits in schema and accepts it cleanly
+  // DSH sim_record exposes commits in schema and accepts it cleanly
   const dshTools = createDshSimTools();
-  const simQueue = dshTools.find((tool) => tool.name === "sim_queue");
-  assert.ok(simQueue);
-  assert.deepEqual(simQueue.parameters.properties?.commits?.type, "array");
-  assert.equal(simQueue.parameters.properties?.commits?.items?.type, "string");
+  const simRecord = dshTools.find((tool) => tool.name === "sim_record");
+  assert.ok(simRecord);
+  assert.deepEqual(simRecord.parameters.properties?.commits?.type, "array");
+  assert.equal(simRecord.parameters.properties?.commits?.items?.type, "string");
 });
 
 test("live promote auto-captures landed primary commit SHAs (direct, linked cherry-pick, --continue) and omits dropped reverts", async (t) => {
@@ -388,17 +388,16 @@ test("live promote auto-captures landed primary commit SHAs (direct, linked cher
   gitOk(primary, ["add", "."]);
   gitOk(primary, ["commit", "-q", "-m", "init with tracked sim"]);
 
-  // 1. Direct primary commit -> non-reverted promote captures exact primary SHA (not the ledger auto-commit)
+  // 1. Direct primary commit -> non-reverted 1-step record captures exact primary SHA (not the ledger auto-commit)
   const directSha = commitFile(primary, "src/core.ts", "export const ok = true;\n", "fix: guard null pointer");
-  const q1 = await executeSimTool("queue", {
+  const p1 = await executeSimTool("record", {
     cwd: primary,
     name: "Null pointer crash",
     what: "Added null guard",
     observed: "Crash fixed",
     verdict: "fixed",
+    promote: true,
   });
-  assert.equal(Boolean(q1.isError), false, q1.text);
-  const p1 = await executeSimTool("promote", { cwd: primary, id: "Q1" });
   assert.equal(Boolean(p1.isError), false, p1.text);
 
   const ledgerAfterDirect = loadLedger(primary);
@@ -408,7 +407,7 @@ test("live promote auto-captures landed primary commit SHAs (direct, linked cher
 
   // 2. Reverted primary promote (falsified default reverted=true) drops local commit and omits attempt.commits
   commitFile(primary, "src/core.ts", "export const ok = false;\n", "experiment: broken tweak");
-  const q2 = await executeSimTool("queue", {
+  const q2 = await executeSimTool("record", {
     cwd: primary,
     id: "P1",
     what: "Tried broken tweak",
@@ -416,7 +415,7 @@ test("live promote auto-captures landed primary commit SHAs (direct, linked cher
     verdict: "falsified",
   });
   assert.equal(Boolean(q2.isError), false, q2.text);
-  const p2 = await executeSimTool("promote", { cwd: primary, id: "Q1" });
+  const p2 = await executeSimTool("record", { cwd: primary, id: "Q1", promote: true });
   assert.equal(Boolean(p2.isError), false, p2.text);
   const ledgerAfterDrop = loadLedger(primary);
   assert.equal(ledgerAfterDrop.problems[0].attempts[1].reverted, true);
@@ -431,7 +430,7 @@ test("live promote auto-captures landed primary commit SHAs (direct, linked cher
   commitFile(primary, "src/unrelated.ts", "export const u = 1;\n", "chore: unrelated primary change");
   const primaryHeadBeforePick = gitOk(primary, ["rev-parse", "HEAD"]).toLowerCase();
 
-  const q3 = await executeSimTool("queue", {
+  const q3 = await executeSimTool("record", {
     cwd: wt1,
     name: "Linked worktree feature",
     what: "Implemented two-step fix in linked worktree",
@@ -439,7 +438,7 @@ test("live promote auto-captures landed primary commit SHAs (direct, linked cher
     verdict: "fixed",
   });
   assert.equal(Boolean(q3.isError), false, q3.text);
-  const p3 = await executeSimTool("promote", { cwd: primary, id: "Q1" });
+  const p3 = await executeSimTool("record", { cwd: primary, id: "Q1", promote: true });
   assert.equal(Boolean(p3.isError), false, p3.text);
 
   const ledgerAfterPick = loadLedger(primary);
@@ -451,14 +450,14 @@ test("live promote auto-captures landed primary commit SHAs (direct, linked cher
   const primaryRange = gitOk(primary, ["rev-list", "--reverse", `${primaryHeadBeforePick}..HEAD~1`]).split(/\r?\n/);
   assert.deepEqual(pickedCommits, primaryRange.map((s) => s.toLowerCase()));
 
-  // 4. Cherry-pick conflict -> resolve -> promote --continue records exact landed primary SHA
+  // 4. Cherry-pick conflict -> resolve -> record --continue records exact landed primary SHA
   const wtConflict = path.join(base, "wt-conflict");
   gitOk(primary, ["worktree", "add", "-q", "-b", "feat/conflict", wtConflict]);
   commitFile(wtConflict, "src/core.ts", "export const ok = 'from-branch';\n", "fix: branch change on core");
   commitFile(primary, "src/core.ts", "export const ok = 'from-primary';\n", "fix: primary change on core");
   const primaryHeadBeforeConflict = gitOk(primary, ["rev-parse", "HEAD"]).toLowerCase();
 
-  const q4 = await executeSimTool("queue", {
+  const q4 = await executeSimTool("record", {
     cwd: wtConflict,
     name: "Conflicting fix",
     what: "Updated core.ts on branch",
@@ -466,14 +465,14 @@ test("live promote auto-captures landed primary commit SHAs (direct, linked cher
     verdict: "fixed",
   });
   assert.equal(Boolean(q4.isError), false, q4.text);
-  const p4Conflict = await executeSimTool("promote", { cwd: primary, id: "Q1" });
+  const p4Conflict = await executeSimTool("record", { cwd: primary, id: "Q1", promote: true });
   assert.equal(p4Conflict.isError, true);
   assert.match(p4Conflict.text, /cherry-pick conflict/);
 
   // Resolve conflict and continue
   fs.writeFileSync(path.join(primary, "src/core.ts"), "export const ok = 'merged';\n", "utf8");
   gitOk(primary, ["add", "src/core.ts"]);
-  const p4Continue = await executeSimTool("promote", { cwd: primary, id: "Q1", continue: true });
+  const p4Continue = await executeSimTool("record", { cwd: primary, id: "Q1", continue: true });
   assert.equal(Boolean(p4Continue.isError), false, p4Continue.text);
 
   const ledgerAfterContinue = loadLedger(primary);
@@ -483,7 +482,7 @@ test("live promote auto-captures landed primary commit SHAs (direct, linked cher
   assert.deepEqual(continueCommits, [expectedContinueSha]);
 
   // 5. Backfilled falsified entry with explicit historical commit preserves its commit SHA
-  const q5 = await executeSimTool("queue", {
+  const p5 = await executeSimTool("record", {
     cwd: primary,
     id: "P1",
     what: "Historical failed attempt that was committed",
@@ -491,9 +490,8 @@ test("live promote auto-captures landed primary commit SHAs (direct, linked cher
     verdict: "falsified",
     backfill: true,
     commits: [directSha.slice(0, 7)],
+    promote: true,
   });
-  assert.equal(Boolean(q5.isError), false, q5.text);
-  const p5 = await executeSimTool("promote", { cwd: primary, id: "Q1" });
   assert.equal(Boolean(p5.isError), false, p5.text);
   const ledgerFinal = loadLedger(primary);
   assert.deepEqual(ledgerFinal.problems[0].attempts[2].commits, [directSha]);
@@ -526,7 +524,7 @@ test("live summary inline SHAs and find --id Git enrichment show pre-rename path
   assert.equal(
     Boolean(
       (
-        await executeSimTool("queue", {
+        await executeSimTool("record", {
           cwd: repo,
           name: "Token refresh skew bug",
           what: "Clamped negative skew before expiry calculation",
@@ -534,17 +532,17 @@ test("live summary inline SHAs and find --id Git enrichment show pre-rename path
           verdict: "fixed",
           backfill: true,
           commits: [fixSha],
+          promote: true,
         })
       ).isError,
     ),
     false,
   );
-  assert.equal(Boolean((await executeSimTool("promote", { cwd: repo, id: "Q1" })).isError), false);
 
   assert.equal(
     Boolean(
       (
-        await executeSimTool("queue", {
+        await executeSimTool("record", {
           cwd: repo,
           id: "P1",
           what: "Moved module to auth directory",
@@ -552,12 +550,12 @@ test("live summary inline SHAs and find --id Git enrichment show pre-rename path
           verdict: "fixed",
           backfill: true,
           commits: [renameSha],
+          promote: true,
         })
       ).isError,
     ),
     false,
   );
-  assert.equal(Boolean((await executeSimTool("promote", { cwd: repo, id: "Q1" })).isError), false);
 
   // 1. summary shows inline short SHAs directly so agent can jump straight to git show
   const summaryRes = await executeSimTool("summary", { cwd: repo });

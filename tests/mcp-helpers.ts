@@ -123,19 +123,19 @@ export async function recordViaClient(
   client: McpStdioClient,
   queueArgs: Record<string, unknown>,
 ): Promise<{ text: string; isError: boolean }> {
-  const q = await client.callTool("queue", queueArgs);
+  const q = await client.callTool("record", queueArgs);
   assert.equal(q.isError, false, q.text);
   const match = q.text.match(/Queued (Q\d+)/);
   assert.ok(match, `expected Queued Q# in output, got: ${q.text}`);
-  return client.callTool("promote", { cwd: queueArgs.cwd, id: match[1] });
+  return client.callTool("record", { cwd: queueArgs.cwd, id: match[1], promote: true });
 }
 
 export async function recordDirect(
   queueArgs: Record<string, unknown>,
 ): Promise<{ text: string; isError?: boolean }> {
-  const q = await executeSimTool("queue", queueArgs);
+  const q = await executeSimTool("record", queueArgs);
   assert.equal(Boolean(q.isError), false, q.text);
   const match = q.text.match(/Queued (Q\d+)/);
   assert.ok(match, `expected Queued Q# in output, got: ${q.text}`);
-  return executeSimTool("promote", { cwd: queueArgs.cwd, id: match[1] });
+  return executeSimTool("record", { cwd: queueArgs.cwd, id: match[1], promote: true });
 }

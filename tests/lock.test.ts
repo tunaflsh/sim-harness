@@ -14,7 +14,7 @@ import { loadQueue } from "../src/queue.js";
 import { END, extractBlock, START } from "../src/sync/fenced-sync.js";
 import { assertOk, copyToyProject, makeTempDir, rmDir, runCliAsync, runCliSync } from "./helpers.js";
 
-test("parallel sim queue and sim promote processes do not clobber next_id, queue.json, or ledger.json", async (t) => {
+test("parallel sim record (stage and promote) processes do not clobber next_id, queue.json, or ledger.json", async (t) => {
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
   copyToyProject(dir, false);
@@ -24,7 +24,7 @@ test("parallel sim queue and sim promote processes do not clobber next_id, queue
   const queued = await Promise.all(
     Array.from({ length: N }, (_, i) =>
       runCliAsync(dir, [
-        "queue",
+        "record",
         "--name",
         `Parallel problem ${i}`,
         "--what",
@@ -46,7 +46,7 @@ test("parallel sim queue and sim promote processes do not clobber next_id, queue
   assert.equal(queue.next_id, N + 1);
 
   const promoted = await Promise.all(
-    Array.from({ length: N }, (_, i) => runCliAsync(dir, ["promote", `Q${i + 1}`])),
+    Array.from({ length: N }, (_, i) => runCliAsync(dir, ["record", `Q${i + 1}`, "--promote"])),
   );
   for (const r of promoted) {
     assert.equal(r.status, 0, `parallel promote failed:\nstdout: ${r.stdout}\nstderr: ${r.stderr}`);
@@ -71,14 +71,14 @@ test("parallel sim queue and sim promote processes do not clobber next_id, queue
   assert.equal(fs.existsSync(lockPath(dir)), false);
 });
 
-test("parallel sim promote processes updating the same problem preserve every attempt", async (t) => {
+test("parallel sim record --promote processes updating the same problem preserve every attempt", async (t) => {
   const dir = makeTempDir();
   t.after(() => rmDir(dir));
   copyToyProject(dir, false);
   assertOk(runCliSync(dir, ["init"]));
   assertOk(
     runCliSync(dir, [
-      "queue",
+      "record",
       "--name",
       "Shared contention bug",
       "--what",
@@ -87,15 +87,15 @@ test("parallel sim promote processes updating the same problem preserve every at
       "Seed",
       "--verdict",
       "falsified",
+      "--promote",
     ]),
   );
-  assertOk(runCliSync(dir, ["promote", "Q1"]));
 
   const N = 8;
   const queued = await Promise.all(
     Array.from({ length: N }, (_, i) =>
       runCliAsync(dir, [
-        "queue",
+        "record",
         "--id",
         "P1",
         "--what",
@@ -112,7 +112,7 @@ test("parallel sim promote processes updating the same problem preserve every at
   }
 
   const results = await Promise.all(
-    Array.from({ length: N }, (_, i) => runCliAsync(dir, ["promote", `Q${i + 1}`])),
+    Array.from({ length: N }, (_, i) => runCliAsync(dir, ["record", `Q${i + 1}`, "--promote"])),
   );
 
   for (const r of results) {

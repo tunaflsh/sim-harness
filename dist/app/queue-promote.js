@@ -1,11 +1,13 @@
 import { loadConfig, withProjectLock } from "../config.js";
 import { SimError } from "../core/errors.js";
+import { realpathSafe } from "../core/fs.js";
 import { detectGitWorktree } from "../core/git.js";
 import { applyPromoteGitAction, commitLedgerIfTracked, continuePromoteGitAction } from "../git/promote.js";
 import { resolveQueueCommits, resolveQueueGitProvenance } from "../git/provenance.js";
-import { PromoteConflictError } from "../git/types.js";
+import { OnPushedGuardError, PromoteConflictError, } from "../git/types.js";
 import { logAttempt } from "../ledger/ops.js";
 import { loadLedger, resolveId, saveLedger } from "../ledger/store.js";
+import { loadProposalStore } from "../proposals.js";
 import { applyQueueRemap, canonicalQueueId, enqueueAttempt, getQueueItem, loadQueue, removeQueueItem, saveQueue, } from "../queue.js";
 import { checkTools, dismissSkillDraft, formatToolReport } from "../tool-gate/drafts.js";
 export async function executeQueue(options) {
@@ -101,12 +103,123 @@ function formatPromoteSuccess(qid, res) {
     const verb = res.created ? "Created" : "Updated";
     return `Promoted ${qid} -> ${verb} ${res.problem.id}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`;
 }
+export function assertNotInProposalSlot(simRoot, callingWorktreeRoot) {
+    if (!callingWorktreeRoot)
+        return;
+    const callerReal = realpathSafe(callingWorktreeRoot);
+    if (callerReal === realpathSafe(simRoot))
+        return;
+    const store = loadProposalStore(simRoot);
+    for (const batch of store.batches) {
+        for (const slot of batch.slots) {
+            if (realpathSafe(slot.worktree) === callerReal) {
+                throw new SimError(`cannot promote or dismiss inside active proposal batch ${batch.id} worktree (slot ${slot.index}); omit promote/dismiss to stage Q# for Selector evaluation`);
+            }
+        }
+    }
+}
+export async function executeRecordOneStep(options) {
+    const style = options.style ?? {};
+    const observedLabel = style.observedLabel ?? "'observed'";
+    const verdictLabel = style.verdictLabel ?? "'verdict'";
+    if (!options.observed || !options.observed.trim()) {
+        throw new SimError(`${observedLabel} is required when promoting directly`);
+    }
+    if (!options.verdict || !options.verdict.trim()) {
+        throw new SimError(`${verdictLabel} is required when promoting directly`);
+    }
+    if (options.backfill && (options.baseCommit !== undefined || options.tipCommit !== undefined)) {
+        throw new SimError("cannot combine 'backfill' with 'base_commit' or 'tip_commit'");
+    }
+    return withProjectLock(options.simRoot, () => {
+        assertNotInProposalSlot(options.simRoot, options.worktreeRoot);
+        if (options.pid !== undefined) {
+            const ledger = loadLedger(options.simRoot);
+            resolveId(ledger, options.pid);
+        }
+        const queue = loadQueue(options.simRoot);
+        const resolvedCommits = resolveQueueCommits(options.worktreeRoot, options.commits);
+        const gitProv = options.backfill
+            ? {}
+            : resolveQueueGitProvenance(options.worktreeRoot, { baseCommit: options.baseCommit, tipCommit: options.tipCommit }, queue.items, options.simRoot);
+        const staged = enqueueAttempt(queue, {
+            pid: options.pid,
+            name: options.name,
+            what: options.what,
+            predicted: options.predicted,
+            observed: options.observed,
+            verdict: options.verdict,
+            reverted: options.reverted,
+            files: options.files ?? [],
+            evidence: options.evidence ?? [],
+            commits: resolvedCommits,
+            tags: options.tags ?? [],
+            timestamp: options.timestamp,
+            ...gitProv,
+        });
+        const item = staged.item;
+        const warnings = [...staged.warnings];
+        if (options.backfill &&
+            resolvedCommits.length === 0 &&
+            item.evidence.length === 0 &&
+            detectGitWorktree(options.worktreeRoot) !== null) {
+            warnings.push("backfill entry inside a Git repo omits both 'commits' and 'evidence'; pass 'commits' with the relevant Git commit SHA(s) so future sessions can trace it directly with git show");
+        }
+        const logInput = buildLogInputFromQueueItem(item, {}, style);
+        const dryRun = logAttempt(structuredClone(loadLedger(options.simRoot)), logInput);
+        let gitRes;
+        try {
+            gitRes = applyPromoteGitAction({
+                simRoot: options.simRoot,
+                qid: item.id,
+                provenance: item,
+                mode: dryRun.attempt.reverted ? "drop" : "land",
+                onPushed: options.onPushed,
+                otherPending: queue.items.filter((x) => x.id !== item.id),
+            });
+        }
+        catch (err) {
+            if (err instanceof PromoteConflictError) {
+                item.pending_git_op = { ...err.pendingGitOp, dismiss: false };
+                saveQueue(options.simRoot, queue);
+            }
+            else if (err instanceof OnPushedGuardError) {
+                saveQueue(options.simRoot, queue);
+            }
+            throw err;
+        }
+        applyQueueRemap(queue, gitRes.remappedCommits);
+        const ledger = loadLedger(options.simRoot);
+        const mergedCommits = mergeCommitLists(logInput.commits, gitRes.landedCommits);
+        const finalLogInput = mergedCommits.length > 0 ? { ...logInput, commits: mergedCommits } : logInput;
+        const res = logAttempt(ledger, finalLogInput);
+        saveLedger(options.simRoot, ledger);
+        removeQueueItem(queue, item.id);
+        if (queue.items.length > 0) {
+            saveQueue(options.simRoot, queue);
+        }
+        const commitNote = commitLedgerIfTracked(options.simRoot, loadConfig(options.simRoot), `sim: record ${res.problem.id}A${res.attempt.attempt} (${res.attempt.verdict})`);
+        const gitNotes = commitNote ? [...gitRes.notes, commitNote] : gitRes.notes;
+        const revertedNote = res.attempt.reverted ? " (reverted)" : "";
+        const verb = res.created ? "Created" : "Updated";
+        const mergedWarnings = [...warnings, ...res.warnings.filter((w) => !warnings.includes(w))];
+        return {
+            dismissed: false,
+            qid: item.id,
+            summaryLine: `Recorded -> ${verb} ${res.problem.id}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`,
+            gitNotes,
+            warnings: mergedWarnings,
+            logResult: res,
+        };
+    });
+}
 export async function executePromoteContinue(options) {
     const canonicalQid = canonicalQueueId(options.qid);
     const explicitOverrides = options.overrides ?? {};
     const style = options.style ?? {};
-    const rerunHint = style.rerunPromoteHint ?? ((id) => `\`promote\` for ${id} without \`continue: true\``);
+    const rerunHint = style.rerunPromoteHint ?? ((id) => `\`record\` for ${id} without \`continue: true\``);
     return withProjectLock(options.simRoot, () => {
+        assertNotInProposalSlot(options.simRoot, options.callingWorktreeRoot);
         const queue = loadQueue(options.simRoot);
         const item = getQueueItem(queue, canonicalQid);
         const pendingOp = item.pending_git_op;
@@ -194,6 +307,7 @@ export async function executePromoteContinue(options) {
 export async function executePromoteDismiss(options) {
     const canonicalQid = canonicalQueueId(options.qid);
     return withProjectLock(options.simRoot, () => {
+        assertNotInProposalSlot(options.simRoot, options.callingWorktreeRoot);
         const queue = loadQueue(options.simRoot);
         const item = getQueueItem(queue, canonicalQid);
         delete item.pending_git_op;
@@ -232,6 +346,7 @@ export async function executePromoteAccept(options) {
     const explicitOverrides = options.overrides ?? {};
     const style = options.style ?? {};
     return withProjectLock(options.simRoot, () => {
+        assertNotInProposalSlot(options.simRoot, options.callingWorktreeRoot);
         const queue = loadQueue(options.simRoot);
         const item = getQueueItem(queue, canonicalQid);
         delete item.pending_git_op;

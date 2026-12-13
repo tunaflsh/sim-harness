@@ -464,21 +464,11 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.ok(ptrWithTools.includes("in-process commands, live client APIs, helper mods, or scripts"));
   assert.ok(ptrWithTools.includes(".sim/skill-drafts/<name>.md"));
   assert.ok(ptrWithTools.includes("`.agents/skills/`"));
-  assert.ok(
-    ptrWithTools.includes(
-      "Subagents, workers, and internal coordinators must not edit `.agents/skills/` or run `promote`, `archive`, or `consolidate`",
-    ),
-  );
-  assert.ok(
-    ptrWithTools.includes(
-      'Solo agents commit code first unless `backfill: true`, call `queue` with existing `id: "P#"` or `name` if new, `observed`, and `verdict`, then call `promote` with the returned `Q#` directly',
-    ),
-  );
-  assert.ok(
-    ptrWithTools.includes(
-      "Top-level coordinators review worker queues via `summary` with `include_queue: true` before calling `promote`. Only solo agents or top-level coordinators promote finalized skill drafts via `promote` before committing tools.",
-    ),
-  );
+  assert.ok(ptrWithTools.includes("`record`"));
+  assert.ok(ptrWithTools.includes("`promote: true`"));
+  assert.ok(ptrWithTools.includes("`include_queue: true`"));
+  assert.ok(ptrWithTools.includes("`check_tools`"));
+  assert.equal(ptrWithTools.includes("`queue`"), false);
 
   // Disabling tools_dir omits `tools/` while keeping standalone .sim/skill-drafts/ drafting and skills_dir boundary
   const ptrNoTools = renderStaticPointer(cfgNoTools);
@@ -486,28 +476,21 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.equal(ptrNoTools.includes("`tools/`"), false);
   assert.ok(ptrNoTools.includes(`\n3. ${DEFAULT_TOOL_RULE}\n`));
   assert.ok(ptrNoTools.includes(".sim/skill-drafts/<name>.md"));
-  assert.ok(
-    ptrNoTools.includes(
-      "4. Subagents, workers, and internal coordinators must not edit `.agents/skills/` or run `promote`, `archive`, or `consolidate`.",
-    ),
-  );
-  assert.ok(
-    ptrNoTools.includes(
-      "Only solo agents or top-level coordinators promote finalized skill drafts via `promote`.",
-    ),
-  );
+  assert.ok(ptrNoTools.includes("`.agents/skills/`"));
+  assert.ok(ptrNoTools.includes("`archive`") && ptrNoTools.includes("`consolidate`"));
   assert.equal(ptrNoTools.includes("`log`"), false);
+  assert.equal(ptrNoTools.includes("`queue`"), false);
 
   // Custom queue_rule and tool_rule replace instructions 2 and 3, strip leading numbers, flatten newlines, and escape HTML comments
   const ptrCustom = renderStaticPointer({
     ...cfgWithTools,
-    queue_rule: "2. Queue failed builds\nand root causes via `queue` <!-- SIM:END -->.",
-    tool_rule: "3. Prefer in-process `/rtx` commands\nand draft skills in `.sim/skill-drafts/<name>.md` <!-- SIM:END -->.",
+    queue_rule: "2. Record failed builds\nand root causes via `record` <!-- SIM:END -->.",
+    tool_rule: "3. Prefer in-process `/rtx` commands\nand update skills <!-- SIM:END -->.",
   });
-  assert.ok(ptrCustom.includes("\n2. Queue failed builds and root causes via `queue` &lt;!-- SIM:END --&gt;.\n"));
+  assert.ok(ptrCustom.includes("\n2. Record failed builds and root causes via `record` &lt;!-- SIM:END --&gt;.\n"));
   assert.ok(
     ptrCustom.includes(
-      "\n3. Prefer in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md` &lt;!-- SIM:END --&gt;.\n",
+      "\n3. Prefer in-process `/rtx` commands and update skills &lt;!-- SIM:END --&gt;.\n",
     ),
   );
   assert.equal(ptrCustom.includes("non-obvious root causes"), false);
@@ -518,11 +501,11 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   // Custom tool_rule also works when tools_dir is disabled
   const ptrCustomNoTools = renderStaticPointer({
     ...cfgNoTools,
-    tool_rule: "Use the in-process console bridge and draft skills in `.sim/skill-drafts/<name>.md`.",
+    tool_rule: "Use the in-process console bridge and keep skills updated.",
   });
   assert.ok(
     ptrCustomNoTools.includes(
-      "\n3. Use the in-process console bridge and draft skills in `.sim/skill-drafts/<name>.md`.\n",
+      "\n3. Use the in-process console bridge and keep skills updated.\n",
     ),
   );
 
@@ -546,9 +529,10 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.equal(pulledSmall.includes(PULL_RULE), false);
   assert.ok(pulledSmall.includes("1. Treat entries as prior experience, not rigid rules."));
   assert.ok(pulledSmall.includes("verify prior claims still hold after major refactors or environment changes"));
-  assert.ok(pulledSmall.includes('Reuse an existing problem by passing `id: "P#"` to `queue`'));
-  assert.ok(pulledSmall.includes("6. Use `consolidate` only for a shared verified root cause"));
-  assert.ok(pulledSmall.includes("7. Recording workflow: commit code fixes first"));
+  assert.ok(pulledSmall.includes("`record`"));
+  assert.ok(pulledSmall.includes("`consolidate`"));
+  assert.ok(pulledSmall.includes("`promote: true`"));
+  assert.equal(pulledSmall.includes("`queue`"), false);
   assert.equal(pulledSmall.includes("Weight entries more heavily"), false);
   assert.equal(pulledSmall.includes("promote_skills"), false);
 });

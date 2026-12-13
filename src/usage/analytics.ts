@@ -149,6 +149,7 @@ export function computeUsageStats(simRoot: string, options: ComputeUsageStatsOpt
         }
       }
     } else if (
+      ev.tool === "record" ||
       ev.tool === "queue" ||
       ev.tool === "promote" ||
       ev.tool === "archive" ||

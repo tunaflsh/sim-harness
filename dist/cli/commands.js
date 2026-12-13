@@ -3,12 +3,13 @@ import { executeInit } from "../app/init.js";
 import { executeArchive, executeConsolidate } from "../app/ledger-ops.js";
 import { executeProposePrepare, executeProposeStatus, executeSelect, } from "../app/propose.js";
 import { executeCheckTools, executeFind, executeSummary } from "../app/query.js";
-import { executeDismissSkill, executePromoteAccept, executePromoteContinue, executePromoteDismiss, executePromoteSkills, executeQueue, } from "../app/queue-promote.js";
+import { executeDismissSkill, executePromoteAccept, executePromoteContinue, executePromoteDismiss, executePromoteSkills, executeQueue, executeRecordOneStep, } from "../app/queue-promote.js";
 import { CONFIG_FILE, resolveSimRoots, SIM_DIR, TOOL_GATE_MODES, VCS_MODES, VERSION, } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { ON_PUSHED_MODES } from "../git/types.js";
 import { LEDGER_FILE } from "../ledger/store.js";
 import { isVerdict, VERDICTS } from "../ledger/types.js";
+import { isQueueId } from "../queue.js";
 import { computeUsageStats, renderUsageStats } from "../usage/analytics.js";
 import { buildUsageEvent, extractErrorInfo, recordUsageEvent, resetUsageLog } from "../usage/store.js";
 import { parseIntStrict, parsePositiveInt, parseSubArgs, splitCsv, UsageError, } from "./argv.js";
@@ -49,12 +50,11 @@ function projectRoots(projectArg, cwd) {
 const CLI_PROMOTE_STYLE = {
     observedLabel: "--observed",
     verdictLabel: "--verdict",
-    rerunPromoteHint: (id) => `\`sim promote ${id}\` without --continue`,
+    rerunPromoteHint: (id) => `\`sim record ${id} --promote\` without --continue`,
 };
 const CLI_TRACKED_TOOLS = {
     init: "init",
-    queue: "queue",
-    promote: "promote",
+    record: "record",
     propose: "propose",
     select: "select",
     archive: "archive",
@@ -333,7 +333,8 @@ async function cmdFind(args, globalProject, io, usage) {
 }
 async function cmdCheckTools(args, globalProject, io, usage) {
     const parsed = parseSubArgs(args, {
-        booleans: new Set(["json", "strict", "staged"]),
+        booleans: new Set(["json", "strict", "staged", "promote", "dismiss"]),
+        strings: new Set(["skill"]),
     });
     if (parsed.help) {
         usage.skip = true;
@@ -346,9 +347,45 @@ async function cmdCheckTools(args, globalProject, io, usage) {
     const staged = Boolean(parsed.flags.staged);
     const strict = Boolean(parsed.flags.strict);
     const asJson = Boolean(parsed.flags.json);
+    const promote = Boolean(parsed.flags.promote);
+    const dismiss = Boolean(parsed.flags.dismiss);
+    const skill = parsed.flags.skill;
+    if (skill !== undefined && !skill.trim()) {
+        throw new UsageError("--skill requires a non-empty draft name");
+    }
+    if (staged && (promote || dismiss || skill !== undefined)) {
+        throw new UsageError("cannot combine --staged with --promote, --dismiss, or --skill");
+    }
+    if (promote && dismiss) {
+        throw new UsageError("cannot combine --promote with --dismiss");
+    }
+    if (dismiss && !skill) {
+        throw new UsageError("pass --skill <name> with --dismiss");
+    }
+    if (skill !== undefined && !promote && !dismiss) {
+        throw new UsageError("--skill requires --promote or --dismiss");
+    }
     const roots = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
     usage.roots = roots;
-    const res = executeCheckTools({ simRoot: roots.simRoot, worktreeRoot: roots.worktreeRoot, staged, strict });
+    const { simRoot, worktreeRoot } = roots;
+    if (dismiss) {
+        const res = await executeDismissSkill({ simRoot, worktreeRoot, skill: skill });
+        usage.meta.outcome = "skill_dismissed";
+        printLine(io, asJson ? JSON.stringify({ dismissed: res.path }, null, 2) : res.summaryLine);
+        return 0;
+    }
+    if (promote) {
+        const res = await executePromoteSkills({ simRoot, worktreeRoot, skill, strict });
+        usage.meta.outcome = res.failed ? "skills_failed" : "skills_promoted";
+        if (res.failed) {
+            usage.ok = false;
+            usage.errorCode = "CheckToolsFailed";
+            usage.error = res.text;
+        }
+        printLine(io, asJson ? JSON.stringify(res.json, null, 2) : res.text);
+        return res.failed ? 1 : 0;
+    }
+    const res = executeCheckTools({ simRoot, worktreeRoot, staged, strict });
     usage.meta.outcome = res.failed ? "failed" : "ok";
     if (res.failed) {
         usage.ok = false;
@@ -358,11 +395,23 @@ async function cmdCheckTools(args, globalProject, io, usage) {
     printLine(io, asJson ? JSON.stringify(res.json, null, 2) : res.text);
     return res.failed ? 1 : 0;
 }
-async function cmdQueue(args, globalProject, io, usage) {
+const CLI_NEW_ATTEMPT_ONLY_FLAGS = [
+    "what",
+    "predicted",
+    "files",
+    "evidence",
+    "commits",
+    "timestamp",
+    "base-commit",
+    "tip-commit",
+    "backfill",
+];
+async function cmdRecord(args, globalProject, io, usage) {
     const parsed = parseSubArgs(args, {
-        booleans: new Set(["reverted", "no-reverted", "backfill"]),
+        booleans: new Set(["promote", "dismiss", "continue", "reverted", "no-reverted", "backfill"]),
         strings: new Set([
             "id",
+            "problem-id",
             "name",
             "what",
             "predicted",
@@ -371,27 +420,125 @@ async function cmdQueue(args, globalProject, io, usage) {
             "base-commit",
             "tip-commit",
             "timestamp",
+            "on-pushed",
         ]),
         multi: new Set(["files", "evidence", "commits", "tags"]),
     });
     if (parsed.help) {
         usage.skip = true;
-        io.stdout(SUB_HELP.queue);
+        io.stdout(SUB_HELP.record);
         return 0;
     }
-    if (parsed.positionals.length > 0) {
-        throw new UsageError(`unexpected positional argument(s): ${parsed.positionals.join(" ")}`);
+    if (parsed.positionals.length > 1) {
+        throw new UsageError(`unexpected positional argument(s): ${parsed.positionals.slice(1).join(" ")}`);
     }
-    const pid = parsed.flags.id;
+    const pos = parsed.positionals[0];
+    const flagId = parsed.flags.id;
+    if (pos !== undefined && flagId !== undefined) {
+        throw new UsageError("cannot combine positional <Q#> with --id");
+    }
+    if (pos !== undefined && !isQueueId(pos)) {
+        throw new UsageError(`positional target must be a queued Q# ID (got ${JSON.stringify(pos)}); use --id P# for problems`);
+    }
+    const rawId = pos ?? flagId;
+    const promote = Boolean(parsed.flags.promote);
+    const dismiss = Boolean(parsed.flags.dismiss);
+    const continueOp = Boolean(parsed.flags.continue);
+    const onPushedRaw = parsed.flags["on-pushed"];
+    if (onPushedRaw !== undefined && !ON_PUSHED_MODES.includes(onPushedRaw)) {
+        throw new UsageError(`--on-pushed must be one of ${ON_PUSHED_MODES.join(", ")}`);
+    }
+    const onPushed = onPushedRaw;
+    if (promote && dismiss) {
+        throw new UsageError("cannot combine --promote with --dismiss");
+    }
+    if (continueOp && onPushed !== undefined) {
+        throw new UsageError("cannot combine --continue with --on-pushed");
+    }
+    if (parsed.flags.reverted && parsed.flags["no-reverted"]) {
+        throw new UsageError("pass either --reverted or --no-reverted, not both");
+    }
+    const roots = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
+    usage.roots = roots;
+    const { simRoot, worktreeRoot } = roots;
+    if (rawId !== undefined && isQueueId(rawId)) {
+        for (const key of CLI_NEW_ATTEMPT_ONLY_FLAGS) {
+            if (parsed.flags[key] !== undefined && parsed.flags[key] !== false) {
+                throw new UsageError(`cannot pass --${key} when targeting queued entry ${rawId}`);
+            }
+        }
+        if (!promote && !dismiss && !continueOp) {
+            throw new UsageError(`pass --promote, --dismiss, or --continue when targeting queued entry ${rawId}`);
+        }
+        const overridePid = parsed.flags["problem-id"];
+        const overrideName = parsed.flags.name;
+        if (overridePid !== undefined && overrideName !== undefined) {
+            throw new UsageError("pass either --problem-id or --name, not both");
+        }
+        const overrideVerdict = parsed.flags.verdict;
+        if (overrideVerdict !== undefined && !isVerdict(overrideVerdict)) {
+            throw new UsageError(`--verdict must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(overrideVerdict)}`);
+        }
+        const overrideReverted = parsed.flags.reverted ? true : parsed.flags["no-reverted"] ? false : undefined;
+        const explicitOverrides = {
+            ...(overridePid !== undefined ? { problem_id: overridePid } : {}),
+            ...(overrideName !== undefined ? { name: overrideName } : {}),
+            ...(parsed.flags.observed !== undefined ? { observed: parsed.flags.observed } : {}),
+            ...(overrideVerdict !== undefined ? { verdict: overrideVerdict } : {}),
+            ...(overrideReverted !== undefined ? { reverted: overrideReverted } : {}),
+            ...(parsed.flags.tags !== undefined ? { tags: splitCsv(parsed.flags.tags) } : {}),
+        };
+        const res = continueOp
+            ? await executePromoteContinue({
+                simRoot,
+                callingWorktreeRoot: worktreeRoot,
+                qid: rawId,
+                dismiss,
+                overrides: explicitOverrides,
+                style: CLI_PROMOTE_STYLE,
+            })
+            : dismiss
+                ? await executePromoteDismiss({ simRoot, callingWorktreeRoot: worktreeRoot, qid: rawId, onPushed })
+                : await executePromoteAccept({
+                    simRoot,
+                    callingWorktreeRoot: worktreeRoot,
+                    qid: rawId,
+                    onPushed,
+                    overrides: explicitOverrides,
+                    style: CLI_PROMOTE_STYLE,
+                });
+        usage.meta.outcome = res.dismissed ? "dismissed" : "accepted";
+        if (res.logResult) {
+            usage.meta.problem_ids = [res.logResult.problem.id];
+        }
+        for (const w of res.warnings) {
+            printErr(io, `warning: ${w}`);
+        }
+        printLine(io, res.summaryLine);
+        for (const n of res.gitNotes) {
+            printLine(io, `  git: ${n}`);
+        }
+        return 0;
+    }
+    if (dismiss) {
+        throw new UsageError("--dismiss requires a queued <Q#> target");
+    }
+    if (continueOp) {
+        throw new UsageError("--continue requires a queued <Q#> target");
+    }
+    if (parsed.flags["problem-id"] !== undefined) {
+        throw new UsageError("--problem-id is only valid when reviewing <Q#>; use --id P# directly");
+    }
+    if (!promote && onPushed !== undefined) {
+        throw new UsageError("--on-pushed requires --promote or --dismiss");
+    }
+    const pid = rawId;
     const name = parsed.flags.name;
     if (pid === undefined && name === undefined) {
         throw new UsageError("one of --id or --name is required");
     }
     if (pid !== undefined && name !== undefined) {
         throw new UsageError("pass either --id or --name, not both");
-    }
-    if (parsed.flags.reverted && parsed.flags["no-reverted"]) {
-        throw new UsageError("pass either --reverted or --no-reverted, not both");
     }
     if (parsed.flags.what === undefined) {
         throw new UsageError("--what is required");
@@ -401,13 +548,46 @@ async function cmdQueue(args, globalProject, io, usage) {
         throw new UsageError(`--verdict must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(verdict)}`);
     }
     const reverted = parsed.flags.reverted ? true : parsed.flags["no-reverted"] ? false : undefined;
-    const roots = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
-    usage.roots = roots;
     const backfill = Boolean(parsed.flags.backfill);
     usage.meta.backfill = backfill;
+    if (promote) {
+        const res = await executeRecordOneStep({
+            simRoot,
+            worktreeRoot,
+            pid,
+            name,
+            what: parsed.flags.what,
+            predicted: parsed.flags.predicted,
+            observed: parsed.flags.observed,
+            verdict,
+            reverted,
+            files: parsed.flags.files ?? [],
+            evidence: parsed.flags.evidence ?? [],
+            commits: splitCsv(parsed.flags.commits ?? []),
+            tags: splitCsv(parsed.flags.tags ?? []),
+            timestamp: parsed.flags.timestamp,
+            baseCommit: parsed.flags["base-commit"],
+            tipCommit: parsed.flags["tip-commit"],
+            backfill,
+            onPushed,
+            style: CLI_PROMOTE_STYLE,
+        });
+        if (res.logResult) {
+            usage.meta.problem_ids = [res.logResult.problem.id];
+        }
+        usage.meta.outcome = "recorded";
+        for (const w of res.warnings) {
+            printErr(io, `warning: ${w}`);
+        }
+        printLine(io, res.summaryLine);
+        for (const n of res.gitNotes) {
+            printLine(io, `  git: ${n}`);
+        }
+        return 0;
+    }
     const res = await executeQueue({
-        simRoot: roots.simRoot,
-        worktreeRoot: roots.worktreeRoot,
+        simRoot,
+        worktreeRoot,
         pid,
         name,
         what: parsed.flags.what,
@@ -433,134 +613,6 @@ async function cmdQueue(args, globalProject, io, usage) {
     }
     printLine(io, res.summaryLine);
     return 0;
-}
-async function cmdPromote(args, globalProject, io, usage) {
-    const parsed = parseSubArgs(args, {
-        booleans: new Set(["skills", "dismiss", "continue", "json", "strict", "reverted", "no-reverted"]),
-        strings: new Set([
-            "skill",
-            "on-pushed",
-            "problem-id",
-            "name",
-            "observed",
-            "verdict",
-        ]),
-        multi: new Set(["tags"]),
-    });
-    if (parsed.help) {
-        usage.skip = true;
-        io.stdout(SUB_HELP.promote);
-        return 0;
-    }
-    if (parsed.positionals.length > 1) {
-        throw new UsageError(`unexpected positional argument(s): ${parsed.positionals.slice(1).join(" ")}`);
-    }
-    const qid = parsed.positionals[0];
-    const skillsAll = Boolean(parsed.flags.skills);
-    const skill = parsed.flags.skill;
-    if (skill !== undefined && !skill.trim()) {
-        throw new UsageError("--skill requires a non-empty draft name");
-    }
-    const dismiss = Boolean(parsed.flags.dismiss);
-    const continueOp = Boolean(parsed.flags.continue);
-    const onPushedRaw = parsed.flags["on-pushed"];
-    if (onPushedRaw !== undefined && !ON_PUSHED_MODES.includes(onPushedRaw)) {
-        throw new UsageError(`--on-pushed must be one of ${ON_PUSHED_MODES.join(", ")}`);
-    }
-    const onPushed = onPushedRaw;
-    const hasQueueTarget = qid !== undefined;
-    const hasSkillTarget = skillsAll || skill !== undefined;
-    if (!hasQueueTarget && !hasSkillTarget) {
-        throw new UsageError("usage: sim promote <Q#> [--dismiss] ... | sim promote --skills | sim promote --skill <name> [--dismiss]");
-    }
-    if (hasQueueTarget && hasSkillTarget) {
-        throw new UsageError("cannot combine <Q#> with --skills/--skill");
-    }
-    if (skillsAll && skill !== undefined) {
-        throw new UsageError("pass either --skills or --skill, not both");
-    }
-    if (continueOp && hasSkillTarget) {
-        throw new UsageError("cannot combine --continue with --skills/--skill");
-    }
-    if (continueOp && onPushed !== undefined) {
-        throw new UsageError("cannot combine --continue with --on-pushed");
-    }
-    const roots = projectRoots(parsed.flags.project ?? globalProject, io.cwd);
-    usage.roots = roots;
-    const { simRoot, worktreeRoot } = roots;
-    if (hasQueueTarget) {
-        if (parsed.flags.reverted && parsed.flags["no-reverted"]) {
-            throw new UsageError("pass either --reverted or --no-reverted, not both");
-        }
-        const overridePid = parsed.flags["problem-id"];
-        const overrideName = parsed.flags.name;
-        if (overridePid !== undefined && overrideName !== undefined) {
-            throw new UsageError("pass either --problem-id or --name, not both");
-        }
-        const overrideVerdict = parsed.flags.verdict;
-        if (overrideVerdict !== undefined && !isVerdict(overrideVerdict)) {
-            throw new UsageError(`--verdict must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(overrideVerdict)}`);
-        }
-        const overrideReverted = parsed.flags.reverted ? true : parsed.flags["no-reverted"] ? false : undefined;
-        const explicitOverrides = {
-            ...(overridePid !== undefined ? { problem_id: overridePid } : {}),
-            ...(overrideName !== undefined ? { name: overrideName } : {}),
-            ...(parsed.flags.observed !== undefined ? { observed: parsed.flags.observed } : {}),
-            ...(overrideVerdict !== undefined ? { verdict: overrideVerdict } : {}),
-            ...(overrideReverted !== undefined ? { reverted: overrideReverted } : {}),
-            ...(parsed.flags.tags !== undefined ? { tags: splitCsv(parsed.flags.tags) } : {}),
-        };
-        const res = continueOp
-            ? await executePromoteContinue({
-                simRoot,
-                qid,
-                dismiss,
-                overrides: explicitOverrides,
-                style: CLI_PROMOTE_STYLE,
-            })
-            : dismiss
-                ? await executePromoteDismiss({ simRoot, qid, onPushed })
-                : await executePromoteAccept({
-                    simRoot,
-                    qid,
-                    onPushed,
-                    overrides: explicitOverrides,
-                    style: CLI_PROMOTE_STYLE,
-                });
-        usage.meta.outcome = res.dismissed ? "dismissed" : "accepted";
-        if (res.logResult) {
-            usage.meta.problem_ids = [res.logResult.problem.id];
-        }
-        for (const w of res.warnings) {
-            printErr(io, `warning: ${w}`);
-        }
-        printLine(io, res.summaryLine);
-        for (const n of res.gitNotes) {
-            printLine(io, `  git: ${n}`);
-        }
-        return 0;
-    }
-    // Skill draft promotion or dismissal
-    if (dismiss) {
-        if (!skill) {
-            throw new UsageError("pass --skill <name> with --dismiss (cannot bulk-dismiss with --skills)");
-        }
-        const res = await executeDismissSkill({ simRoot, worktreeRoot, skill });
-        usage.meta.outcome = "skill_dismissed";
-        printLine(io, res.summaryLine);
-        return 0;
-    }
-    const strict = Boolean(parsed.flags.strict);
-    const asJson = Boolean(parsed.flags.json);
-    const res = await executePromoteSkills({ simRoot, worktreeRoot, skill, strict });
-    usage.meta.outcome = res.failed ? "skills_failed" : "skills_promoted";
-    if (res.failed) {
-        usage.ok = false;
-        usage.errorCode = "CheckToolsFailed";
-        usage.error = res.text;
-    }
-    printLine(io, asJson ? JSON.stringify(res.json, null, 2) : res.text);
-    return res.failed ? 1 : 0;
 }
 async function cmdPropose(args, globalProject, io, usage) {
     const parsed = parseSubArgs(args, {
@@ -774,11 +826,8 @@ export async function runCli(argv, ioOverride) {
             case "init":
                 code = await cmdInit(rest, globalProject, io, usage);
                 break;
-            case "queue":
-                code = await cmdQueue(rest, globalProject, io, usage);
-                break;
-            case "promote":
-                code = await cmdPromote(rest, globalProject, io, usage);
+            case "record":
+                code = await cmdRecord(rest, globalProject, io, usage);
                 break;
             case "propose":
                 code = await cmdPropose(rest, globalProject, io, usage);

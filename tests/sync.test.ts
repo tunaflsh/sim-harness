@@ -333,7 +333,7 @@ test("tracked mode keeps git status clean after sim queue while tracking .sim/co
 
   assertOk(
     runCliSync(dir, [
-      "queue",
+      "record",
       "--name",
       "Dirty queue regression",
       "--what",

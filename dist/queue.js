@@ -369,7 +369,7 @@ export function renderQueueShow(item) {
         lines.push(`worktree: ${item.worktree}`);
     }
     if (item.pending_git_op) {
-        lines.push(`pending_git_op: ${item.pending_git_op.kind} — resolve conflicts, run git add, then promote ${item.id} --continue`);
+        lines.push(`pending_git_op: ${item.pending_git_op.kind} — resolve conflicts, run git add, then record ${item.id} --continue`);
     }
     lines.push(`what: ${item.what}`);
     if (item.predicted) {

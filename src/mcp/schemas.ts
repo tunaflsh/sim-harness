@@ -7,8 +7,7 @@ export const SIM_TOOL_NAMES = [
   "summary",
   "find",
   "check_tools",
-  "queue",
-  "promote",
+  "record",
   "propose",
   "select",
   "archive",
@@ -21,7 +20,6 @@ export type SimToolName = (typeof SIM_TOOL_NAMES)[number];
 export const READ_ONLY_SIM_TOOLS: ReadonlySet<SimToolName> = new Set([
   "summary",
   "find",
-  "check_tools",
 ]);
 
 export interface McpToolInputSchema {
@@ -47,8 +45,8 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     name: "summary",
     description:
       "Pull the SIM briefing of accepted problems, showing full attempts with inline short commit SHAs when within budget or a 1-line index when over budget. " +
-      "Call once at task start and after compaction; do not re-call after queueing your own entry or after promote. " +
-      "Pending Q# entries are hidden by default; only coordinators reviewing worker or delayed entries need include_queue=true. " +
+      "Call once at task start and after compaction; do not re-call after recording your own entry. " +
+      "Pending Q# entries are hidden by default; only top-level coordinators reviewing worker or delayed entries need include_queue=true. " +
       "Jump straight to git show <sha> from inline SHAs, or use find for keyword search and enriched P#/Q# details.",
     inputSchema: {
       type: "object",
@@ -63,7 +61,7 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         include_queue: {
           type: "boolean",
           description:
-            "Coordinator option: include pending Q# entries from workers or awaiting feedback. Solo agents who just called queue do not need this before promote.",
+            "Coordinator option: include pending Q# entries from workers or awaiting feedback. Solo agents using 1-step record do not need this.",
         },
       },
       required: ["cwd"],
@@ -106,27 +104,43 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "check_tools",
     description:
-      "Read-only check verifying each script or tool subproject in tools_dir has a matching <skills_dir>/<stem>/SKILL.md " +
-      "with valid name and description frontmatter, and reporting pending or invalid tool and standalone skill drafts in .sim/skill-drafts/ even when tools_dir is disabled. " +
-      "Standalone drafts need no 1:1 tools_dir entry; pair a slim hub skill with split capability skills.",
+      "Tools and skills validator plus worker-draft manager. " +
+      "Mode 1 — Read-only check (default, all agents): verifies tools_dir coverage, validates every <skills_dir>/*/SKILL.md frontmatter including standalone skills, and reports pending or invalid drafts in .sim/skill-drafts/. " +
+      "Mode 2 — Draft acceptance or dismissal (top-level coordinators only): pass promote=true (optionally with skill) to publish valid drafts into <skills_dir>/<name>/SKILL.md, or dismiss=true with skill to delete a draft. " +
+      "Solo agents and coordinators edit <skills_dir>/<name>/SKILL.md directly without drafting; subagents and workers draft in .sim/skill-drafts/<name>.md and never pass promote or dismiss.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
         cwd: CWD_PROP,
-        strict: { type: "boolean", description: "Fail on undocumented tools in tools_dir even in warn or off mode." },
+        promote: {
+          type: "boolean",
+          description:
+            "Coordinator only: publish all valid drafts in .sim/skill-drafts/ (or single skill if set) into <skills_dir>/<name>/SKILL.md and delete promoted drafts. Exclusive with dismiss.",
+        },
+        dismiss: {
+          type: "boolean",
+          description:
+            "Coordinator only: delete a single draft named by skill from .sim/skill-drafts/. Requires skill; exclusive with promote.",
+        },
+        skill: {
+          type: "string",
+          description:
+            "Single draft stem (without .md) for promote=true or dismiss=true; cannot be passed in read-only mode.",
+        },
+        strict: { type: "boolean", description: "Fail on undocumented tools or invalid skills even in warn or off mode." },
       },
       required: ["cwd"],
     },
   },
   {
-    name: "queue",
+    name: "record",
     description:
-      "Queue a candidate Q# problem fix, failed approach, or experiment into .sim/queue.json without dirtying git status. " +
-      "Commit code changes on a linear non-merge commit BEFORE calling queue so promote auto-captures landed commit SHAs. " +
-      "Pass backfill=true only for historical or non-code entries, and include commits with the relevant Git commit SHA(s) whenever a historical entry maps to Git commits. " +
-      "Pass id for a matching existing P# to avoid duplicates, or name for a new problem, never both. " +
-      "Include observed and verdict if already tested locally so promote needs only id; omit both when awaiting delayed feedback.",
+      "Record experiment attempts in SIM memory across three modes. " +
+      "Mode 1 — Stage Q# (default, safe for subagents, workers, and delayed feedback): omit promote with id='P#' or name and what to stage into .sim/queue.json without touching .sim/ledger.json or Git. " +
+      "Mode 2 — 1-step record (solo agents and top-level coordinators): commit code first unless backfill=true, then pass promote=true with id='P#' or name, what, observed, and verdict to write and auto-commit .sim/ledger.json in one call with no follow-up summary or manual ledger commit. " +
+      "Mode 3 — Review queued Q# (top-level coordinators): pass id='Q#' with promote=true, dismiss=true, or continue=true to land/drop Git commits and finalize or discard Q#. " +
+      "Subagents, workers, and internal coordinators must never pass promote=true or dismiss=true.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -135,114 +149,81 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         id: {
           type: "string",
           description:
-            "Existing P# problem ID to append to; reuse when an entry in summary matches. Mutually exclusive with name.",
+            "Mode 1/2: existing P# to append to (reuse matching P# from summary; exclusive with name). Mode 3: queued Q# ID to promote, dismiss, or continue.",
         },
         name: {
           type: "string",
-          description: "Title for a new problem (only when no existing P# matches); mutually exclusive with id.",
+          description: "Mode 1/2: title for a new problem (exclusive with P# id). Mode 3: override title when promoting Q#.",
         },
-        what: { type: "string", description: "1-2 sentence summary of what was tried and why." },
-        predicted: { type: "string", description: "Predicted outcome; recommended when awaiting delayed feedback." },
+        what: { type: "string", description: "Mode 1/2 only: 1-2 sentence summary of what was tried and why." },
+        predicted: { type: "string", description: "Mode 1/2 only: predicted outcome when awaiting delayed feedback." },
         observed: {
           type: "string",
-          description: "Observed outcome if already tested locally (pass with verdict so promote does not need them repeated).",
+          description:
+            "Self-contained observed outcome without transient Q# references. Required for Mode 2 promote=true, and for Mode 3 if missing on Q#.",
         },
         verdict: {
           type: "string",
           enum: [...VERDICTS],
-          description: "Evaluated verdict if already tested locally (falsified defaults reverted=true).",
+          description:
+            "Evaluated verdict; falsified defaults reverted=true. Required for Mode 2 promote=true, and for Mode 3 if missing on Q#.",
         },
         reverted: {
           type: "boolean",
-          description: "Whether changes were reverted (defaults to true for falsified, false otherwise).",
+          description: "Whether changes were reverted; defaults to true for falsified, false otherwise.",
         },
-        files: { type: "array", items: { type: "string" }, description: "Repo-relative modified or inspected file paths." },
+        files: { type: "array", items: { type: "string" }, description: "Mode 1/2 only: repo-relative modified or inspected file paths." },
         evidence: {
           type: "array",
           items: { type: "string" },
-          description: "Repo-relative paths to logs, diffs, or captures.",
+          description: "Mode 1/2 only: repo-relative paths to logs, diffs, or captures.",
         },
         commits: {
           type: "array",
           items: { type: "string" },
           description:
-            "Git commit SHA(s) or revisions associated with this attempt; verified against Git when inside a repo. Always pass on backfill=true historical entries that correspond to Git commits.",
+            "Mode 1/2 only: Git commit SHA(s), verified against Git in a repo. Pass on backfill=true historical entries.",
         },
-        tags: { type: "array", items: { type: "string" }, description: "Tags to attach on promotion." },
-        timestamp: { type: "string", description: "ISO-8601 timestamp." },
+        tags: { type: "array", items: { type: "string" }, description: "Tags to attach on new attempts or append on Q# promotion." },
+        timestamp: { type: "string", description: "Mode 1/2 only: ISO-8601 timestamp." },
         base_commit: {
           type: "string",
           description:
-            "Base commit for the change range. Omit to auto-chain from the latest pending Q# in this worktree or the fork point; must be a linear non-merge ancestor of tip_commit and cannot combine with backfill.",
+            "Mode 1/2 only: linear non-merge base commit; omit to auto-chain. Exclusive with backfill.",
         },
         tip_commit: {
           type: "string",
-          description: "Tip commit for the change range; defaults to HEAD. Cannot combine with backfill.",
+          description: "Mode 1/2 only: tip commit; defaults to HEAD. Exclusive with backfill.",
         },
         backfill: {
           type: "boolean",
           description:
-            "Mark as a historical or non-code entry with no live Git commit range; mutually exclusive with base_commit and tip_commit. Pair with commits when backfilling historical Git commits.",
+            "Mode 1/2 only: historical or non-code entry with no live Git range; exclusive with base_commit and tip_commit.",
         },
-      },
-      required: ["cwd", "what"],
-    },
-  },
-  {
-    name: "promote",
-    description:
-      "Accept or dismiss a queued Q# entry or finalized tool and standalone skill drafts; solo agents and top-level coordinators only. " +
-      "For Q# entries, deterministically lands or drops recorded Git commits and auto-commits .sim/ledger.json in tracked mode—no manual ledger commit or follow-up git status check is needed. " +
-      "If observed and verdict were already supplied in queue, call promote with only id without re-running summary. " +
-      "Pass exactly one target: id (Q#), skills=true, or skill (<name>).",
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        cwd: CWD_PROP,
-        id: {
-          type: "string",
-          description: "Q# entry ID to accept into .sim/ledger.json or dismiss; mutually exclusive with skills and skill.",
-        },
-        skills: {
+        promote: {
           type: "boolean",
-          description: "Promote all valid tool and standalone skill drafts in .sim/skill-drafts/; mutually exclusive with id, skill, and dismiss.",
-        },
-        skill: {
-          type: "string",
-          description: "Single skill draft name to promote, or delete when dismiss is true; works for both tools_dir and standalone skills and is mutually exclusive with id and skills.",
+          description:
+            "Solo/coordinator only (Mode 2 & Mode 3): accept into .sim/ledger.json, land or drop Git commits, and auto-commit .sim/ledger.json in tracked mode. Blocked inside active proposal batch worktrees.",
         },
         dismiss: {
           type: "boolean",
-          description: "Dismiss the specified Q# entry or single skill draft instead of promoting (cannot combine with skills=true).",
+          description: "Coordinator only (Mode 3, Q#): dismiss Q# and drop unlanded commits without writing ledger. Exclusive with promote.",
         },
         continue: {
           type: "boolean",
           description:
-            "Resume an in-progress cherry-pick, rebase, or revert conflict after resolving and staging files with git add. Q# only; cannot combine with skills, skill, or on_pushed.",
+            "Coordinator only (Mode 3, Q#): resume an in-progress cherry-pick, rebase, or revert conflict after resolving and staging with git add. Exclusive with on_pushed.",
         },
         on_pushed: {
           type: "string",
           enum: [...ON_PUSHED_MODES],
           description:
-            "How to drop Q# commits already pushed to @{upstream}: 'revert' adds a revert commit; 'rewrite' resets or rebases local history and requires force-push.",
+            "How to drop commits already pushed to @{upstream}: 'revert' adds a revert commit; 'rewrite' resets or rebases local history and requires force-push.",
         },
-        problem_id: { type: "string", description: "Override target P# problem ID; mutually exclusive with name." },
-        name: { type: "string", description: "Override problem title; mutually exclusive with problem_id." },
-        observed: {
+        problem_id: {
           type: "string",
-          description:
-            "Self-contained observed outcome without transient Q# references; omit if already supplied in queue, required for awaiting-feedback Q#.",
+          description: "Mode 3 only (Q# review): override target P# problem ID; exclusive with name.",
         },
-        verdict: {
-          type: "string",
-          enum: [...VERDICTS],
-          description:
-            "Final evaluated verdict; omit if already supplied in queue, required for awaiting-feedback Q#.",
-        },
-        reverted: { type: "boolean", description: "Override reverted flag." },
-        tags: { type: "array", items: { type: "string" }, description: "Extra tags to append." },
-        strict: { type: "boolean", description: "For skill promotion: fail if undocumented tools remain even in warn or off mode." },
       },
       required: ["cwd"],
     },

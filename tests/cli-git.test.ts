@@ -19,11 +19,13 @@ test("CLI queue -> find --id Q# -> promote / dismiss lifecycle (default summary 
   const badShow = runCliSync(p, ["show", "P1"]);
   assert.equal(badShow.status, 2);
   assert.match(badShow.stderr, /unknown command/);
+  assert.equal(runCliSync(p, ["queue", "--name", "Old", "--what", "Old"]).status, 2);
+  assert.equal(runCliSync(p, ["promote", "Q1"]).status, 2);
 
-  // Queue Q1 awaiting feedback and Q2 with local verdict
+  // Stage Q1 awaiting feedback and Q2 with local verdict via `sim record`
   const q1 = assertOk(
     runCliSync(p, [
-      "queue",
+      "record",
       "--name",
       "Onboarding tone",
       "--what",
@@ -40,7 +42,7 @@ test("CLI queue -> find --id Q# -> promote / dismiss lifecycle (default summary 
 
   const q2 = assertOk(
     runCliSync(p, [
-      "queue",
+      "record",
       "--name",
       "Throwaway noise",
       "--what",
@@ -70,15 +72,16 @@ test("CLI queue -> find --id Q# -> promote / dismiss lifecycle (default summary 
   assert.ok(showQ1.includes("Q1 [queued | awaiting feedback] Onboarding tone"));
   assert.ok(showQ1.includes("predicted: Feels collaborative instead of a form"));
 
-  // Promoting Q1 without observed/verdict fails; supplying them promotes Q1 into P1
-  assert.equal(runCliSync(p, ["promote", "Q1"]).status, 2);
+  // Bare `sim record Q1` without action fails; promoting Q1 without observed/verdict fails; supplying them promotes Q1 into P1
+  assert.equal(runCliSync(p, ["record", "Q1"]).status, 2);
+  assert.equal(runCliSync(p, ["record", "Q1", "--promote"]).status, 2);
   const promo1 = assertOk(
-    runCliSync(p, ["promote", "Q1", "--observed", "Confirmed in RTX repo onboarding", "--verdict", "fixed"]),
+    runCliSync(p, ["record", "Q1", "--promote", "--observed", "Confirmed in RTX repo onboarding", "--verdict", "fixed"]),
   );
   assert.ok(promo1.stdout.includes("Promoted Q1 -> Created P1: attempt 1 fixed"));
 
   // Dismissing Q2 cleans up .sim/queue.json and never writes to ledger
-  const dismissed = assertOk(runCliSync(p, ["promote", "Q2", "--dismiss"]));
+  const dismissed = assertOk(runCliSync(p, ["record", "Q2", "--dismiss"]));
   assert.equal(dismissed.stdout.trim(), "Dismissed Q2");
   assert.equal(fs.existsSync(path.join(p, ".sim", "queue.json")), false);
 
@@ -93,7 +96,7 @@ test("CLI queue -> find --id Q# -> promote / dismiss lifecycle (default summary 
   copyToyProject(nonGit, false);
   assertOk(runCliSync(nonGit, ["init"]));
   const nonGitCommit = runCliSync(nonGit, [
-    "queue",
+    "record",
     "--name",
     "Non-git commit check",
     "--what",
@@ -137,7 +140,7 @@ test("CLI queue captures and verifies base_commit and tip_commit across multi-co
   // Explicit multi-commit range using short hashes resolves & verifies to full 40-char SHAs
   assertOk(
     runCliSync(p, [
-      "queue",
+      "record",
       "--name",
       "Multi-commit refactor",
       "--what",
@@ -167,7 +170,7 @@ test("CLI queue captures and verifies base_commit and tip_commit across multi-co
 
   // Invalid commit hash rejected cleanly
   const badHash = runCliSync(p, [
-    "queue",
+    "record",
     "--name",
     "Bad hash",
     "--what",
@@ -180,7 +183,7 @@ test("CLI queue captures and verifies base_commit and tip_commit across multi-co
 
   // Reversed base/tip (base not an ancestor of tip) rejected cleanly
   const reversed = runCliSync(p, [
-    "queue",
+    "record",
     "--name",
     "Reversed range",
     "--what",
@@ -195,7 +198,7 @@ test("CLI queue captures and verifies base_commit and tip_commit across multi-co
 
   // --backfill cannot combine with --base-commit / --tip-commit
   const badBackfill = runCliSync(p, [
-    "queue",
+    "record",
     "--name",
     "Bad backfill",
     "--what",
@@ -207,10 +210,10 @@ test("CLI queue captures and verifies base_commit and tip_commit across multi-co
   assert.equal(badBackfill.status, 2);
   assert.match(badBackfill.stderr, /cannot combine 'backfill'/);
 
-  // sim queue --backfill skips git provenance and sim promote records + auto-commits .sim/ledger.json without touching step1/step2
+  // sim record --backfill skips git provenance and --promote records + auto-commits .sim/ledger.json without touching step1/step2
   assertOk(
     runCliSync(p, [
-      "queue",
+      "record",
       "--name",
       "Historical backfill",
       "--what",
@@ -228,14 +231,14 @@ test("CLI queue captures and verifies base_commit and tip_commit across multi-co
   assert.equal(q2Json.worktree, undefined);
   assert.equal(q2Json.branch, undefined);
 
-  const promoBackfill = assertOk(runCliSync(p, ["promote", "Q2"]));
+  const promoBackfill = assertOk(runCliSync(p, ["record", "Q2", "--promote"]));
   assert.ok(promoBackfill.stdout.includes("Promoted Q2 -> Created P1: attempt 1 falsified (reverted)"));
   assert.ok(promoBackfill.stdout.includes("git: committed .sim/ledger.json"), promoBackfill.stdout);
   assert.equal(fs.existsSync(path.join(p, "step1.txt")), true);
   assert.equal(fs.existsSync(path.join(p, "step2.txt")), true);
 
-  // sim promote --dismiss removes Q1's multi-commit range (rebasing the auto-committed .sim/ledger.json cleanly onto c1)
-  const dismissedGit = assertOk(runCliSync(p, ["promote", "Q1", "--dismiss"]));
+  // sim record Q1 --dismiss removes Q1's multi-commit range (rebasing the auto-committed .sim/ledger.json cleanly onto c1)
+  const dismissedGit = assertOk(runCliSync(p, ["record", "Q1", "--dismiss"]));
   assert.ok(dismissedGit.stdout.includes("Dismissed Q1"));
   assert.ok(dismissedGit.stdout.includes(`git: removed ${c1.slice(0, 7)}..${c3.slice(0, 7)}`), dismissedGit.stdout);
   assert.equal(fs.existsSync(path.join(p, "step1.txt")), false);
@@ -244,7 +247,7 @@ test("CLI queue captures and verifies base_commit and tip_commit across multi-co
   assert.ok(assertOk(runCliSync(p, ["summary"])).stdout.includes("Historical backfill"));
 
   // CLI --continue fails cleanly when combined with --on-pushed
-  assert.equal(runCliSync(p, ["promote", "Q1", "--continue", "--on-pushed", "revert"]).status, 2);
+  assert.equal(runCliSync(p, ["record", "Q1", "--continue", "--on-pushed", "revert"]).status, 2);
 });
 
 test("CLI Git E2E: worktree cherry-pick, conflicts (--continue & abort), auto-chain, stacked rebase, merge reject, and upstream guard", (t) => {
@@ -294,7 +297,7 @@ test("CLI Git E2E: worktree cherry-pick, conflicts (--continue & abort), auto-ch
 
   assertOk(
     runCliSync(wtA, [
-      "queue",
+      "record",
       "--name",
       "Feature A",
       "--what",
@@ -305,7 +308,7 @@ test("CLI Git E2E: worktree cherry-pick, conflicts (--continue & abort), auto-ch
       "fixed",
     ]),
   );
-  const pA = assertOk(runCliSync(primary, ["promote", "Q1"]));
+  const pA = assertOk(runCliSync(primary, ["record", "Q1", "--promote"]));
   assert.ok(pA.stdout.includes("git: cherry-picked "));
   assert.ok(pA.stdout.includes(`git: removed worktree ${wtA}`));
   assert.ok(pA.stdout.includes("git: deleted branch feat/a"));
@@ -315,7 +318,7 @@ test("CLI Git E2E: worktree cherry-pick, conflicts (--continue & abort), auto-ch
   assert.equal(fs.existsSync(path.join(primary, "a2.js")), true);
   assert.equal(fs.existsSync(wtA), false);
 
-  // 2. Cherry-pick conflict -> manual abort detection on --continue -> re-run -> resolve + sim promote Q1 --continue
+  // 2. Cherry-pick conflict -> manual abort detection on --continue -> re-run -> resolve + sim record Q1 --continue
   const wtB = path.join(root, "wt-b");
   git(primary, "worktree", "add", "-q", "-b", "feat/b", wtB);
   fs.writeFileSync(path.join(wtB, "app.js"), "export const version = 2;\n", "utf8");
@@ -326,10 +329,11 @@ test("CLI Git E2E: worktree cherry-pick, conflicts (--continue & abort), auto-ch
   git(primary, "add", "app.js");
   git(primary, "commit", "-q", "-m", "fix: bump version to 1.5");
 
-  assertOk(runCliSync(wtB, ["queue", "--name", "Version bump", "--what", "Bumped version to 2"]));
+  assertOk(runCliSync(wtB, ["record", "--name", "Version bump", "--what", "Bumped version to 2"]));
   const confB1 = runCliSync(primary, [
-    "promote",
+    "record",
     "Q1",
+    "--promote",
     "--observed",
     "Resolved conflict",
     "--verdict",
@@ -340,14 +344,15 @@ test("CLI Git E2E: worktree cherry-pick, conflicts (--continue & abort), auto-ch
 
   // Simulate manual abort: --continue detects abort and clears pending_git_op cleanly
   git(primary, "cherry-pick", "--abort");
-  const abortedCont = runCliSync(primary, ["promote", "Q1", "--continue"]);
+  const abortedCont = runCliSync(primary, ["record", "Q1", "--continue"]);
   assert.equal(abortedCont.status, 2);
   assert.match(abortedCont.stderr, /appears to have been aborted/);
 
-  // Re-run promote Q1 -> hits conflict again -> resolve + git add -> sim promote Q1 --continue succeeds!
+  // Re-run record Q1 --promote -> hits conflict again -> resolve + git add -> sim record Q1 --continue succeeds!
   const confB2 = runCliSync(primary, [
-    "promote",
+    "record",
     "Q1",
+    "--promote",
     "--observed",
     "Resolved conflict",
     "--verdict",
@@ -356,7 +361,7 @@ test("CLI Git E2E: worktree cherry-pick, conflicts (--continue & abort), auto-ch
   assert.equal(confB2.status, 2);
   fs.writeFileSync(path.join(primary, "app.js"), "export const version = 2.5;\n", "utf8");
   git(primary, "add", "app.js");
-  const contB = assertOk(runCliSync(primary, ["promote", "Q1", "--continue"]));
+  const contB = assertOk(runCliSync(primary, ["record", "Q1", "--continue"]));
   assert.ok(contB.stdout.includes("Promoted Q1 -> Created P2: attempt 1 fixed"));
   assert.ok(contB.stdout.includes(`git: removed worktree ${wtB}`));
   assert.equal(fs.existsSync(wtB), false);
@@ -370,7 +375,7 @@ test("CLI Git E2E: worktree cherry-pick, conflicts (--continue & abort), auto-ch
   const c1 = git(wtC, "rev-parse", "HEAD");
   assertOk(
     runCliSync(wtC, [
-      "queue",
+      "record",
       "--name",
       "Bad C1",
       "--what",
@@ -387,7 +392,7 @@ test("CLI Git E2E: worktree cherry-pick, conflicts (--continue & abort), auto-ch
   git(wtC, "commit", "-q", "-m", "feat: good");
   assertOk(
     runCliSync(wtC, [
-      "queue",
+      "record",
       "--name",
       "Good C2",
       "--what",
@@ -401,12 +406,12 @@ test("CLI Git E2E: worktree cherry-pick, conflicts (--continue & abort), auto-ch
 
   const qC2 = JSON.parse(assertOk(runCliSync(primary, ["find", "--id", "Q2", "--json"])).stdout);
   assert.equal(qC2.base_commit, c1);
-  assertOk(runCliSync(primary, ["promote", "Q2"]));
+  assertOk(runCliSync(primary, ["record", "Q2", "--promote"]));
   assert.equal(fs.existsSync(path.join(primary, "good.js")), true);
   assert.equal(fs.existsSync(path.join(primary, "bad.js")), false);
   assert.equal(fs.existsSync(wtC), true);
 
-  assertOk(runCliSync(primary, ["promote", "Q1"]));
+  assertOk(runCliSync(primary, ["record", "Q1", "--promote"]));
   assert.equal(fs.existsSync(path.join(primary, "bad.js")), false);
   assert.equal(fs.existsSync(wtC), false);
 
@@ -415,36 +420,36 @@ test("CLI Git E2E: worktree cherry-pick, conflicts (--continue & abort), auto-ch
   fs.writeFileSync(path.join(primary, "app.js"), "export const version = 3;\n", "utf8");
   git(primary, "add", "app.js");
   git(primary, "commit", "-q", "-m", "exp: stack Q1");
-  assertOk(runCliSync(primary, ["queue", "--name", "Stack Q1", "--what", "v3", "--base-commit", dBase]));
+  assertOk(runCliSync(primary, ["record", "--name", "Stack Q1", "--what", "v3", "--base-commit", dBase]));
 
   fs.writeFileSync(path.join(primary, "app.js"), "export const version = 4;\n", "utf8");
   git(primary, "add", "app.js");
   git(primary, "commit", "-q", "-m", "feat: stack Q2");
-  assertOk(runCliSync(primary, ["queue", "--name", "Stack Q2", "--what", "v4"]));
+  assertOk(runCliSync(primary, ["record", "--name", "Stack Q2", "--what", "v4"]));
 
   fs.writeFileSync(path.join(primary, "stack3.js"), "export const s3 = 3;\n", "utf8");
   git(primary, "add", "stack3.js");
   git(primary, "commit", "-q", "-m", "exp: stack Q3");
-  assertOk(runCliSync(primary, ["queue", "--name", "Stack Q3", "--what", "s3"]));
+  assertOk(runCliSync(primary, ["record", "--name", "Stack Q3", "--what", "s3"]));
 
-  const rebConf = runCliSync(primary, ["promote", "Q1", "--dismiss"]);
+  const rebConf = runCliSync(primary, ["record", "Q1", "--dismiss"]);
   assert.equal(rebConf.status, 2);
   assert.match(rebConf.stderr, /rebase conflict while removing Q1/);
 
   fs.writeFileSync(path.join(primary, "app.js"), "export const version = 4; // clean\n", "utf8");
   git(primary, "add", "app.js");
-  const contD = assertOk(runCliSync(primary, ["promote", "Q1", "--continue"]));
+  const contD = assertOk(runCliSync(primary, ["record", "Q1", "--continue"]));
   assert.ok(contD.stdout.includes("remapped Q2, Q3"));
 
   const qD2 = JSON.parse(assertOk(runCliSync(primary, ["find", "--id", "Q2", "--json"])).stdout);
   assert.equal(qD2.base_commit, dBase);
 
-  assertOk(runCliSync(primary, ["promote", "Q3", "--dismiss"]));
+  assertOk(runCliSync(primary, ["record", "Q3", "--dismiss"]));
   assert.equal(git(primary, "rev-parse", "HEAD"), qD2.tip_commit);
   assert.equal(fs.existsSync(path.join(primary, "stack3.js")), false);
-  assertOk(runCliSync(primary, ["promote", "Q2", "--observed", "Kept v4", "--verdict", "fixed"]));
+  assertOk(runCliSync(primary, ["record", "Q2", "--promote", "--observed", "Kept v4", "--verdict", "fixed"]));
 
-  // 5. Merge-commit rejection at `sim queue`
+  // 5. Merge-commit rejection at `sim record`
   const wtE = path.join(root, "wt-e");
   git(primary, "worktree", "add", "-q", "-b", "feat/e", wtE);
   fs.writeFileSync(path.join(wtE, "branch.js"), "1\n", "utf8");
@@ -456,7 +461,7 @@ test("CLI Git E2E: worktree cherry-pick, conflicts (--continue & abort), auto-ch
   git(primary, "commit", "-q", "-m", "main work");
 
   git(wtE, "merge", "--no-edit", "main");
-  const badMerge = runCliSync(wtE, ["queue", "--name", "Merge branch", "--what", "Has merge commit"]);
+  const badMerge = runCliSync(wtE, ["record", "--name", "Merge branch", "--what", "Has merge commit"]);
   assert.equal(badMerge.status, 2);
   assert.match(badMerge.stderr, /contains merge commit\(s\)/);
   git(primary, "worktree", "remove", "--force", wtE);
@@ -468,14 +473,14 @@ test("CLI Git E2E: worktree cherry-pick, conflicts (--continue & abort), auto-ch
   git(primary, "commit", "-q", "-m", "exp: pushed revert candidate");
   git(primary, "push", "-q", "origin", "main");
 
-  assertOk(runCliSync(primary, ["queue", "--name", "Pushed revert", "--what", "Already on origin/main"]));
-  const blockedPush = runCliSync(primary, ["promote", "Q1", "--dismiss"]);
+  assertOk(runCliSync(primary, ["record", "--name", "Pushed revert", "--what", "Already on origin/main"]));
+  const blockedPush = runCliSync(primary, ["record", "Q1", "--dismiss"]);
   assert.equal(blockedPush.status, 2);
   assert.match(blockedPush.stderr, /already pushed to origin\/main/);
   assert.match(blockedPush.stderr, /--on-pushed revert/);
   assert.match(blockedPush.stderr, /--on-pushed rewrite/);
 
-  const revertedPush = assertOk(runCliSync(primary, ["promote", "Q1", "--dismiss", "--on-pushed", "revert"]));
+  const revertedPush = assertOk(runCliSync(primary, ["record", "Q1", "--dismiss", "--on-pushed", "revert"]));
   assert.ok(revertedPush.stdout.includes("non-rewriting revert commit"), revertedPush.stdout);
   assert.equal(fs.existsSync(path.join(primary, "pushed-revert.js")), false);
   assert.ok(git(primary, "log", "--format=%s").includes("exp: pushed revert candidate"));
@@ -485,8 +490,8 @@ test("CLI Git E2E: worktree cherry-pick, conflicts (--continue & abort), auto-ch
   git(primary, "commit", "-q", "-m", "exp: pushed rewrite candidate");
   git(primary, "push", "-q", "origin", "main");
 
-  assertOk(runCliSync(primary, ["queue", "--name", "Pushed rewrite", "--what", "Solo force-reset candidate"]));
-  const rewrittenPush = assertOk(runCliSync(primary, ["promote", "Q1", "--dismiss", "--on-pushed", "rewrite"]));
+  assertOk(runCliSync(primary, ["record", "--name", "Pushed rewrite", "--what", "Solo force-reset candidate"]));
+  const rewrittenPush = assertOk(runCliSync(primary, ["record", "Q1", "--dismiss", "--on-pushed", "rewrite"]));
   assert.ok(rewrittenPush.stdout.includes("git: removed "), rewrittenPush.stdout);
   assert.equal(fs.existsSync(path.join(primary, "pushed-rewrite.js")), false);
   assert.equal(git(primary, "log", "--format=%s").includes("exp: pushed rewrite candidate"), false);

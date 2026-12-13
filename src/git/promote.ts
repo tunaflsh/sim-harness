@@ -15,6 +15,7 @@ import {
 import { normalizeSlashes } from "../core/utils.js";
 import { LEDGER_FILE } from "../ledger/store.js";
 import {
+  OnPushedGuardError,
   PromoteConflictError,
   type ContinuePromoteGitOptions,
   type ContinuePromoteGitResult,
@@ -57,8 +58,8 @@ function formatConflictMessage(params: {
   const { title, conflicts, qid, abortCmd, retryVerb = "call" } = params;
   const filesBlock = `  conflicted files:\n${conflicts.map((f) => `    - ${f}`).join("\n")}`;
   const action = abortCmd
-    ? `Resolve the conflicts and run \`git add <files>\`, then ${retryVerb} \`promote\` for ${qid} with \`continue: true\` (\`sim promote ${qid} --continue\`) — or abort with \`${abortCmd}\`.`
-    : `Resolve and stage them with \`git add <files>\`, then ${retryVerb} \`promote\` for ${qid} with \`continue: true\` (\`sim promote ${qid} --continue\`).`;
+    ? `Resolve the conflicts and run \`git add <files>\`, then ${retryVerb} \`record\` for ${qid} with \`continue: true\` (\`sim record ${qid} --continue\`) — or abort with \`${abortCmd}\`.`
+    : `Resolve and stage them with \`git add <files>\`, then ${retryVerb} \`record\` for ${qid} with \`continue: true\` (\`sim record ${qid} --continue\`).`;
   return `${title}:\n${filesBlock}\n${action}`;
 }
 
@@ -99,9 +100,9 @@ function dropCommitsFromWorktree(params: {
     const oldestInRange = rangeChron[0] ?? tipCommit;
     if (runGit(targetDir, ["merge-base", "--is-ancestor", oldestInRange, "@{upstream}"]).ok) {
       if (!onPushed) {
-        throw new SimError(
+        throw new OnPushedGuardError(
           `commits for ${qid} (${rangeLabel}) are already pushed to ${upstreamRes.stdout}. ` +
-            `Ask the user whether to add a non-rewriting revert commit or force-rewrite history, then re-run \`promote\` with ` +
+            `Ask the user whether to add a non-rewriting revert commit or force-rewrite history, then re-run \`record\` for ${qid} with ` +
             `\`on_pushed: "revert"\` (\`--on-pushed revert\`) or \`on_pushed: "rewrite"\` (\`--on-pushed rewrite\`, requires force-pushing ${upstreamRes.stdout}).`,
         );
       }
