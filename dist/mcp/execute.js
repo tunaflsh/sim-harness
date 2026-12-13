@@ -8,6 +8,7 @@ import { SimError } from "../core/errors.js";
 import { isPlainObject } from "../core/utils.js";
 import { ON_PUSHED_MODES } from "../git/types.js";
 import { LEDGER_FILE } from "../ledger/store.js";
+import { isVerdict, VERDICTS } from "../ledger/types.js";
 import { buildUsageEvent, extractErrorInfo, isUsageToolName, recordUsageEvent, } from "../usage/store.js";
 import { optBool, optInt, optNonEmptyString, optString, optStringArray, rejectUnknownKeys, reqString, requireProjectRoots, resolveStartCwd, } from "./args.js";
 import { SIM_TOOL_NAMES, TOOL_BY_NAME } from "./schemas.js";
@@ -24,6 +25,9 @@ function extractPromoteOverrides(rawArgs) {
     }
     const observed = optString(rawArgs, "observed");
     const verdict = optString(rawArgs, "verdict");
+    if (verdict !== undefined && !isVerdict(verdict)) {
+        throw new SimError(`'verdict' must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(verdict)}`);
+    }
     const reverted = optBool(rawArgs, "reverted");
     const tags = optStringArray(rawArgs, "tags");
     return {
@@ -88,7 +92,8 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                     root: cwd,
                     installGitHook: shouldInstallHook,
                     createDir: true,
-                    validateExistingLedger: false,
+                    validateExistingLedger: true,
+                    preValidate: true,
                     worktreeLabel: "'init'",
                     patch: {
                         ...(toolsDir !== undefined ? { toolsDir } : {}),
@@ -153,6 +158,9 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const predicted = optString(rawArgs, "predicted");
                 const observed = optString(rawArgs, "observed");
                 const verdict = optString(rawArgs, "verdict");
+                if (verdict !== undefined && !isVerdict(verdict)) {
+                    throw new SimError(`'verdict' must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(verdict)}`);
+                }
                 const reverted = optBool(rawArgs, "reverted");
                 const files = optStringArray(rawArgs, "files") ?? [];
                 const evidence = optStringArray(rawArgs, "evidence") ?? [];
@@ -268,13 +276,14 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 usageRoots = roots;
                 const { simRoot, worktreeRoot } = roots;
                 const statusOnly = optBool(rawArgs, "status") ?? false;
-                const batchId = optNonEmptyString(rawArgs, "batch_id");
+                const rawBatchId = optString(rawArgs, "batch_id");
+                const batchId = rawBatchId !== undefined && rawBatchId.trim() ? rawBatchId.trim() : undefined;
                 if (statusOnly) {
                     usageMeta.outcome = "status";
                     const res = executeProposeStatus({ simRoot, batchId });
                     return emitSuccess("propose", roots, { text: res.text.trimEnd() });
                 }
-                if (batchId !== undefined) {
+                if (rawBatchId !== undefined) {
                     throw new SimError("'batch_id' is status-only; pass 'status: true'");
                 }
                 const goal = optString(rawArgs, "goal");
@@ -307,7 +316,7 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const observed = optString(rawArgs, "observed");
                 const dismissAll = optBool(rawArgs, "dismiss_all") ?? false;
                 let falsified;
-                if (rawArgs.falsified !== undefined) {
+                if (rawArgs.falsified !== undefined && rawArgs.falsified !== null) {
                     if (!Array.isArray(rawArgs.falsified)) {
                         throw new SimError("'falsified' must be a list of { id, observed } objects");
                     }

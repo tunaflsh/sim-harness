@@ -46,10 +46,6 @@ export const DEFAULT_CONFIG: SimConfig = {
   queue_rule: "",
 };
 
-export function simDir(root: string): string {
-  return path.join(root, SIM_DIR);
-}
-
 export function configPath(root: string): string {
   return path.join(root, SIM_DIR, CONFIG_FILE);
 }
@@ -119,7 +115,8 @@ export function resolveSimRoots(start?: string): SimRoots | null {
 
 /**
  * Exclusive advisory lockfile (`.sim/.lock`) guarding read-modify-write cycles
- * of `.sim/ledger.json`, `.sim/config.json`, and synced instruction files.
+ * of `.sim/ledger.json`, `.sim/queue.json`, `.sim/proposals.json`, `.sim/config.json`,
+ * `.sim/skill-drafts/`, and synced instruction files.
  */
 export function withProjectLock<T>(
   root: string,

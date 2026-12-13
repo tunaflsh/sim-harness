@@ -1,7 +1,7 @@
 import * as readline from "node:readline/promises";
 import { SimError } from "../core/errors.js";
-import { parseTargets } from "./argv.js";
-export async function promptLine(askRaw, prompt, def) {
+import { splitCsv } from "./argv.js";
+async function promptLine(askRaw, prompt, def) {
     let ans;
     try {
         ans = (await askRaw(`${prompt} [${def}]: `)).trim();
@@ -43,7 +43,7 @@ export async function promptInteractiveInit(io, cfg) {
         cfg.vcs_mode = (await promptLine(askRaw, "3a. VCS mode (tracked = commit .sim/, local = .git/info/exclude)", cfg.vcs_mode));
         const defaultTargets = cfg.sync_targets.join(",") || "none";
         const targetsStr = await promptLine(askRaw, "3b. Sync targets (comma-separated relative file paths, or 'none')", defaultTargets);
-        cfg.sync_targets = targetsStr.toLowerCase() === "none" ? [] : parseTargets([targetsStr]);
+        cfg.sync_targets = targetsStr.toLowerCase() === "none" ? [] : splitCsv([targetsStr]);
         return cfg;
     }
     finally {

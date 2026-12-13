@@ -16,7 +16,7 @@ import {
 export const SKILL_FILE = "SKILL.md";
 export const SKILL_DRAFTS_DIR = `${SIM_DIR}/skill-drafts`;
 
-export function normalizeDraftStem(raw: string): string {
+function normalizeDraftStem(raw: string): string {
   const trimmed = raw.trim().replace(/\.md$/i, "");
   if (!trimmed || trimmed.startsWith(".") || trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes("..")) {
     throw new SimError(`invalid skill draft name ${JSON.stringify(raw)}`);
@@ -40,7 +40,7 @@ export function dismissSkillDraft(root: string, rawStem: string): string {
   return rel;
 }
 
-export function listDraftFiles(root: string): Map<string, string> {
+function listDraftFiles(root: string): Map<string, string> {
   const draftsAbsDir = path.join(root, SKILL_DRAFTS_DIR);
   const out = new Map<string, string>();
   let entries: fs.Dirent[];
@@ -58,7 +58,7 @@ export function listDraftFiles(root: string): Map<string, string> {
       continue;
     }
     const stem = e.name.slice(0, -3);
-    if (!stem) {
+    if (!stem || stem.includes("..")) {
       continue;
     }
     if (!isExistingFile(path.join(draftsAbsDir, e.name))) {
@@ -69,7 +69,7 @@ export function listDraftFiles(root: string): Map<string, string> {
   return out;
 }
 
-export function validateDraft(draftAbsPath: string, expectedName: string): { ok: boolean; problem: string } {
+function validateDraft(draftAbsPath: string, expectedName: string): { ok: boolean; problem: string } {
   const res = validateSkill(draftAbsPath, expectedName);
   return {
     ok: res.ok,
@@ -77,20 +77,20 @@ export function validateDraft(draftAbsPath: string, expectedName: string): { ok:
   };
 }
 
-export function promoteDraftFile(
+function promoteDraftFile(
   root: string,
   skillsDir: string,
   stem: string,
   draftRel: string,
 ): PromotedSkill;
-export function promoteDraftFile(
+function promoteDraftFile(
   root: string,
   skillsDir: string,
   stem: string,
   draftRel: string,
   options: { skipInvalid: true },
 ): PromotedSkill | null;
-export function promoteDraftFile(
+function promoteDraftFile(
   root: string,
   skillsDir: string,
   stem: string,

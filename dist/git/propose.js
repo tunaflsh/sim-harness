@@ -72,28 +72,37 @@ export function proposeProjectDirName(canonSimRoot) {
     const shortHash = crypto.createHash("sha256").update(canonSimRoot).digest("hex").slice(0, 6);
     return `sim-${projectSeg}-${shortHash}`;
 }
-function expandHomeDir(raw) {
+function expandHomeDir(raw, env) {
+    const home = env?.HOME || env?.USERPROFILE || os.homedir();
     if (raw === "~") {
-        return os.homedir();
+        return home;
     }
     if (raw.startsWith("~/") || raw.startsWith("~\\")) {
-        return path.join(os.homedir(), raw.slice(2));
+        return path.join(home, raw.slice(2));
     }
     return raw;
 }
-function readGitProposeDir(primaryTop, scope) {
-    const res = runGit(primaryTop, ["config", `--${scope}`, "--get", PROPOSE_DIR_GIT_KEY]);
+function readGitProposeDir(primaryTop, scope, env) {
+    const extraEnv = env
+        ? Object.fromEntries(Object.entries(env).filter((entry) => typeof entry[1] === "string"))
+        : undefined;
+    const res = runGit(primaryTop, ["config", `--${scope}`, "--includes", "--get", PROPOSE_DIR_GIT_KEY], extraEnv);
     if (!res.ok) {
         return undefined;
     }
     return res.stdout;
 }
+function spaceHintForError(detail) {
+    return /no space left on device|enospc/i.test(detail)
+        ? `; if tmpfs is full, set \`git config ${PROPOSE_DIR_GIT_KEY} ${PROPOSE_WORKTREES_DIR}\` or \`${PROPOSE_DIR_ENV}=/path/to/mount\``
+        : "";
+}
 function resolveConfiguredProposeDir(options) {
-    const { raw, source, simRoot, canonSimRoot, canonPrimaryTop, allowedWorktreesRoot } = options;
+    const { raw, source, simRoot, canonSimRoot, canonPrimaryTop, allowedWorktreesRoot, env } = options;
     if (raw === "") {
         throw new SimError(`${source} cannot be empty; set it to "${PROPOSE_WORKTREES_DIR}" or an external directory outside the Git repository (${canonPrimaryTop}), or unset it`);
     }
-    const expanded = expandHomeDir(raw);
+    const expanded = expandHomeDir(raw, env);
     const resolved = path.resolve(simRoot, expanded);
     const canon = realpathSafe(resolved);
     const outsideRepo = !isWithinDir(canon, canonPrimaryTop);
@@ -107,11 +116,11 @@ function resolveConfiguredProposeDir(options) {
     return path.join(resolved, proposeProjectDirName(canonSimRoot));
 }
 export function resolveProposeParentDir(options) {
-    const { simRoot, primaryTop } = options;
+    const { simRoot, primaryTop, env } = options;
     const canonSimRoot = realpathSafe(simRoot);
     const canonPrimaryTop = realpathSafe(primaryTop);
     const allowedWorktreesRoot = realpathSafe(path.join(canonSimRoot, SIM_DIR, "worktrees"));
-    const localGitRaw = readGitProposeDir(canonPrimaryTop, "local");
+    const localGitRaw = readGitProposeDir(canonPrimaryTop, "local", env);
     if (localGitRaw !== undefined) {
         return resolveConfiguredProposeDir({
             raw: localGitRaw,
@@ -120,9 +129,10 @@ export function resolveProposeParentDir(options) {
             canonSimRoot,
             canonPrimaryTop,
             allowedWorktreesRoot,
+            env,
         });
     }
-    const envRaw = (options.env ?? process.env)[PROPOSE_DIR_ENV];
+    const envRaw = (env ?? process.env)[PROPOSE_DIR_ENV];
     if (envRaw !== undefined && envRaw.trim() !== "") {
         return resolveConfiguredProposeDir({
             raw: envRaw.trim(),
@@ -131,9 +141,10 @@ export function resolveProposeParentDir(options) {
             canonSimRoot,
             canonPrimaryTop,
             allowedWorktreesRoot,
+            env,
         });
     }
-    const globalGitRaw = readGitProposeDir(canonPrimaryTop, "global");
+    const globalGitRaw = readGitProposeDir(canonPrimaryTop, "global", env);
     if (globalGitRaw !== undefined) {
         return resolveConfiguredProposeDir({
             raw: globalGitRaw,
@@ -142,6 +153,7 @@ export function resolveProposeParentDir(options) {
             canonSimRoot,
             canonPrimaryTop,
             allowedWorktreesRoot,
+            env,
         });
     }
     const defaultDir = path.join(os.tmpdir(), proposeProjectDirName(canonSimRoot));
@@ -232,7 +244,7 @@ export function prepareProposalWorktrees(options) {
         const branch = `sim/propose-${batchLower}-${i}`;
         const rawPath = path.join(rawParentDir, `${batchLower}-${i}`);
         if (runGitReadOnly(primaryTop, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).ok) {
-            throw new SimError(`branch ${branch} already exists; clean up or choose a different batch`);
+            throw new SimError(`branch ${branch} already exists; clean up the existing branch before running 'propose'`);
         }
         if (fs.existsSync(rawPath)) {
             throw new SimError(`worktree path ${rawPath} already exists; clean up before running 'propose'`);
@@ -245,24 +257,21 @@ export function prepareProposalWorktrees(options) {
     }
     catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
-        const spaceHint = /no space left on device|enospc/i.test(detail)
-            ? `; if tmpfs is full, set \`git config ${PROPOSE_DIR_GIT_KEY} ${PROPOSE_WORKTREES_DIR}\` or \`${PROPOSE_DIR_ENV}=/path/to/mount\``
-            : "";
-        throw new SimError(`failed to create proposal worktree root ${rawParentDir}: ${detail}${spaceHint}`);
+        throw new SimError(`failed to create proposal worktree root ${rawParentDir}: ${detail}${spaceHintForError(detail)}`);
     }
     const resolvedParentDir = realpathSafe(rawParentDir);
     const created = [];
+    let failingPlan = null;
     try {
         for (const plan of planned) {
             const slotPath = path.join(resolvedParentDir, `${batchLower}-${plan.index}`);
+            failingPlan = { branch: plan.branch, slotPath };
             const addRes = runGit(primaryTop, ["worktree", "add", "-b", plan.branch, slotPath, baseCommit]);
             if (!addRes.ok) {
                 const detail = addRes.stderr || addRes.stdout || "unknown error";
-                const spaceHint = /no space left on device|enospc/i.test(detail)
-                    ? `; if tmpfs is full, set \`git config ${PROPOSE_DIR_GIT_KEY} ${PROPOSE_WORKTREES_DIR}\` or \`${PROPOSE_DIR_ENV}=/path/to/mount\``
-                    : "";
-                throw new SimError(`failed to create worktree ${slotPath} on branch ${plan.branch}: ${detail}${spaceHint}`);
+                throw new SimError(`failed to create worktree ${slotPath} on branch ${plan.branch}: ${detail}${spaceHintForError(detail)}`);
             }
+            failingPlan = null;
             created.push({
                 index: plan.index,
                 branch: plan.branch,
@@ -271,6 +280,23 @@ export function prepareProposalWorktrees(options) {
         }
     }
     catch (err) {
+        if (failingPlan) {
+            if (fs.existsSync(failingPlan.slotPath)) {
+                const rmFail = runGit(primaryTop, ["worktree", "remove", "--force", failingPlan.slotPath]);
+                if (!rmFail.ok) {
+                    try {
+                        fs.rmSync(failingPlan.slotPath, { recursive: true, force: true });
+                    }
+                    catch {
+                        // ignore
+                    }
+                }
+            }
+            runGit(primaryTop, ["worktree", "prune"]);
+            if (runGitReadOnly(primaryTop, ["show-ref", "--verify", "--quiet", `refs/heads/${failingPlan.branch}`]).ok) {
+                runGit(primaryTop, ["branch", "-D", failingPlan.branch]);
+            }
+        }
         for (const slot of [...created].reverse()) {
             runGit(primaryTop, ["worktree", "remove", "--force", slot.worktree]);
             runGit(primaryTop, ["branch", "-D", slot.branch]);

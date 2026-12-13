@@ -3,6 +3,7 @@ import * as path from "node:path";
 
 import { isInitialized, loadConfig, lockPath, SIM_DIR } from "../config.js";
 import { atomicWrite, fileSize, realpathSafe } from "../core/fs.js";
+import { releaseFileLockSync, tryAcquireFileLockSync } from "../core/lock.js";
 import { isPlainObject, nowIso, oneLine } from "../core/utils.js";
 import { configureVcs, gitExcludePath } from "../sync/vcs.js";
 import {
@@ -32,10 +33,6 @@ interface ExcludeCacheEntry {
 }
 
 const excludeCache = new Map<string, ExcludeCacheEntry>();
-
-export function clearUsageExcludeCache(): void {
-  excludeCache.clear();
-}
 
 export function usagePath(simRoot: string): string {
   return path.join(simRoot, SIM_DIR, USAGE_FILE);
@@ -181,20 +178,8 @@ export function ensureUsageExcluded(simRoot: string): void {
 
 function rotateUsageLog(simRoot: string, filePath: string, maxBytes: number, keepBytes: number): void {
   const lp = lockPath(simRoot);
-  let fd: number | null = null;
-  try {
-    fd = fs.openSync(lp, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o666);
-    fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, purpose: "usage-rotate" }), "utf8");
-    fs.closeSync(fd);
-    fd = null;
-  } catch {
-    if (fd !== null) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // ignore
-      }
-    }
+  const token = tryAcquireFileLockSync(lp);
+  if (!token) {
     return;
   }
 
@@ -221,11 +206,7 @@ function rotateUsageLog(simRoot: string, filePath: string, maxBytes: number, kee
     }
     atomicWrite(filePath, keptBuf.toString("utf8"));
   } finally {
-    try {
-      fs.unlinkSync(lp);
-    } catch {
-      // ignore
-    }
+    releaseFileLockSync(lp, token);
   }
 }
 
@@ -266,7 +247,7 @@ export function recordUsageEvent(simRoot: string, event: UsageEvent, options: Re
 
 function parseUsageEvent(raw: unknown): UsageEvent | null {
   if (!isPlainObject(raw)) return null;
-  if (typeof raw.ts !== "string" || !raw.ts) return null;
+  if (typeof raw.ts !== "string" || !raw.ts || !Number.isFinite(Date.parse(raw.ts))) return null;
   if (typeof raw.tool !== "string" || !VALID_TOOLS.has(raw.tool)) return null;
   if (typeof raw.channel !== "string" || !VALID_CHANNELS.has(raw.channel)) return null;
   if (typeof raw.ok !== "boolean") return null;

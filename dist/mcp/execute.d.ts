@@ -4,7 +4,6 @@ export interface SimToolResult {
     isError?: boolean;
 }
 export declare function executeSimTool(toolName: string, rawArgs: unknown, opts?: {
-    env?: NodeJS.ProcessEnv;
     defaultCwd?: string;
     channel?: UsageChannel;
 }): Promise<SimToolResult>;

@@ -146,7 +146,6 @@ export {
 } from "./usage/types.js";
 export {
   buildUsageEvent,
-  clearUsageExcludeCache,
   ensureUsageExcluded,
   extractErrorInfo,
   isUsageToolName,

@@ -2,11 +2,13 @@ import { loadConfig, withProjectLock } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { isStrictInt, nowIso } from "../core/utils.js";
 import { findMatchingQueueItems, inspectProposalBatch, prepareProposalWorktrees, removeProposalSlot, requirePrimaryGitWorktree, resolveProposeParentDir, } from "../git/propose.js";
+import { logAttempt } from "../ledger/ops.js";
+import { loadLedger } from "../ledger/store.js";
 import { isVerdict, VERDICTS } from "../ledger/types.js";
 import { batchIdNum, DEFAULT_PROPOSE_COUNT, getProposalBatch, loadProposalStore, MAX_PROPOSE_COUNT, MIN_PROPOSE_COUNT, removeProposalBatch, resolveProposalBatch, saveProposalStore, } from "../proposals.js";
-import { canonicalQueueId, loadQueue } from "../queue.js";
+import { canonicalQueueId, loadQueue, removeQueueItem, saveQueue } from "../queue.js";
 import { configureVcs } from "../sync/vcs.js";
-import { executePromoteAccept, executePromoteDismiss, } from "./queue-promote.js";
+import { buildLogInputFromQueueItem, executePromoteAccept, executePromoteDismiss, } from "./queue-promote.js";
 export function renderProposalDispatchPlan(batch) {
     const lines = [
         `## Proposal Dispatch Plan (${batch.id})`,
@@ -107,7 +109,7 @@ export async function executeProposePrepare(options) {
     const setupCmd = options.setupCmd?.trim() || undefined;
     return withProjectLock(options.simRoot, () => {
         const cfg = loadConfig(options.simRoot);
-        const { primaryTop } = requirePrimaryGitWorktree(options.callingDir, "propose prepare");
+        const { primaryTop, primaryBranch } = requirePrimaryGitWorktree(options.callingDir, "propose prepare");
         const parentDir = resolveProposeParentDir({
             simRoot: options.simRoot,
             primaryTop,
@@ -136,7 +138,20 @@ export async function executeProposePrepare(options) {
         };
         store.next_id += 1;
         store.batches.push(batch);
-        saveProposalStore(options.simRoot, store);
+        try {
+            saveProposalStore(options.simRoot, store);
+        }
+        catch (err) {
+            for (const slot of [...prep.slots].reverse()) {
+                try {
+                    removeProposalSlot(primaryTop, primaryBranch, slot, options.simRoot);
+                }
+                catch {
+                    // Best-effort rollback if proposal store write fails.
+                }
+            }
+            throw err;
+        }
         return {
             batch,
             text: renderProposalDispatchPlan(batch),
@@ -206,6 +221,9 @@ export async function executeSelect(options) {
         if (!isVerdict(winnerVerdict)) {
             throw new SimError(`'verdict' must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(winnerVerdict)}`);
         }
+        if (winnerVerdict === "falsified") {
+            throw new SimError(`cannot select ${winnerId} as 'winner' with verdict 'falsified'; use 'dismiss_all: true' and record it under 'falsified' instead`);
+        }
     }
     const falsifiedEntries = [];
     const falsifiedSet = new Set();
@@ -228,12 +246,25 @@ export async function executeSelect(options) {
         falsifiedSet.add(qid);
         falsifiedEntries.push({ id: qid, observed: obs });
     }
+    // Dry-run ledger mutations for winner and all falsified entries upfront so an invalid target
+    // (e.g. archived P#) fails cleanly before landing winner or mutating Git/worktrees.
+    const dryLedger = structuredClone(loadLedger(options.simRoot));
+    if (winnerId) {
+        const winnerItem = batchItemsById.get(winnerId);
+        const winnerLog = buildLogInputFromQueueItem(winnerItem, { verdict: winnerVerdict, observed: winnerObserved, reverted: false }, options.style);
+        logAttempt(dryLedger, winnerLog);
+    }
+    for (const entry of falsifiedEntries) {
+        const item = batchItemsById.get(entry.id);
+        const falsifiedLog = buildLogInputFromQueueItem(item, { verdict: "falsified", observed: entry.observed, reverted: true }, options.style);
+        logAttempt(dryLedger, falsifiedLog);
+    }
     let promoted;
     if (winnerId) {
         promoted = await executePromoteAccept({
             simRoot: options.simRoot,
             qid: winnerId,
-            overrides: { verdict: winnerVerdict, observed: winnerObserved },
+            overrides: { verdict: winnerVerdict, observed: winnerObserved, reverted: false },
             style: options.style,
         });
     }
@@ -242,7 +273,7 @@ export async function executeSelect(options) {
         const res = await executePromoteAccept({
             simRoot: options.simRoot,
             qid: entry.id,
-            overrides: { verdict: "falsified", observed: entry.observed },
+            overrides: { verdict: "falsified", observed: entry.observed, reverted: true },
             style: options.style,
         });
         falsifiedResults.push(res);
@@ -254,19 +285,35 @@ export async function executeSelect(options) {
         const res = await executePromoteDismiss({ simRoot: options.simRoot, qid });
         dismissedResults.push(res);
     }
-    // Clean up any remaining unqueued/crashed-worker slots and close the batch.
+    // Clean up any remaining unqueued/crashed-worker slots, dismiss any late-arriving batch Q#, and close the batch.
     const cleanedOrphanSlots = [];
     const cleanupNotes = [];
     await withProjectLock(options.simRoot, () => {
         const latestStore = loadProposalStore(options.simRoot);
         const currentBatch = latestStore.batches.find((b) => b.id === batch.id);
         const slotsToClean = currentBatch ? currentBatch.slots : batch.slots;
+        const latestQueue = loadQueue(options.simRoot);
+        let queueDirty = false;
         for (const slot of slotsToClean) {
+            for (const lateItem of findMatchingQueueItems(slot, latestQueue.items)) {
+                removeQueueItem(latestQueue, lateItem.id);
+                queueDirty = true;
+                dismissedResults.push({
+                    dismissed: true,
+                    qid: lateItem.id,
+                    summaryLine: `Dismissed ${lateItem.id}`,
+                    gitNotes: [],
+                    warnings: [],
+                });
+            }
             const rm = removeProposalSlot(primaryTop, primaryBranch, slot, options.simRoot);
             if (rm.removedWorktree || rm.removedBranch) {
                 cleanedOrphanSlots.push(slot.index);
             }
             cleanupNotes.push(...rm.notes);
+        }
+        if (queueDirty) {
+            saveQueue(options.simRoot, latestQueue);
         }
         if (currentBatch) {
             removeProposalBatch(latestStore, batch.id);

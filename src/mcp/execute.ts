@@ -30,6 +30,7 @@ import { SimError } from "../core/errors.js";
 import { isPlainObject } from "../core/utils.js";
 import { ON_PUSHED_MODES, type OnPushedMode, type PendingPromoteOverrides } from "../git/types.js";
 import { LEDGER_FILE } from "../ledger/store.js";
+import { isVerdict, VERDICTS } from "../ledger/types.js";
 import {
   buildUsageEvent,
   extractErrorInfo,
@@ -69,6 +70,9 @@ function extractPromoteOverrides(rawArgs: Record<string, unknown>): PendingPromo
   }
   const observed = optString(rawArgs, "observed");
   const verdict = optString(rawArgs, "verdict");
+  if (verdict !== undefined && !isVerdict(verdict)) {
+    throw new SimError(`'verdict' must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(verdict)}`);
+  }
   const reverted = optBool(rawArgs, "reverted");
   const tags = optStringArray(rawArgs, "tags");
 
@@ -85,7 +89,7 @@ function extractPromoteOverrides(rawArgs: Record<string, unknown>): PendingPromo
 export async function executeSimTool(
   toolName: string,
   rawArgs: unknown,
-  opts: { env?: NodeJS.ProcessEnv; defaultCwd?: string; channel?: UsageChannel } = {},
+  opts: { defaultCwd?: string; channel?: UsageChannel } = {},
 ): Promise<SimToolResult> {
   const startMs = Date.now();
   const channel: UsageChannel = opts.channel ?? "mcp";
@@ -158,7 +162,8 @@ export async function executeSimTool(
           root: cwd,
           installGitHook: shouldInstallHook,
           createDir: true,
-          validateExistingLedger: false,
+          validateExistingLedger: true,
+          preValidate: true,
           worktreeLabel: "'init'",
           patch: {
             ...(toolsDir !== undefined ? { toolsDir } : {}),
@@ -233,6 +238,9 @@ export async function executeSimTool(
         const predicted = optString(rawArgs, "predicted");
         const observed = optString(rawArgs, "observed");
         const verdict = optString(rawArgs, "verdict");
+        if (verdict !== undefined && !isVerdict(verdict)) {
+          throw new SimError(`'verdict' must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(verdict)}`);
+        }
         const reverted = optBool(rawArgs, "reverted");
         const files = optStringArray(rawArgs, "files") ?? [];
         const evidence = optStringArray(rawArgs, "evidence") ?? [];
@@ -362,7 +370,8 @@ export async function executeSimTool(
         usageRoots = roots;
         const { simRoot, worktreeRoot } = roots;
         const statusOnly = optBool(rawArgs, "status") ?? false;
-        const batchId = optNonEmptyString(rawArgs, "batch_id");
+        const rawBatchId = optString(rawArgs, "batch_id");
+        const batchId = rawBatchId !== undefined && rawBatchId.trim() ? rawBatchId.trim() : undefined;
 
         if (statusOnly) {
           usageMeta.outcome = "status";
@@ -370,7 +379,7 @@ export async function executeSimTool(
           return emitSuccess("propose", roots, { text: res.text.trimEnd() });
         }
 
-        if (batchId !== undefined) {
+        if (rawBatchId !== undefined) {
           throw new SimError("'batch_id' is status-only; pass 'status: true'");
         }
         const goal = optString(rawArgs, "goal");
@@ -406,7 +415,7 @@ export async function executeSimTool(
         const dismissAll = optBool(rawArgs, "dismiss_all") ?? false;
 
         let falsified: SelectFalsifiedEntry[] | undefined;
-        if (rawArgs.falsified !== undefined) {
+        if (rawArgs.falsified !== undefined && rawArgs.falsified !== null) {
           if (!Array.isArray(rawArgs.falsified)) {
             throw new SimError("'falsified' must be a list of { id, observed } objects");
           }

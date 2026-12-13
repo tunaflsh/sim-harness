@@ -34,6 +34,8 @@ export function initGitRepo(dir: string): void {
   spawnSync("git", ["config", "user.email", "sim-test@example.com"], { cwd: dir, encoding: "utf8" });
   spawnSync("git", ["config", "commit.gpgsign", "false"], { cwd: dir, encoding: "utf8" });
   spawnSync("git", ["config", "tag.gpgsign", "false"], { cwd: dir, encoding: "utf8" });
+  // Isolate tests from any host-global core.hooksPath in ~/.gitconfig.
+  spawnSync("git", ["config", "core.hooksPath", ".git/hooks"], { cwd: dir, encoding: "utf8" });
 }
 
 export function copyToyProject(dest: string, withGit = true): string {
@@ -60,23 +62,32 @@ export function runCliSync(
 }
 
 export function runCliAsync(
-  project: string | null,
+  project: string,
   args: string[],
-  options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
 ): Promise<{ status: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const fullArgs = project ? ["-C", project, ...args] : [...args];
+    const fullArgs = ["-C", project, ...args];
     const child = spawn(process.execPath, [CLI_DIST, ...fullArgs], {
-      cwd: options.cwd ?? project ?? REPO,
-      env: options.env ? { ...process.env, ...options.env } : process.env,
+      cwd: project,
+      env: process.env,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
     let stderr = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(`runCliAsync timed out after 30000ms: ${args.join(" ")}`));
+    }, 30_000);
     child.stdout.on("data", (d) => (stdout += d.toString()));
     child.stderr.on("data", (d) => (stderr += d.toString()));
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ status: code ?? 1, stdout, stderr }));
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ status: code ?? 1, stdout, stderr });
+    });
   });
 }
 

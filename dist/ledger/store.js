@@ -25,7 +25,7 @@ export function normalizeName(name) {
 export function canonicalId(text) {
     const m = ID_RE.exec(String(text));
     const num = m ? Number(m[1]) : 0;
-    if (!m || !Number.isInteger(num) || num <= 0) {
+    if (!m || !Number.isSafeInteger(num) || num <= 0) {
         throw new SimError(`invalid problem id ${JSON.stringify(text)} (expected P<number>)`);
     }
     return `P${num}`;

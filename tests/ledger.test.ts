@@ -627,4 +627,55 @@ test("save/load roundtrip omits empty/default fields and normalizeLedger strips 
 
   fs.writeFileSync(path.join(dir, ".sim", "ledger.json"), "{not json", "utf8");
   assert.throws(() => loadLedger(dir), /not valid JSON/);
+
+  // Unsafe integers above MAX_SAFE_INTEGER rejected by canonicalId
+  assert.throws(() => canonicalId("P99999999999999999999999"), SimError);
+  assert.throws(() => canonicalId("P9007199254740993"), SimError);
+
+  // Invalid commits fail BEFORE mutating ledger.next_id / ledger.problems
+  const cleanLedger = newLedger();
+  assert.throws(
+    () =>
+      logAttempt(cleanLedger, {
+        name: "Should not persist",
+        what: "Tried bad sha",
+        observed: "Failed",
+        verdict: "fixed",
+        commits: ["not-a-sha"],
+      }),
+    SimError,
+  );
+  assert.equal(cleanLedger.next_id, 1);
+  assert.equal(cleanLedger.problems.length, 0);
+
+  // ISO-8601 chronology respects sub-second timestamps and timezone offsets in logAttempt & consolidateProblems
+  const chrono = newLedger();
+  logAttempt(chrono, {
+    name: "Chrono A",
+    what: "At 12:00:00Z",
+    observed: "First",
+    verdict: "falsified",
+    timestamp: "2026-01-01T12:00:00Z",
+  });
+  logAttempt(chrono, {
+    pid: "P1",
+    what: "At 12:00:00.500Z (500ms later)",
+    observed: "Second",
+    verdict: "partial",
+    timestamp: "2026-01-01T12:00:00.500Z",
+  });
+  assert.equal(chrono.problems[0].updated_at, "2026-01-01T12:00:00.500Z");
+
+  logAttempt(chrono, {
+    name: "Chrono B",
+    what: "At 13:00:00+02:00 (= 11:00:00Z, earliest)",
+    observed: "Earliest",
+    verdict: "fixed",
+    timestamp: "2026-01-01T13:00:00+02:00",
+  });
+  const merged = consolidateProblems(chrono, { sources: ["P1", "P2"], name: "Chrono merged" });
+  assert.deepEqual(
+    merged.attempts.map((a) => a.timestamp),
+    ["2026-01-01T13:00:00+02:00", "2026-01-01T12:00:00Z", "2026-01-01T12:00:00.500Z"],
+  );
 });

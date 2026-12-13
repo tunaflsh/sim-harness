@@ -62,7 +62,6 @@ export interface EnqueueInput {
   branch?: string;
   base_commit?: string;
   tip_commit?: string;
-  pending_git_op?: PendingGitOp;
 }
 
 export interface EnqueueResult {
@@ -77,13 +76,13 @@ export function queuePath(root: string): string {
 export function isQueueId(text: unknown): boolean {
   const m = QUEUE_ID_RE.exec(String(text));
   const num = m ? Number(m[1]) : 0;
-  return Boolean(m && Number.isInteger(num) && num > 0);
+  return Boolean(m && Number.isSafeInteger(num) && num > 0);
 }
 
 export function canonicalQueueId(text: unknown): string {
   const m = QUEUE_ID_RE.exec(String(text));
   const num = m ? Number(m[1]) : 0;
-  if (!m || !Number.isInteger(num) || num <= 0) {
+  if (!m || !Number.isSafeInteger(num) || num <= 0) {
     throw new SimError(`invalid queue id ${JSON.stringify(text)} (expected Q<number>)`);
   }
   return `Q${num}`;

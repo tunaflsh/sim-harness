@@ -73,7 +73,7 @@ function globToRegExp(pattern: string): RegExp {
       if (j >= n) {
         regex += "\\[";
       } else {
-        let stuff = pattern.slice(i, j).replace(/\\/g, "\\\\");
+        let stuff = pattern.slice(i, j).replace(/\\/g, "\\\\").replace(/\]/g, "\\]");
         if (stuff.startsWith("!")) {
           stuff = "^" + stuff.slice(1);
         }
@@ -85,7 +85,11 @@ function globToRegExp(pattern: string): RegExp {
     }
   }
   regex += "$";
-  return new RegExp(regex);
+  try {
+    return new RegExp(regex);
+  } catch (err) {
+    throw new SimError(`invalid tools_ignore glob pattern ${JSON.stringify(pattern)}: ${(err as Error).message}`);
+  }
 }
 
 function isIgnored(name: string, ignoreGlobs: string[]): boolean {

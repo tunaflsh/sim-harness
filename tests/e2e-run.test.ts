@@ -2,10 +2,11 @@ import * as assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const E2E_RUN_URL = pathToFileURL(path.join(REPO_ROOT, "tools", "e2e-run.mjs")).href;
+import { REPO } from "./helpers.js";
+
+const E2E_RUN_URL = pathToFileURL(path.join(REPO, "tools", "e2e-run.mjs")).href;
 
 async function loadTool() {
   return (await import(E2E_RUN_URL)) as Record<string, (...args: unknown[]) => unknown>;
@@ -84,6 +85,14 @@ test("e2e-run parses agy JSON (including prefixed noise) and dsh multi-step NDJS
     thinking_tokens: 0,
     total_tokens: 18960,
   });
+
+  // Non-completed final reason records an explicit error message
+  const dshCanceled = parseDshOutput(
+    JSON.stringify({ type: "final", sessionId: "sess-2", reason: { kind: "cancelled" }, text: "" }),
+    1.2,
+  );
+  assert.equal(dshCanceled.ok, false);
+  assert.match(String(dshCanceled.error), /cancelled/);
 });
 
 test("e2e-run resolves DeepSeek peak/off-peak windows, Gemini/Claude families, overrides, and USD cost", async () => {
@@ -120,7 +129,7 @@ test("e2e-run resolves DeepSeek peak/off-peak windows, Gemini/Claude families, o
     0.0024,
   );
 
-  // Suffix stripping on agy model slugs
+  // Suffix stripping on agy model slugs (Gemini + Claude)
   const gem = resolvePrice("gemini-4-hydrogen-medium");
   assert.equal(gem.pricingKey, "gemini-4-hydrogen");
   assert.equal(
@@ -130,13 +139,23 @@ test("e2e-run resolves DeepSeek peak/off-peak windows, Gemini/Claude families, o
     ),
     0.024,
   );
+  const claude = resolvePrice("claude-sonnet-5-5-high");
+  assert.equal(claude.pricingKey, "claude-sonnet-5-5");
+  assert.equal(
+    estimateCostUsd(
+      { uncached_input_tokens: 100_000, cache_read_tokens: 0, cache_write_tokens: 0, output_tokens: 10_000 },
+      claude.rate,
+    ),
+    0.3,
+  );
 
   // Unknown or 'default' model returns null cost instead of guessing
   assert.equal(resolvePrice("default").rate, null);
   assert.equal(resolvePrice("mystery-model-99").rate, null);
   assert.equal(estimateCostUsd({ uncached_input_tokens: 1000, output_tokens: 100 }, null), null);
 
-  // Custom --price override
+  // Custom --price override (and empty segment rejection)
+  assert.throws(() => parsePriceOverride("foo=1,,3"), /Invalid --price/);
   const { model, rate } = parsePriceOverride("custom-x=1.0,0.1,5.0");
   const resolvedCustom = resolvePrice("custom-x", { overrides: { [model]: rate } });
   assert.equal(resolvedCustom.pricingKey, "custom-x (override)");
@@ -146,7 +165,7 @@ test("e2e-run resolves DeepSeek peak/off-peak windows, Gemini/Claude families, o
   );
 });
 
-test("e2e-run provisions and cleans up isolated agy HOME and builds dsh patch YAML cleanly", async () => {
+test("e2e-run provisions and cleans up isolated agy HOME and builds dsh patch YAML cleanly", async (t) => {
   const mod = await loadTool();
   const createIsolatedAgyHome = mod.createIsolatedAgyHome as (
     pluginDir: string | null,
@@ -154,8 +173,10 @@ test("e2e-run provisions and cleans up isolated agy HOME and builds dsh patch YA
   const buildDshPatchYaml = mod.buildDshPatchYaml as (opts: Record<string, unknown>) => string;
   const parseCliArgs = mod.parseCliArgs as (argv: string[]) => Record<string, unknown>;
 
-  const staged = createIsolatedAgyHome(REPO_ROOT);
+  const staged = createIsolatedAgyHome(REPO);
+  t.after(() => staged.cleanup());
   const stagedRoot = path.join(staged.homeDir, ".gemini", "config", "plugins", "sim-harness");
+  assert.ok(fs.existsSync(path.join(stagedRoot, "package.json")));
   assert.ok(fs.existsSync(path.join(stagedRoot, "plugin.json")));
   assert.ok(fs.existsSync(path.join(stagedRoot, "mcp_config.json")));
   assert.ok(fs.existsSync(path.join(stagedRoot, "dist", "mcp.js")));
@@ -164,14 +185,15 @@ test("e2e-run provisions and cleans up isolated agy HOME and builds dsh patch YA
   assert.equal(fs.existsSync(staged.homeDir), false);
 
   const empty = createIsolatedAgyHome(null);
+  t.after(() => empty.cleanup());
   assert.deepEqual(fs.readdirSync(path.join(empty.homeDir, ".gemini", "config", "plugins")), []);
   empty.cleanup();
   assert.equal(fs.existsSync(empty.homeDir), false);
 
   // DSH patch YAML
-  const patch = buildDshPatchYaml({ pluginDir: REPO_ROOT, dshModel: "deepseek-v4-pro", stateDir: "/tmp/dsh-state" });
+  const patch = buildDshPatchYaml({ pluginDir: REPO, dshModel: "deepseek-v4-pro", stateDir: "/tmp/dsh-state" });
   assert.ok(patch.includes("id: sim-harness"));
-  assert.ok(patch.includes(path.join(REPO_ROOT, "dist", "index.js")));
+  assert.ok(patch.includes(path.join(REPO, "dist", "index.js")));
   assert.ok(patch.includes("deepseek-v4-pro"));
   assert.ok(patch.includes("id: session-persistence-jsonl"));
   assert.ok(patch.includes("/tmp/dsh-state/sessions"));

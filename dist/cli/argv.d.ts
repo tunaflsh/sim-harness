@@ -1,7 +1,6 @@
 import { UsageError } from "../core/errors.js";
 export { UsageError };
 export declare function splitCsv(values: string[]): string[];
-export declare function parseTargets(values: string[]): string[];
 export declare function parseIntStrict(raw: string, flag: string): number;
 export declare function parsePositiveInt(raw: string, flag: string): number;
 export interface ParseSpec {

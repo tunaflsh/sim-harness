@@ -197,7 +197,7 @@ test("MCP AGENTS.md stays byte-, mtime-, and inode-identical across queue/promot
   );
   assertAgentsUntouched("consolidate");
 
-  // check_tools + promote_skills
+  // check_tools + promote (skills)
   makeTool(project, "mcp-helper.sh", "#!/bin/sh\necho ok\n");
   const badTools = await executeSimTool("check_tools", { cwd: project });
   assert.equal(badTools.isError, true);

@@ -85,7 +85,10 @@ export function splitFrontmatter(input) {
     }
     let end = -1;
     for (let i = 1; i < lines.length; i++) {
-        const t = lines[i].trim();
+        if (/^\s/.test(lines[i])) {
+            continue;
+        }
+        const t = lines[i].trimEnd();
         if (t === "---" || t === "...") {
             end = i;
             break;

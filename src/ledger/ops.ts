@@ -46,6 +46,15 @@ function touch(problem: Problem, now: string): void {
  * Record one *evaluated* attempt. Problems are created only here (never unattempted).
  * Logging against an archived problem fails with a clear hint to unarchive it first.
  */
+function compareIsoTimestamps(a: string, b: string): number {
+  const ta = Date.parse(a);
+  const tb = Date.parse(b);
+  if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) {
+    return ta - tb;
+  }
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
   let now: string;
   if (input.timestamp !== undefined) {
@@ -89,6 +98,8 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
     ["observed", requiredTexts.observed.trim()],
   ]);
 
+  const commits = normalizeCommitShas(input.commits, "commits");
+
   let created = false;
   let problem: Problem;
 
@@ -127,7 +138,6 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
 
   const maxAttempt = problem.attempts.reduce((mx, a) => Math.max(mx, a.attempt ?? 0), 0);
   const reverted = input.reverted !== undefined ? Boolean(input.reverted) : input.verdict === "falsified";
-  const commits = normalizeCommitShas(input.commits, "commits");
   const attempt: Attempt = {
     attempt: maxAttempt + 1,
     what: requiredTexts.what.trim(),
@@ -147,7 +157,7 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
       problem.tags.push(t);
     }
   }
-  if (!problem.updated_at || now > problem.updated_at) {
+  if (!problem.updated_at || compareIsoTimestamps(now, problem.updated_at) > 0) {
     touch(problem, now);
   }
   return { problem, attempt, created, warnings };
@@ -235,7 +245,8 @@ export function consolidateProblems(ledger: Ledger, input: ConsolidateInput): Pr
     });
   }
   tagged.sort((a, b) => {
-    if (a.ts !== b.ts) return a.ts < b.ts ? -1 : 1;
+    const cmp = compareIsoTimestamps(a.ts, b.ts);
+    if (cmp !== 0) return cmp;
     return a.order - b.order;
   });
   const attempts = tagged.map((entry, idx) => ({ ...entry.attempt, attempt: idx + 1 }));

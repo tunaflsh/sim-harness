@@ -95,7 +95,3 @@ export function requireProjectRoots(cwd: string): SimRoots {
   }
   return roots;
 }
-
-export function requireProjectRoot(cwd: string): string {
-  return requireProjectRoots(cwd).simRoot;
-}

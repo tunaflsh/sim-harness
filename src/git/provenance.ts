@@ -136,25 +136,39 @@ export function resolveQueueGitProvenance(
         }
       }
     } else {
-      const mbUpstream = runGitReadOnly(wt.worktreeTop, ["merge-base", "@{upstream}", tipCommit]);
-      if (mbUpstream.ok && COMMIT_HASH_RE.test(mbUpstream.stdout) && mbUpstream.stdout.toLowerCase() !== tipCommit) {
-        baseCommit = mbUpstream.stdout.toLowerCase();
-      } else if (branch && branch !== "main" && branch !== "master") {
-        for (const defaultRef of ["main", "master"]) {
-          const mbDefault = runGitReadOnly(wt.worktreeTop, ["merge-base", defaultRef, tipCommit]);
-          if (mbDefault.ok && COMMIT_HASH_RE.test(mbDefault.stdout)) {
-            baseCommit = mbDefault.stdout.toLowerCase();
-            break;
+      if (isSimOnlyCommit(wt.worktreeTop, tipCommit, simRoot)) {
+        baseCommit = tipCommit;
+      } else {
+        const mbUpstream = runGitReadOnly(wt.worktreeTop, ["merge-base", "@{upstream}", tipCommit]);
+        if (mbUpstream.ok && COMMIT_HASH_RE.test(mbUpstream.stdout) && mbUpstream.stdout.toLowerCase() !== tipCommit) {
+          baseCommit = mbUpstream.stdout.toLowerCase();
+        } else if (branch && branch !== "main" && branch !== "master") {
+          for (const defaultRef of ["main", "master"]) {
+            const mbDefault = runGitReadOnly(wt.worktreeTop, ["merge-base", defaultRef, tipCommit]);
+            if (mbDefault.ok && COMMIT_HASH_RE.test(mbDefault.stdout)) {
+              baseCommit = mbDefault.stdout.toLowerCase();
+              break;
+            }
           }
         }
-      }
-      if (baseCommit === undefined) {
-        if (isSimOnlyCommit(wt.worktreeTop, tipCommit, simRoot)) {
-          baseCommit = tipCommit;
-        } else {
+        if (baseCommit === undefined) {
           const parent = runGitReadOnly(wt.worktreeTop, ["rev-parse", "--verify", "--quiet", `${tipCommit}~1^{commit}`]);
           if (parent.ok && COMMIT_HASH_RE.test(parent.stdout)) {
             baseCommit = parent.stdout.toLowerCase();
+          }
+        } else if (baseCommit !== tipCommit) {
+          // Clamp primary auto-range at the newest SIM-only commit (e.g. a previous tracked
+          // ledger auto-commit) so unpushed promoted fixes and `.sim/ledger.json` are not swept in.
+          const spanRes = runGitReadOnly(wt.worktreeTop, ["rev-list", "--max-count=200", `${baseCommit}..${tipCommit}`]);
+          if (spanRes.ok && spanRes.stdout) {
+            const commitsInSpan = spanRes.stdout.split(/\r?\n/).filter(Boolean);
+            for (let idx = 1; idx < commitsInSpan.length; idx += 1) {
+              const sha = commitsInSpan[idx].toLowerCase();
+              if (isSimOnlyCommit(wt.worktreeTop, sha, simRoot)) {
+                baseCommit = sha;
+                break;
+              }
+            }
           }
         }
       }

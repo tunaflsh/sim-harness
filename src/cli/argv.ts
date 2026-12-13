@@ -7,10 +7,6 @@ export function splitCsv(values: string[]): string[] {
   return cleanList(values);
 }
 
-export function parseTargets(values: string[]): string[] {
-  return cleanList(values);
-}
-
 export function parseIntStrict(raw: string, flag: string): number {
   if (!/^-?\d+$/.test(raw.trim())) {
     throw new UsageError(`${flag} must be an integer, got ${JSON.stringify(raw)}`);

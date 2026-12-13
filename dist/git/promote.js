@@ -40,41 +40,53 @@ function dropCommitsFromWorktree(params) {
     }
     const branchLabel = currentBranchLabel(targetDir);
     const currentHead = runGit(targetDir, ["rev-parse", "HEAD"]).stdout.toLowerCase();
-    // Guard against rewriting commits already pushed to an upstream tracking branch unless explicitly directed.
+    // Guard against rewriting any commit in `baseCommit..tipCommit` already pushed to an upstream tracking branch.
     const upstreamRes = runGit(targetDir, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]);
     if (upstreamRes.ok && upstreamRes.stdout) {
-        if (runGit(targetDir, ["merge-base", "--is-ancestor", tipCommit, "@{upstream}"]).ok) {
+        const rangeChron = listCommitRangeChronological(targetDir, baseCommit, tipCommit);
+        const oldestInRange = rangeChron[0] ?? tipCommit;
+        if (runGit(targetDir, ["merge-base", "--is-ancestor", oldestInRange, "@{upstream}"]).ok) {
             if (!onPushed) {
                 throw new SimError(`commits for ${qid} (${rangeLabel}) are already pushed to ${upstreamRes.stdout}. ` +
                     `Ask the user whether to add a non-rewriting revert commit or force-rewrite history, then re-run \`promote\` with ` +
                     `\`on_pushed: "revert"\` (\`--on-pushed revert\`) or \`on_pushed: "rewrite"\` (\`--on-pushed rewrite\`, requires force-pushing ${upstreamRes.stdout}).`);
             }
             if (onPushed === "revert") {
-                const revRes = runGit(targetDir, [
-                    "-c",
-                    "commit.gpgsign=false",
-                    "revert",
-                    "--no-edit",
-                    `${baseCommit}..${tipCommit}`,
-                ]);
-                if (!revRes.ok) {
-                    const conflicts = listConflictedFiles(targetDir);
-                    if (conflicts.length > 0) {
-                        throw new PromoteConflictError(formatConflictMessage({
-                            title: `revert conflict while reverting ${qid} (${rangeLabel}) on ${targetDir}`,
-                            conflicts,
-                            qid,
-                            abortCmd: "git revert --abort",
-                        }), {
-                            kind: "revert",
-                            target_dir: realpathSafe(targetDir),
-                            head_before: currentHead,
-                            base_commit: baseCommit,
-                            tip_commit: tipCommit,
-                            dismiss: false,
-                        });
+                const savedSim = snapshotAndCleanTrackedSim(targetDir, simRelPrefix);
+                let revertConflicted = false;
+                try {
+                    const revRes = runGit(targetDir, [
+                        "-c",
+                        "commit.gpgsign=false",
+                        "revert",
+                        "--no-edit",
+                        `${baseCommit}..${tipCommit}`,
+                    ]);
+                    if (!revRes.ok) {
+                        const conflicts = listConflictedFiles(targetDir);
+                        if (conflicts.length > 0) {
+                            revertConflicted = true;
+                            throw new PromoteConflictError(formatConflictMessage({
+                                title: `revert conflict while reverting ${qid} (${rangeLabel}) on ${targetDir}`,
+                                conflicts,
+                                qid,
+                                abortCmd: "git revert --abort",
+                            }), {
+                                kind: "revert",
+                                target_dir: realpathSafe(targetDir),
+                                head_before: currentHead,
+                                base_commit: baseCommit,
+                                tip_commit: tipCommit,
+                                dismiss: false,
+                            });
+                        }
+                        throw new SimError(`git revert failed while removing ${qid}: ${revRes.stderr || revRes.stdout || "unknown error"}`);
                     }
-                    throw new SimError(`git revert failed while removing ${qid}: ${revRes.stderr || revRes.stdout || "unknown error"}`);
+                }
+                finally {
+                    if (!revertConflicted) {
+                        restoreTrackedSimSnapshot(targetDir, savedSim);
+                    }
                 }
                 notes.push(`reverted ${rangeLabel} on ${branchLabel} via non-rewriting revert commit`);
                 return { notes, remappedCommits };
@@ -185,9 +197,9 @@ function continueGitConflictOp(params) {
  * - `"land"`: cherry-picks unlanded `base_commit..tip_commit` onto the primary worktree
  *   (`git cherry-pick`), reporting cherry-pick conflicts cleanly (leaving `Q#` queued and the
  *   conflict state intact for the agent), then cleans up unshared linked worktrees and branches.
- * - `"drop"`: removes unshared linked worktrees/branches without landing, or removes commits for real
- *   via `git reset --hard <base>` (if at `HEAD`) / `git rebase --onto <base> <tip>` (remapping later
- *   pending `Q#` entries, and reporting rebase conflicts if any).
+ * - `"drop"`: removes unshared linked worktrees/branches without landing, or removes commits
+ *   via `git reset --hard <base>`, `git rebase --onto <base> <tip>` (remapping later pending `Q#`
+ *   entries), or non-rewriting `git revert` when `on_pushed: "revert"` is requested on pushed commits.
  */
 export function applyPromoteGitAction(options) {
     const { simRoot, qid, provenance, mode, onPushed, otherPending } = options;
@@ -225,14 +237,15 @@ export function applyPromoteGitAction(options) {
             const alreadyLanded = runGit(primaryTop, ["merge-base", "--is-ancestor", tipCommit, "HEAD"]).ok;
             if (!alreadyLanded) {
                 let pickTarget = tipCommit;
+                let verifiedBase;
                 if (provenance.base_commit) {
-                    const baseCommit = verifyGitCommit(primaryTop, provenance.base_commit, "base_commit");
-                    if (baseCommit === tipCommit) {
+                    verifiedBase = verifyGitCommit(primaryTop, provenance.base_commit, "base_commit");
+                    if (verifiedBase === tipCommit) {
                         pickTarget = null;
                     }
                     else {
-                        const countRes = runGit(primaryTop, ["rev-list", "--count", `${baseCommit}..${tipCommit}`]);
-                        pickTarget = countRes.ok && Number(countRes.stdout) > 0 ? `${baseCommit}..${tipCommit}` : null;
+                        const countRes = runGit(primaryTop, ["rev-list", "--count", `${verifiedBase}..${tipCommit}`]);
+                        pickTarget = countRes.ok && Number(countRes.stdout) > 0 ? `${verifiedBase}..${tipCommit}` : null;
                     }
                 }
                 if (pickTarget !== null) {
@@ -242,25 +255,35 @@ export function applyPromoteGitAction(options) {
                         throw new SimError(`primary worktree (${primaryTop}) has uncommitted changes (${preview}); commit or stash them before landing ${qid}`);
                     }
                     const headBefore = runGit(primaryTop, ["rev-parse", "HEAD"]).stdout.toLowerCase();
-                    const cpRes = runGit(primaryTop, ["-c", "commit.gpgsign=false", "cherry-pick", pickTarget]);
-                    if (!cpRes.ok) {
-                        const conflicts = listConflictedFiles(primaryTop);
-                        if (conflicts.length > 0) {
-                            throw new PromoteConflictError(formatConflictMessage({
-                                title: `cherry-pick conflict while landing ${qid} (${rangeLabel || tipCommit.slice(0, 7)}) into ${primaryTop}`,
-                                conflicts,
-                                qid,
-                                abortCmd: "git cherry-pick --abort",
-                            }), {
-                                kind: "cherry-pick",
-                                target_dir: primaryTop,
-                                head_before: headBefore,
-                                ...(provenance.base_commit ? { base_commit: verifyGitCommit(primaryTop, provenance.base_commit, "base_commit") } : {}),
-                                tip_commit: tipCommit,
-                                dismiss: false,
-                            });
+                    const savedSim = snapshotAndCleanTrackedSim(primaryTop, simRelPrefix);
+                    let cpConflicted = false;
+                    try {
+                        const cpRes = runGit(primaryTop, ["-c", "commit.gpgsign=false", "cherry-pick", pickTarget]);
+                        if (!cpRes.ok) {
+                            const conflicts = listConflictedFiles(primaryTop);
+                            if (conflicts.length > 0) {
+                                cpConflicted = true;
+                                throw new PromoteConflictError(formatConflictMessage({
+                                    title: `cherry-pick conflict while landing ${qid} (${rangeLabel || tipCommit.slice(0, 7)}) into ${primaryTop}`,
+                                    conflicts,
+                                    qid,
+                                    abortCmd: "git cherry-pick --abort",
+                                }), {
+                                    kind: "cherry-pick",
+                                    target_dir: primaryTop,
+                                    head_before: headBefore,
+                                    ...(verifiedBase ? { base_commit: verifiedBase } : {}),
+                                    tip_commit: tipCommit,
+                                    dismiss: false,
+                                });
+                            }
+                            throw new SimError(`git cherry-pick failed while landing ${qid}: ${cpRes.stderr || cpRes.stdout || "unknown error"}`);
                         }
-                        throw new SimError(`git cherry-pick failed while landing ${qid}: ${cpRes.stderr || cpRes.stdout || "unknown error"}`);
+                    }
+                    finally {
+                        if (!cpConflicted) {
+                            restoreTrackedSimSnapshot(primaryTop, savedSim);
+                        }
                     }
                     landedCommits = listCommitRangeChronological(primaryTop, headBefore, "HEAD");
                     notes.push(`cherry-picked ${rangeLabel || tipCommit.slice(0, 7)} onto ${primaryBranch ?? "HEAD"}`);
@@ -323,8 +346,13 @@ export function applyPromoteGitAction(options) {
             }
             return { notes, remappedCommits };
         }
-        if (itemWorktree && fs.existsSync(itemWorktree)) {
-            notes.push(removeWorktreeDir(primaryTop, itemWorktree));
+        if (itemWorktree) {
+            if (fs.existsSync(itemWorktree)) {
+                notes.push(removeWorktreeDir(primaryTop, itemWorktree));
+            }
+            else {
+                runGit(primaryTop, ["worktree", "prune"]);
+            }
         }
         notes.push(...removeUnsharedBranch({
             primaryTop,
@@ -364,11 +392,12 @@ export function applyPromoteGitAction(options) {
     return { notes };
 }
 /**
- * Resume an interrupted cherry-pick or rebase conflict for `promote --continue` (`continue: true`):
- * - If git is still paused on the conflict, runs `git cherry-pick --continue` / `git rebase --continue`
+ * Resume an interrupted cherry-pick, revert, or rebase conflict for `promote --continue` (`continue: true`):
+ * - If git is still paused on the conflict (or has a pending multi-commit sequencer), runs
+ *   `git cherry-pick --continue` / `git revert --continue` / `git rebase --continue`
  *   (throwing `PromoteConflictError` again if a subsequent commit in a multi-commit range also conflicts).
- * - If the user aborted (`git cherry-pick --abort` / `git rebase --abort`), returns `{ aborted: true }`
- *   so callers can clear `pending_git_op` and report cleanly.
+ * - If the user aborted (`git cherry-pick --abort` / `git revert --abort` / `git rebase --abort`),
+ *   returns `{ aborted: true }` so callers can clear `pending_git_op` and report cleanly.
  * - Once complete, finishes linked worktree/branch cleanup (for cherry-pick) or remaps stacked `Q#`
  *   commits (for rebase).
  */
@@ -392,7 +421,8 @@ export function continuePromoteGitAction(options) {
             targetDir,
             qid,
             pendingOp,
-            inProgress: fs.existsSync(path.join(gitDirAbs, "CHERRY_PICK_HEAD")),
+            inProgress: fs.existsSync(path.join(gitDirAbs, "CHERRY_PICK_HEAD")) ||
+                fs.existsSync(path.join(gitDirAbs, "sequencer", "todo")),
             gitSubcommand: "cherry-pick",
             conflictTitle: `cherry-pick conflict while continuing ${qid} (${rangeLabel}) into ${targetDir}`,
             abortCmd: "git cherry-pick --abort",
@@ -428,7 +458,8 @@ export function continuePromoteGitAction(options) {
             targetDir,
             qid,
             pendingOp,
-            inProgress: fs.existsSync(path.join(gitDirAbs, "REVERT_HEAD")),
+            inProgress: fs.existsSync(path.join(gitDirAbs, "REVERT_HEAD")) ||
+                fs.existsSync(path.join(gitDirAbs, "sequencer", "todo")),
             gitSubcommand: "revert",
             conflictTitle: `revert conflict while continuing revert of ${qid} (${rangeLabel}) on ${targetDir}`,
             abortCmd: "git revert --abort",

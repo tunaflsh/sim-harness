@@ -74,7 +74,7 @@ function tryRecoverStaleLock(lp, expectedIno, expectedToken, staleMs) {
         fs.closeSync(rfd);
     }
     catch {
-        return;
+        return false;
     }
     try {
         let curStat;
@@ -82,23 +82,25 @@ function tryRecoverStaleLock(lp, expectedIno, expectedToken, staleMs) {
             curStat = fs.statSync(lp);
         }
         catch {
-            return;
+            return false;
         }
         if (expectedIno !== 0 && curStat.ino !== expectedIno) {
-            return;
+            return false;
         }
         const curPayload = parseLockPayload(lp);
         if (expectedToken !== undefined && curPayload?.token !== expectedToken) {
-            return;
+            return false;
         }
         if (isLockStale(curStat, curPayload, staleMs)) {
             try {
                 fs.unlinkSync(lp);
+                return true;
             }
             catch {
-                // already removed
+                return false;
             }
         }
+        return false;
     }
     finally {
         try {
@@ -106,6 +108,66 @@ function tryRecoverStaleLock(lp, expectedIno, expectedToken, staleMs) {
         }
         catch {
             // ignore
+        }
+    }
+}
+/**
+ * Best-effort non-blocking lock acquisition using the same payload and ownership protocol
+ * as `withFileLock`, so crash recovery and token-checked release stay compatible across callers.
+ */
+export function tryAcquireFileLockSync(lockFilePath) {
+    fs.mkdirSync(path.dirname(lockFilePath), { recursive: true });
+    const token = crypto.randomBytes(12).toString("hex");
+    const payloadText = JSON.stringify({
+        pid: process.pid,
+        hostname: os.hostname(),
+        createdAt: Date.now(),
+        token,
+    }) + "\n";
+    let fd;
+    try {
+        fd = fs.openSync(lockFilePath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o644);
+    }
+    catch {
+        return null;
+    }
+    let wrote = false;
+    try {
+        fs.writeFileSync(fd, payloadText, "utf8");
+        wrote = true;
+        return token;
+    }
+    catch {
+        return null;
+    }
+    finally {
+        try {
+            fs.closeSync(fd);
+        }
+        catch {
+            // ignore
+        }
+        if (!wrote) {
+            try {
+                fs.unlinkSync(lockFilePath);
+            }
+            catch {
+                // ignore
+            }
+        }
+    }
+}
+export function releaseFileLockSync(lockFilePath, token) {
+    const current = parseLockPayload(lockFilePath);
+    // Only unlink if we can positively confirm this lockfile still belongs to us.
+    // Never unlink when `current === null`, as another holder may have just created
+    // a fresh 0-byte lockfile after stale recovery and not yet written its payload.
+    if (current && current.token === token) {
+        try {
+            fs.unlinkSync(lockFilePath);
+        }
+        catch {
+            // ignore if already removed
         }
     }
 }
@@ -121,17 +183,17 @@ export async function withFileLock(lockFilePath, fn, options = {}) {
     const displayLabel = options.displayLabel ?? lockFilePath;
     fs.mkdirSync(path.dirname(lockFilePath), { recursive: true });
     const token = crypto.randomBytes(12).toString("hex");
-    const payload = {
-        pid: process.pid,
-        hostname: os.hostname(),
-        createdAt: Date.now(),
-        token,
-    };
-    const payloadText = JSON.stringify(payload) + "\n";
+    const hostname = os.hostname();
     const deadline = Date.now() + timeoutMs;
     while (true) {
         try {
             const fd = fs.openSync(lockFilePath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o644);
+            const payloadText = JSON.stringify({
+                pid: process.pid,
+                hostname,
+                createdAt: Date.now(),
+                token,
+            }) + "\n";
             let wrote = false;
             try {
                 fs.writeFileSync(fd, payloadText, "utf8");
@@ -156,21 +218,36 @@ export async function withFileLock(lockFilePath, fn, options = {}) {
                 throw err;
             }
             let st = null;
+            let existing = null;
+            let recovered = false;
             try {
                 st = fs.statSync(lockFilePath);
             }
             catch {
-                continue;
+                // Handle dangling symlinks cleanly so O_EXCL+EEXIST followed by statSync+ENOENT never busy-spins.
+                try {
+                    if (fs.lstatSync(lockFilePath).isSymbolicLink()) {
+                        fs.unlinkSync(lockFilePath);
+                        recovered = true;
+                    }
+                }
+                catch {
+                    // Already removed or unremovable; fall through to deadline + sleep.
+                }
             }
-            const existing = parseLockPayload(lockFilePath);
-            if (isLockStale(st, existing, staleMs)) {
-                tryRecoverStaleLock(lockFilePath, st.ino, existing?.token, staleMs);
-                continue;
+            if (st) {
+                existing = parseLockPayload(lockFilePath);
+                if (isLockStale(st, existing, staleMs)) {
+                    recovered = tryRecoverStaleLock(lockFilePath, st.ino, existing?.token, staleMs);
+                }
             }
             if (Date.now() >= deadline) {
                 const owner = existing ? ` (held by pid ${existing.pid} on ${existing.hostname})` : "";
                 throw new SimError(`timed out waiting for lock ${displayLabel} after ${timeoutMs}ms${owner}; ` +
                     `if no other sim process is running, remove ${displayLabel}`);
+            }
+            if (recovered) {
+                continue;
             }
             const delay = retryMinMs + Math.floor(Math.random() * Math.max(1, retryMaxMs - retryMinMs + 1));
             await sleepMs(delay);
@@ -180,17 +257,6 @@ export async function withFileLock(lockFilePath, fn, options = {}) {
         return await fn();
     }
     finally {
-        const current = parseLockPayload(lockFilePath);
-        // Only unlink if we can positively confirm this lockfile still belongs to us.
-        // Never unlink when `current === null`, as another holder may have just created
-        // a fresh 0-byte lockfile after stale recovery and not yet written its payload.
-        if (current && current.token === token) {
-            try {
-                fs.unlinkSync(lockFilePath);
-            }
-            catch {
-                // ignore if already removed
-            }
-        }
+        releaseFileLockSync(lockFilePath, token);
     }
 }

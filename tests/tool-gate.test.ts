@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { defaultConfig, loadConfig, validateConfig, writeConfig } from "../src/config.js";
 import { SimError } from "../src/core/errors.js";
-import { PROJECT_MANIFESTS } from "../src/index.js";
+import { discoverTools, PROJECT_MANIFESTS, validateSkill } from "../src/index.js";
 import { checkTools, formatToolReport, SKILL_DRAFTS_DIR } from "../src/tool-gate/drafts.js";
 import { ToolReport, type ToolReportDict, type ToolStatus } from "../src/tool-gate/types.js";
 import { assertOk, copyToyProject, gitAvailable, initGitRepo, makeSkill, makeTempDir, makeTool, rmDir, runCliSync } from "./helpers.js";
@@ -607,4 +607,49 @@ test("check-tools --staged and draft promotion work end-to-end for Gradle and Ca
   const promoCargo = assertOk(runCliSync(dir, ["promote", "--skills"]));
   assert.ok(promoCargo.stdout.includes("Promoted .sim/skill-drafts/shader-inspector.md -> .agents/skills/shader-inspector/SKILL.md"));
   assert.ok(promoCargo.stdout.includes("OK: 2 tools documented in tools/."));
+
+  // Blank --skill fails cleanly instead of bulk-promoting all drafts
+  fs.mkdirSync(draftsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(draftsDir, "extra-skill.md"),
+    "---\nname: extra-skill\ndescription: Extra standalone skill.\n---\n\n# extra-skill\n",
+    "utf8",
+  );
+  const emptySkillCli = runCliSync(dir, ["promote", "--skill", "   "]);
+  assert.equal(emptySkillCli.status, 2);
+  assert.match(emptySkillCli.stderr, /--skill requires a non-empty draft name/);
+  assert.equal(fs.existsSync(path.join(draftsDir, "extra-skill.md")), true);
+
+  // Invalid tools_ignore glob (reversed range [z-a]) throws clean SimError, and leading-']' classes match properly
+  assert.throws(
+    () => discoverTools(dir, validateConfig({ tools_ignore: ["[z-a]"] })),
+    /invalid tools_ignore glob pattern/,
+  );
+  const bracketDir = makeTempDir("sim-glob-bracket-");
+  t.after(() => rmDir(bracketDir));
+  fs.mkdirSync(path.join(bracketDir, "tools"), { recursive: true });
+  fs.writeFileSync(path.join(bracketDir, "tools", "]a.sh"), "#!/bin/sh\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(bracketDir, "tools", "b.sh"), "#!/bin/sh\n", { mode: 0o755 });
+  assert.deepEqual(
+    discoverTools(bracketDir, validateConfig({ tools_ignore: ["[]a]*.sh"] })).map((x) => path.basename(x.relPath)),
+    ["b.sh"],
+  );
+
+  // Indented '---' inside YAML block scalar does not prematurely terminate frontmatter
+  const blockFm = [
+    "---",
+    "name: block-skill",
+    "description: |",
+    "  First line",
+    "  ---",
+    "  Second line after indented dashes",
+    "---",
+    "",
+    "# Body",
+  ].join("\n");
+  const blockPath = path.join(bracketDir, "SKILL.md");
+  fs.writeFileSync(blockPath, blockFm, "utf8");
+  const blockRes = validateSkill(blockPath, "block-skill");
+  assert.equal(blockRes.ok, true, blockRes.problem);
+  assert.ok(blockRes.description.includes("Second line after indented dashes"));
 });

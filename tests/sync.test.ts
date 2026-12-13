@@ -392,7 +392,7 @@ test("install-git-hook preserves existing hook, is idempotent, and enforces stag
 
   const hookEnv = { ...process.env, SIM_CLI_PATH: CLI_DIST };
 
-  // 1. Leave an UNSTAGED undocumented WIP tool in tools/, stage only README.md -> git commit MUST SUCCEED!
+  // 1. Leave an UNSTAGED undocumented WIP tool in tools/, stage non-tool files -> git commit MUST SUCCEED!
   makeTool(dir, "wip-local.py", "print('wip')\n");
   spawnSync("git", ["add", "README.md", "AGENTS.md", ".sim/"], { cwd: dir, encoding: "utf8" });
   const c1 = spawnSync("git", ["commit", "-m", "unrelated commit with unstaged wip tool"], {
@@ -506,4 +506,29 @@ test("install-git-hook runs before exit 0 / exec hooks, rejects non-shell hooks,
   const collapsed = applyPreCommitHook(dup, blk);
   assert.equal(collapsed.split(HOOK_START).length - 1, 1);
   assert.ok(collapsed.includes("echo mid") && collapsed.includes("echo end"));
+});
+
+test("safeRelpath/syncTarget blocks dangling symlink escapes while preserving chained in-repo symlinks", (t) => {
+  const dir = makeTempDir("sim-symlink-guard-");
+  const outside = makeTempDir("sim-outside-");
+  t.after(() => {
+    rmDir(dir);
+    rmDir(outside);
+  });
+
+  // Dangling symlink pointing outside project root must be rejected (never create outside file)
+  const escapedTarget = path.join(outside, "pwned.md");
+  fs.symlinkSync(escapedTarget, path.join(dir, "AGENTS.md"));
+  assert.throws(() => syncTarget(dir, "AGENTS.md", "body"), /escapes the project root/);
+  assert.equal(fs.existsSync(escapedTarget), false);
+
+  // Chained symlink inside project root writes through to the final target without destroying the intermediate link
+  fs.unlinkSync(path.join(dir, "AGENTS.md"));
+  fs.symlinkSync("AGENTS.md", path.join(dir, "LINK2.md"));
+  fs.symlinkSync("LINK2.md", path.join(dir, "CLAUDE.md"));
+  const status = syncTarget(dir, "CLAUDE.md", "SIM block");
+  assert.equal(status, "created");
+  assert.equal(fs.lstatSync(path.join(dir, "CLAUDE.md")).isSymbolicLink(), true);
+  assert.equal(fs.lstatSync(path.join(dir, "LINK2.md")).isSymbolicLink(), true);
+  assert.ok(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8").includes("SIM block"));
 });

@@ -13,7 +13,7 @@ Run both `agy` and `dsh` against a candidate worktree after building `dist/` wit
 
 ```bash
 tools/e2e-run.mjs \
-  --plugin-dir /tmp/sim-propose-sim-harness/b1-1 \
+  --plugin-dir /tmp/sim-sim-harness-<hash>/b1-1 \
   --workspace /tmp/my-mock-repo \
   --prompt "Call sim summary, then reply DONE." \
   --allow-tools \

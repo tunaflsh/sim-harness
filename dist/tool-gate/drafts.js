@@ -8,7 +8,7 @@ import { validateSkill } from "./frontmatter.js";
 import { ToolReport, } from "./types.js";
 export const SKILL_FILE = "SKILL.md";
 export const SKILL_DRAFTS_DIR = `${SIM_DIR}/skill-drafts`;
-export function normalizeDraftStem(raw) {
+function normalizeDraftStem(raw) {
     const trimmed = raw.trim().replace(/\.md$/i, "");
     if (!trimmed || trimmed.startsWith(".") || trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes("..")) {
         throw new SimError(`invalid skill draft name ${JSON.stringify(raw)}`);
@@ -31,7 +31,7 @@ export function dismissSkillDraft(root, rawStem) {
     }
     return rel;
 }
-export function listDraftFiles(root) {
+function listDraftFiles(root) {
     const draftsAbsDir = path.join(root, SKILL_DRAFTS_DIR);
     const out = new Map();
     let entries;
@@ -50,7 +50,7 @@ export function listDraftFiles(root) {
             continue;
         }
         const stem = e.name.slice(0, -3);
-        if (!stem) {
+        if (!stem || stem.includes("..")) {
             continue;
         }
         if (!isExistingFile(path.join(draftsAbsDir, e.name))) {
@@ -60,14 +60,14 @@ export function listDraftFiles(root) {
     }
     return out;
 }
-export function validateDraft(draftAbsPath, expectedName) {
+function validateDraft(draftAbsPath, expectedName) {
     const res = validateSkill(draftAbsPath, expectedName);
     return {
         ok: res.ok,
         problem: res.problem.replace(/^invalid SKILL\.md:/, "invalid draft:"),
     };
 }
-export function promoteDraftFile(root, skillsDir, stem, draftRel, options) {
+function promoteDraftFile(root, skillsDir, stem, draftRel, options) {
     const draftAbs = path.join(root, draftRel);
     const check = validateDraft(draftAbs, stem);
     if (!check.ok) {

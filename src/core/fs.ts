@@ -47,6 +47,43 @@ export function realpathSafe(targetPath: string): string {
   }
 }
 
+function isWithinRoot(candidate: string, rootAbs: string): boolean {
+  if (candidate === rootAbs) {
+    return true;
+  }
+  const prefix = rootAbs.endsWith(path.sep) ? rootAbs : rootAbs + path.sep;
+  return candidate.startsWith(prefix);
+}
+
+const MAX_SYMLINK_HOPS = 40;
+
+function resolveWriteTarget(filePath: string): string {
+  // Write through symlinks (e.g. CLAUDE.md -> AGENTS.md stays a symlink and
+  // updates the target file instead of replacing the link), following chained links safely.
+  let cur = path.resolve(filePath);
+  const visited = new Set<string>();
+  for (let hop = 0; hop < MAX_SYMLINK_HOPS; hop += 1) {
+    const parentResolved = realpathSafe(path.dirname(cur));
+    const candidate = path.join(parentResolved, path.basename(cur));
+    if (visited.has(candidate)) {
+      throw new SimError(`symlink loop detected while resolving ${JSON.stringify(filePath)}`);
+    }
+    visited.add(candidate);
+    try {
+      const lst = fs.lstatSync(candidate);
+      if (lst.isSymbolicLink()) {
+        const target = fs.readlinkSync(candidate);
+        cur = path.isAbsolute(target) ? target : path.resolve(path.dirname(candidate), target);
+        continue;
+      }
+    } catch {
+      // Does not exist yet; parent symlinks are already resolved.
+    }
+    return realpathSafe(candidate);
+  }
+  throw new SimError(`too many symlink hops while resolving ${JSON.stringify(filePath)}`);
+}
+
 export function safeRelpath(root: string, rel: string, what = "path"): string {
   if (typeof rel !== "string" || !rel.trim()) {
     throw new SimError(`${what} must be a non-empty relative path`);
@@ -56,27 +93,17 @@ export function safeRelpath(root: string, rel: string, what = "path"): string {
     throw new SimError(`${what} must be relative to the project root, got ${JSON.stringify(rel)}`);
   }
   const rootAbs = realpathSafe(root);
-  const full = realpathSafe(path.join(rootAbs, trimmed));
-  if (full !== rootAbs && !full.startsWith(rootAbs + path.sep)) {
+  const joined = path.join(rootAbs, trimmed);
+  const full = realpathSafe(joined);
+  if (!isWithinRoot(full, rootAbs)) {
+    throw new SimError(`${what} escapes the project root: ${JSON.stringify(rel)}`);
+  }
+  // Also validate the write target so dangling symlinks inside root cannot escape on write.
+  const writeTarget = resolveWriteTarget(joined);
+  if (!isWithinRoot(writeTarget, rootAbs)) {
     throw new SimError(`${what} escapes the project root: ${JSON.stringify(rel)}`);
   }
   return path.join(root, path.normalize(trimmed));
-}
-
-function resolveWriteTarget(filePath: string): string {
-  // Write through symlinks (e.g. CLAUDE.md -> AGENTS.md stays a symlink and
-  // updates the target file instead of replacing the link).
-  try {
-    const lst = fs.lstatSync(filePath);
-    if (lst.isSymbolicLink()) {
-      const target = fs.readlinkSync(filePath);
-      const resolved = path.isAbsolute(target) ? target : path.resolve(path.dirname(filePath), target);
-      return realpathSafe(resolved);
-    }
-  } catch {
-    // Does not exist yet; resolve parent symlinks.
-  }
-  return realpathSafe(filePath);
 }
 
 export function atomicWrite(filePath: string, text: string): void {

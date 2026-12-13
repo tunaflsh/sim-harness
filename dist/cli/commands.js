@@ -14,16 +14,15 @@ import { buildUsageEvent, extractErrorInfo, recordUsageEvent, resetUsageLog } fr
 import { parseIntStrict, parsePositiveInt, parseSubArgs, splitCsv, UsageError, } from "./argv.js";
 import { MAIN_HELP, SUB_HELP } from "./help.js";
 import { promptInteractiveInit } from "./interactive.js";
-export function defaultIO() {
+function defaultIO() {
     return {
         stdout: (text) => process.stdout.write(text),
         stderr: (text) => process.stderr.write(text),
         isTTY: Boolean(process.stdin.isTTY),
-        env: process.env,
         cwd: process.cwd(),
     };
 }
-export function resolveCwd(io, projectArg) {
+function resolveCwd(io, projectArg) {
     return path.resolve(io.cwd, projectArg ?? ".");
 }
 function printLine(io, line) {
@@ -459,6 +458,9 @@ async function cmdPromote(args, globalProject, io, usage) {
     const qid = parsed.positionals[0];
     const skillsAll = Boolean(parsed.flags.skills);
     const skill = parsed.flags.skill;
+    if (skill !== undefined && !skill.trim()) {
+        throw new UsageError("--skill requires a non-empty draft name");
+    }
     const dismiss = Boolean(parsed.flags.dismiss);
     const continueOp = Boolean(parsed.flags.continue);
     const onPushedRaw = parsed.flags["on-pushed"];

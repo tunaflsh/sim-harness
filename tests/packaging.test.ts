@@ -11,6 +11,7 @@ import {
   mcpServerPath,
   name as pluginName,
   skillsRoot,
+  VERSION,
   type DshSkillProvider,
   type DshToolDefinition,
 } from "../src/index.js";
@@ -26,7 +27,7 @@ test("root plugin.json and mcp_config.json satisfy strict manifest contract", ()
   }
   assert.equal(manifest.name, "sim-harness");
   assert.equal(manifest.displayName, "SIM Harness");
-  assert.equal(manifest.version, "1.0.0");
+  assert.equal(manifest.version, VERSION);
   assert.ok(Array.isArray(manifest.suggestedPrompts));
   assert.ok(manifest.suggestedPrompts.length >= 1 && manifest.suggestedPrompts.length <= 3);
   assert.ok(
@@ -56,7 +57,7 @@ test("root plugin.json and mcp_config.json satisfy strict manifest contract", ()
 test("root package.json has zero runtime deps, sim bin, mcp_config.json in files, and DSH/Cordis metadata", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, "package.json"), "utf8")) as Record<string, unknown>;
   assert.equal(pkg.name, "sim-harness");
-  assert.equal(pkg.version, "1.0.0");
+  assert.equal(pkg.version, VERSION);
   assert.equal(pkg.type, "module");
   assert.deepEqual(pkg.bin, { sim: "./dist/cli.js" });
   const deps = (pkg.dependencies as Record<string, string> | undefined) ?? {};
@@ -113,17 +114,36 @@ test("dist/ contains clean zero-dependency ESM output and executable cli.js and 
     assert.ok((fs.statSync(binFile).mode & 0o111) !== 0, `${path.basename(binFile)} must be executable`);
   }
 
-  const distFiles = fs.readdirSync(path.join(REPO, "dist")).filter((f) => f.endsWith(".js"));
-  assert.ok(distFiles.length >= 6);
-  const importRe = /\b(?:import|export)\b[^"']*?\bfrom\s+["']([^"']+)["']/g;
-  for (const file of distFiles) {
-    const content = fs.readFileSync(path.join(REPO, "dist", file), "utf8");
-    for (const m of content.matchAll(importRe)) {
-      const spec = m[1];
-      assert.ok(
-        spec.startsWith("node:") || spec.startsWith("./") || spec.startsWith("../"),
-        `${file} imports non-builtin runtime module: ${spec}`,
-      );
+  const distRoot = path.join(REPO, "dist");
+  const distFiles: string[] = [];
+  const walkJs = (dir: string): void => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walkJs(full);
+      } else if (entry.isFile() && entry.name.endsWith(".js")) {
+        distFiles.push(path.relative(distRoot, full));
+      }
+    }
+  };
+  walkJs(distRoot);
+  assert.ok(distFiles.length >= 40, `expected recursive dist/ scan to inspect >=40 .js files, got ${distFiles.length}`);
+
+  const importPatterns = [
+    /\b(?:import|export)\b[^"']*?\bfrom\s+["']([^"']+)["']/g,
+    /^\s*import\s+["']([^"']+)["']/gm,
+    /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
+  ];
+  for (const relFile of distFiles) {
+    const content = fs.readFileSync(path.join(distRoot, relFile), "utf8");
+    for (const re of importPatterns) {
+      for (const m of content.matchAll(re)) {
+        const spec = m[1];
+        assert.ok(
+          spec.startsWith("node:") || spec.startsWith("./") || spec.startsWith("../"),
+          `${relFile} imports non-builtin runtime module: ${spec}`,
+        );
+      }
     }
   }
 });

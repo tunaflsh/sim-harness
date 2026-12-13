@@ -75,7 +75,7 @@ function isLockStale(st: fs.Stats, payload: LockPayload | null, staleMs: number)
   return false;
 }
 
-function tryRecoverStaleLock(lp: string, expectedIno: number, expectedToken: string | undefined, staleMs: number): void {
+function tryRecoverStaleLock(lp: string, expectedIno: number, expectedToken: string | undefined, staleMs: number): boolean {
   const recoverPath = `${lp}.recover`;
   // Clean up an abandoned recovery guard if older than 5s.
   try {
@@ -92,7 +92,7 @@ function tryRecoverStaleLock(lp: string, expectedIno: number, expectedToken: str
     rfd = fs.openSync(recoverPath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o644);
     fs.closeSync(rfd);
   } catch {
-    return;
+    return false;
   }
 
   try {
@@ -100,27 +100,88 @@ function tryRecoverStaleLock(lp: string, expectedIno: number, expectedToken: str
     try {
       curStat = fs.statSync(lp);
     } catch {
-      return;
+      return false;
     }
     if (expectedIno !== 0 && curStat.ino !== expectedIno) {
-      return;
+      return false;
     }
     const curPayload = parseLockPayload(lp);
     if (expectedToken !== undefined && curPayload?.token !== expectedToken) {
-      return;
+      return false;
     }
     if (isLockStale(curStat, curPayload, staleMs)) {
       try {
         fs.unlinkSync(lp);
+        return true;
       } catch {
-        // already removed
+        return false;
       }
     }
+    return false;
   } finally {
     try {
       fs.unlinkSync(recoverPath);
     } catch {
       // ignore
+    }
+  }
+}
+
+/**
+ * Best-effort non-blocking lock acquisition using the same payload and ownership protocol
+ * as `withFileLock`, so crash recovery and token-checked release stay compatible across callers.
+ */
+export function tryAcquireFileLockSync(lockFilePath: string): string | null {
+  fs.mkdirSync(path.dirname(lockFilePath), { recursive: true });
+  const token = crypto.randomBytes(12).toString("hex");
+  const payloadText =
+    JSON.stringify({
+      pid: process.pid,
+      hostname: os.hostname(),
+      createdAt: Date.now(),
+      token,
+    } satisfies LockPayload) + "\n";
+
+  let fd: number;
+  try {
+    fd = fs.openSync(lockFilePath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o644);
+  } catch {
+    return null;
+  }
+
+  let wrote = false;
+  try {
+    fs.writeFileSync(fd, payloadText, "utf8");
+    wrote = true;
+    return token;
+  } catch {
+    return null;
+  } finally {
+    try {
+      fs.closeSync(fd);
+    } catch {
+      // ignore
+    }
+    if (!wrote) {
+      try {
+        fs.unlinkSync(lockFilePath);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+export function releaseFileLockSync(lockFilePath: string, token: string): void {
+  const current = parseLockPayload(lockFilePath);
+  // Only unlink if we can positively confirm this lockfile still belongs to us.
+  // Never unlink when `current === null`, as another holder may have just created
+  // a fresh 0-byte lockfile after stale recovery and not yet written its payload.
+  if (current && current.token === token) {
+    try {
+      fs.unlinkSync(lockFilePath);
+    } catch {
+      // ignore if already removed
     }
   }
 }
@@ -142,18 +203,19 @@ export async function withFileLock<T>(
 
   fs.mkdirSync(path.dirname(lockFilePath), { recursive: true });
   const token = crypto.randomBytes(12).toString("hex");
-  const payload: LockPayload = {
-    pid: process.pid,
-    hostname: os.hostname(),
-    createdAt: Date.now(),
-    token,
-  };
-  const payloadText = JSON.stringify(payload) + "\n";
+  const hostname = os.hostname();
   const deadline = Date.now() + timeoutMs;
 
   while (true) {
     try {
       const fd = fs.openSync(lockFilePath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o644);
+      const payloadText =
+        JSON.stringify({
+          pid: process.pid,
+          hostname,
+          createdAt: Date.now(),
+          token,
+        } satisfies LockPayload) + "\n";
       let wrote = false;
       try {
         fs.writeFileSync(fd, payloadText, "utf8");
@@ -176,15 +238,27 @@ export async function withFileLock<T>(
       }
 
       let st: fs.Stats | null = null;
+      let existing: LockPayload | null = null;
+      let recovered = false;
       try {
         st = fs.statSync(lockFilePath);
       } catch {
-        continue;
+        // Handle dangling symlinks cleanly so O_EXCL+EEXIST followed by statSync+ENOENT never busy-spins.
+        try {
+          if (fs.lstatSync(lockFilePath).isSymbolicLink()) {
+            fs.unlinkSync(lockFilePath);
+            recovered = true;
+          }
+        } catch {
+          // Already removed or unremovable; fall through to deadline + sleep.
+        }
       }
-      const existing = parseLockPayload(lockFilePath);
-      if (isLockStale(st, existing, staleMs)) {
-        tryRecoverStaleLock(lockFilePath, st.ino, existing?.token, staleMs);
-        continue;
+
+      if (st) {
+        existing = parseLockPayload(lockFilePath);
+        if (isLockStale(st, existing, staleMs)) {
+          recovered = tryRecoverStaleLock(lockFilePath, st.ino, existing?.token, staleMs);
+        }
       }
 
       if (Date.now() >= deadline) {
@@ -195,6 +269,10 @@ export async function withFileLock<T>(
         );
       }
 
+      if (recovered) {
+        continue;
+      }
+
       const delay = retryMinMs + Math.floor(Math.random() * Math.max(1, retryMaxMs - retryMinMs + 1));
       await sleepMs(delay);
     }
@@ -203,16 +281,6 @@ export async function withFileLock<T>(
   try {
     return await fn();
   } finally {
-    const current = parseLockPayload(lockFilePath);
-    // Only unlink if we can positively confirm this lockfile still belongs to us.
-    // Never unlink when `current === null`, as another holder may have just created
-    // a fresh 0-byte lockfile after stale recovery and not yet written its payload.
-    if (current && current.token === token) {
-      try {
-        fs.unlinkSync(lockFilePath);
-      } catch {
-        // ignore if already removed
-      }
-    }
+    releaseFileLockSync(lockFilePath, token);
   }
 }

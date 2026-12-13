@@ -297,11 +297,7 @@ export function createDshSimTools(ctx?: DshContext): DshToolDefinition[] {
           throw new SimError(`${dshName} tool call aborted`);
         }
         const defaultCwd = resolveDshDefaultCwd(ctx, exec);
-        const merged =
-          isPlainObject(args) && args.cwd === undefined && defaultCwd
-            ? { ...args, cwd: defaultCwd }
-            : args;
-        const result = await executeSimTool(def.name, merged, { defaultCwd, channel: "dsh" });
+        const result = await executeSimTool(def.name, args, { defaultCwd, channel: "dsh" });
         if (result.isError) {
           throw new SimError(result.text);
         }

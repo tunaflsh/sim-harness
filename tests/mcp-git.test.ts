@@ -9,16 +9,24 @@ import { loadQueue } from "../src/queue.js";
 import { copyToyProject, gitAvailable, makeTempDir, makeTool, rmDir } from "./helpers.js";
 import { recordDirect } from "./mcp-helpers.js";
 
-test("linked Git worktrees resolve ledger ops to primary worktree (tracked & local), reject init, and scope check_tools/promote_skills locally", async (t) => {
+test("linked Git worktrees resolve ledger ops to primary worktree (tracked & local), reject init, and scope check_tools and promote skills locally", async (t) => {
   if (!gitAvailable()) {
     t.skip("git not installed");
     return;
   }
 
   const base = makeTempDir("sim-wt-");
-  t.after(() => rmDir(base));
   const primary = path.join(base, "primary");
   const wt = path.join(base, "wt-feature");
+  const wtLocal = path.join(base, "wt-local");
+  t.after(() => {
+    for (const dir of [wt, wtLocal]) {
+      if (fs.existsSync(primary) && fs.existsSync(dir)) {
+        spawnSync("git", ["worktree", "remove", "--force", dir], { cwd: primary, encoding: "utf8" });
+      }
+    }
+    rmDir(base);
+  });
   fs.mkdirSync(primary, { recursive: true });
   copyToyProject(primary, true);
 
@@ -37,9 +45,6 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
 
   const wtAdd = spawnSync("git", ["worktree", "add", "-q", "-b", "feat/wt", wt], { cwd: primary, encoding: "utf8" });
   assert.equal(wtAdd.status, 0, wtAdd.stderr);
-  t.after(() => {
-    spawnSync("git", ["worktree", "remove", "--force", wt], { cwd: primary, encoding: "utf8" });
-  });
 
   // Record snapshot of wt's checked-out .sim/ledger.json — it must remain untouched!
   const wtLedgerPath = path.join(wt, ".sim", "ledger.json");
@@ -190,15 +195,11 @@ test("linked Git worktrees resolve ledger ops to primary worktree (tracked & loc
 
   // 2. Local mode: even when linked worktree has NO .sim/ directory at all, summary & queue still work and ledger is not auto-committed!
   assert.equal(Boolean((await executeSimTool("init", { cwd: primary, vcs_mode: "local" })).isError), false);
-  const wtLocal = path.join(base, "wt-local");
   const wtLocalAdd = spawnSync("git", ["worktree", "add", "-q", "-b", "feat/wt-local", wtLocal], {
     cwd: primary,
     encoding: "utf8",
   });
   assert.equal(wtLocalAdd.status, 0, wtLocalAdd.stderr);
-  t.after(() => {
-    spawnSync("git", ["worktree", "remove", "--force", wtLocal], { cwd: primary, encoding: "utf8" });
-  });
   fs.rmSync(path.join(wtLocal, ".sim"), { recursive: true, force: true });
   const localSummary = await executeSimTool("summary", { cwd: wtLocal });
   assert.equal(Boolean(localSummary.isError), false, localSummary.text);
@@ -669,4 +670,133 @@ test("promote handles Git state: cherry-pick, conflicts, falsified/dismiss drop,
 
   git(primary, "worktree", "remove", "--force", wtMerge);
   git(primary, "branch", "-D", "feat/has-merge");
+
+  // 9. Partially-pushed range triggers MCP on_pushed guard; revert + primary SIM-only clamp + deleted-worktree prune
+  const bareOrigin = path.join(base, "origin.git");
+  git(base, "init", "--bare", "-q", bareOrigin);
+  git(primary, "remote", "add", "origin", bareOrigin);
+  git(primary, "push", "-q", "-u", "origin", primaryBranch);
+
+  // Push C1 to origin, then add unpushed C2 locally, and queue explicit C0..C2
+  const c0 = git(primary, "rev-parse", "HEAD");
+  fs.writeFileSync(path.join(primary, "pushed-part.txt"), "c1\n", "utf8");
+  git(primary, "add", "pushed-part.txt");
+  git(primary, "commit", "-q", "-m", "feat: pushed part c1");
+  git(primary, "push", "-q", "origin", primaryBranch);
+
+  fs.writeFileSync(path.join(primary, "local-part.txt"), "c2\n", "utf8");
+  git(primary, "add", "local-part.txt");
+  git(primary, "commit", "-q", "-m", "feat: local part c2");
+  const qPart = await executeSimTool("queue", {
+    cwd: primary,
+    name: "Partially pushed experiment",
+    what: "Two commits where first is already pushed",
+    observed: "Failed checks",
+    verdict: "falsified",
+    base_commit: c0,
+  });
+  assert.equal(Boolean(qPart.isError), false, qPart.text);
+  const qPartId = qPart.text.match(/Queued (Q\d+)/)![1];
+
+  // Without on_pushed, dropping a partially-pushed range MUST be blocked
+  const blockedPush = await executeSimTool("promote", { cwd: primary, id: qPartId });
+  assert.equal(blockedPush.isError, true);
+  assert.match(blockedPush.text, /already pushed/);
+  assert.match(blockedPush.text, /on_pushed: "revert"/);
+
+  // With on_pushed: "revert", non-rewriting revert commits cleanly and auto-commits ledger
+  const revertedPush = await executeSimTool("promote", { cwd: primary, id: qPartId, on_pushed: "revert" });
+  assert.equal(Boolean(revertedPush.isError), false, revertedPush.text);
+  assert.ok(revertedPush.text.includes("non-rewriting revert commit"));
+  assert.equal(fs.existsSync(path.join(primary, "pushed-part.txt")), false);
+  assert.equal(fs.existsSync(path.join(primary, "local-part.txt")), false);
+
+  // 10. Primary auto-base clamps at the newest unpushed SIM ledger auto-commit instead of sweeping prior promoted commits
+  const simCommitBeforeC3 = git(primary, "rev-parse", "HEAD");
+  assert.ok(git(primary, "log", "-1", "--format=%s").startsWith("sim: promote"));
+  fs.writeFileSync(path.join(primary, "after-sim.txt"), "c3\n", "utf8");
+  git(primary, "add", "after-sim.txt");
+  git(primary, "commit", "-q", "-m", "feat: local commit after sim ledger commit");
+  const qClamped = await executeSimTool("queue", {
+    cwd: primary,
+    name: "Clamped primary range",
+    what: "Commit after unpushed SIM ledger commit",
+    observed: "Falsified experiment",
+    verdict: "falsified",
+  });
+  assert.equal(Boolean(qClamped.isError), false, qClamped.text);
+  const qClampedId = qClamped.text.match(/Queued (Q\d+)/)![1];
+  const clampedItem = loadQueue(primary).items.find((x) => x.id === qClampedId)!;
+  assert.equal(clampedItem.base_commit, simCommitBeforeC3, "primary auto-base must clamp at newest SIM-only commit");
+  const dropClamped = await executeSimTool("promote", { cwd: primary, id: qClampedId });
+  assert.equal(Boolean(dropClamped.isError), false, dropClamped.text);
+  assert.equal(fs.existsSync(path.join(primary, "after-sim.txt")), false);
+  // Prior SIM ledger commit survived intact
+  assert.equal(git(primary, "rev-parse", "HEAD~1"), simCommitBeforeC3);
+
+  // 11. Deleted linked worktree dir is pruned before branch deletion on dismiss/drop
+  const wtGone = path.join(base, "wt-deleted-externally");
+  git(primary, "worktree", "add", "-q", "-b", "feat/deleted-wt", wtGone);
+  fs.writeFileSync(path.join(wtGone, "gone.txt"), "x\n", "utf8");
+  git(wtGone, "add", "gone.txt");
+  git(wtGone, "commit", "-q", "-m", "work in soon-deleted wt");
+  const qGone = await executeSimTool("queue", {
+    cwd: wtGone,
+    name: "Externally deleted worktree",
+    what: "Committed before external dir deletion",
+  });
+  assert.equal(Boolean(qGone.isError), false, qGone.text);
+  const qGoneId = qGone.text.match(/Queued (Q\d+)/)![1];
+  fs.rmSync(wtGone, { recursive: true, force: true });
+  const dismissGone = await executeSimTool("promote", { cwd: primary, id: qGoneId, dismiss: true });
+  assert.equal(Boolean(dismissGone.isError), false, dismissGone.text);
+  assert.ok(dismissGone.text.includes("deleted branch feat/deleted-wt"));
+
+  // 12. Multi-commit cherry-pick conflict rejects dismiss: true on continue and finishes sequencer/todo even after manual git commit
+  const wtSeq = path.join(base, "wt-sequencer");
+  git(primary, "worktree", "add", "-q", "-b", "feat/sequencer", wtSeq);
+  fs.writeFileSync(path.join(wtSeq, "seq.txt"), "branch-1\n", "utf8");
+  git(wtSeq, "add", "seq.txt");
+  git(wtSeq, "commit", "-q", "-m", "seq commit 1");
+  fs.writeFileSync(path.join(wtSeq, "seq2.txt"), "branch-2\n", "utf8");
+  git(wtSeq, "add", "seq2.txt");
+  git(wtSeq, "commit", "-q", "-m", "seq commit 2");
+
+  fs.writeFileSync(path.join(primary, "seq.txt"), "primary-conflict\n", "utf8");
+  git(primary, "add", "seq.txt");
+  git(primary, "commit", "-q", "-m", "primary conflicting seq.txt");
+
+  const qSeq = await executeSimTool("queue", {
+    cwd: wtSeq,
+    name: "Multi-commit sequencer conflict",
+    what: "Two commits where first conflicts",
+    observed: "Resolved and landed both",
+    verdict: "fixed",
+  });
+  assert.equal(Boolean(qSeq.isError), false, qSeq.text);
+  const qSeqId = qSeq.text.match(/Queued (Q\d+)/)![1];
+
+  const seqConflict = await executeSimTool("promote", { cwd: primary, id: qSeqId });
+  assert.equal(seqConflict.isError, true);
+  assert.match(seqConflict.text, /cherry-pick conflict/);
+
+  // Cannot pass dismiss: true when continuing a cherry-pick conflict
+  const badDismissCont = await executeSimTool("promote", { cwd: primary, id: qSeqId, continue: true, dismiss: true });
+  assert.equal(badDismissCont.isError, true);
+  assert.match(badDismissCont.text, /cannot dismiss/);
+
+  // Invalid verdict on continue fails BEFORE mutating git
+  const badVerdictCont = await executeSimTool("promote", { cwd: primary, id: qSeqId, continue: true, verdict: "bogus" });
+  assert.equal(badVerdictCont.isError, true);
+  assert.match(badVerdictCont.text, /'verdict' must be one of/);
+
+  // User resolves commit 1 with `git commit` (clearing CHERRY_PICK_HEAD while leaving sequencer/todo)
+  fs.writeFileSync(path.join(primary, "seq.txt"), "resolved-1\n", "utf8");
+  git(primary, "add", "seq.txt");
+  git(primary, "commit", "-q", "-m", "resolved seq commit 1");
+
+  const contSeq = await executeSimTool("promote", { cwd: primary, id: qSeqId, continue: true });
+  assert.equal(Boolean(contSeq.isError), false, contSeq.text);
+  assert.equal(fs.readFileSync(path.join(primary, "seq2.txt"), "utf8"), "branch-2\n", "commit 2 from sequencer/todo must be landed");
+  assert.equal(fs.existsSync(wtSeq), false);
 });

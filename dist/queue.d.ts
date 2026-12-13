@@ -46,7 +46,6 @@ export interface EnqueueInput {
     branch?: string;
     base_commit?: string;
     tip_commit?: string;
-    pending_git_op?: PendingGitOp;
 }
 export interface EnqueueResult {
     item: QueueItem;

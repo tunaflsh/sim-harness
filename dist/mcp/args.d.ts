@@ -9,4 +9,3 @@ export declare function optStringArray(obj: Record<string, unknown>, key: string
 export declare function rejectUnknownKeys(toolDef: McpToolDefinition, rawArgs: Record<string, unknown>): void;
 export declare function resolveStartCwd(args: Record<string, unknown>, defaultCwd?: string): string;
 export declare function requireProjectRoots(cwd: string): SimRoots;
-export declare function requireProjectRoot(cwd: string): string;

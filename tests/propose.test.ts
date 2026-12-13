@@ -41,17 +41,12 @@ function setupInitializedGitRepo(parentDir?: string, name?: string): string {
   return dir;
 }
 
-function isolateProposeEnv(
-  t: { after: (fn: () => void) => void },
-  globalGitConfigPath?: string,
-): { globalConfig: string } {
+function isolateProposeEnv(t: { after: (fn: () => void) => void }): void {
   const prevEnvDir = process.env[PROPOSE_DIR_ENV];
   const prevGlobalCfg = process.env.GIT_CONFIG_GLOBAL;
-  const globalDir = globalGitConfigPath ? null : makeTempDir("sim-gitconfig-");
-  const globalConfig = globalGitConfigPath ?? path.join(globalDir!, "gitconfig");
-  if (!fs.existsSync(globalConfig)) {
-    fs.writeFileSync(globalConfig, "", "utf8");
-  }
+  const globalDir = makeTempDir("sim-gitconfig-");
+  const globalConfig = path.join(globalDir, "gitconfig");
+  fs.writeFileSync(globalConfig, "", "utf8");
   delete process.env[PROPOSE_DIR_ENV];
   process.env.GIT_CONFIG_GLOBAL = globalConfig;
   t.after(() => {
@@ -65,11 +60,8 @@ function isolateProposeEnv(
     } else {
       process.env.GIT_CONFIG_GLOBAL = prevGlobalCfg;
     }
-    if (globalDir) {
-      rmDir(globalDir);
-    }
+    rmDir(globalDir);
   });
-  return { globalConfig };
 }
 
 test("propose prepare enforces guardrails (required goal, anti-recursion, dirty tree, count bounds, removed base_dir) via CLI & MCP", async (t) => {
@@ -726,4 +718,91 @@ test("propose resolves git config --local > SIM_PROPOSE_DIR > git config --globa
   const dismissDef = await executeSimTool("select", { cwd: repoA, dismiss_all: true });
   assert.equal(Boolean(dismissDef.isError), false, dismissDef.text);
   assert.equal(fs.existsSync(expectedTmpProj), false);
+});
+
+test("select forces reverted=true on falsified losers, rejects falsified winner, and enforces git config --includes", async (t) => {
+  if (!gitAvailable()) {
+    t.skip("git not installed");
+    return;
+  }
+  isolateProposeEnv(t);
+  const repo = setupInitializedGitRepo();
+  const incDir = makeTempDir("sim-inc-mount-");
+  const incFile = path.join(incDir, "extra.gitconfig");
+  fs.writeFileSync(incFile, `[sim]\n\tproposeDir = ${incDir}\n`, "utf8");
+  t.after(() => {
+    rmDir(incDir);
+    rmDir(repo);
+  });
+
+  // git config --includes resolves included [sim] proposeDir
+  git(repo, ["config", "--local", "include.path", incFile]);
+  assert.equal(
+    resolveProposeParentDir({ simRoot: repo, primaryTop: repo }),
+    path.join(incDir, proposeProjectDirName(fs.realpathSync(repo))),
+  );
+  git(repo, ["config", "--local", "--unset", "include.path"]);
+
+  // Prepare 2-slot batch; worker 1 queues winner with reverted: true, worker 2 queues falsified loser with reverted: false
+  const prep = await executeSimTool("propose", { cwd: repo, goal: "Guard select reverted polarity", count: 2 });
+  assert.equal(Boolean(prep.isError), false, prep.text);
+  const batch = loadProposalStore(repo).batches[0];
+  const [s1, s2] = batch.slots;
+
+  fs.writeFileSync(path.join(s1.worktree, "winner.txt"), "win\n", "utf8");
+  git(s1.worktree, ["add", "winner.txt"]);
+  git(s1.worktree, ["commit", "--no-gpg-sign", "-m", "feat: winner commit"]);
+  assert.equal(
+    Boolean(
+      (
+        await executeSimTool("queue", {
+          cwd: s1.worktree,
+          name: "Select polarity check",
+          what: "Winner queued with reverted: true",
+          reverted: true,
+        })
+      ).isError,
+    ),
+    false,
+  );
+
+  fs.writeFileSync(path.join(s2.worktree, "loser.txt"), "should-never-land\n", "utf8");
+  git(s2.worktree, ["add", "loser.txt"]);
+  git(s2.worktree, ["commit", "--no-gpg-sign", "-m", "feat: falsified loser commit"]);
+  assert.equal(
+    Boolean(
+      (
+        await executeSimTool("queue", {
+          cwd: s2.worktree,
+          name: "Select polarity check",
+          what: "Loser queued with reverted: false",
+          reverted: false,
+        })
+      ).isError,
+    ),
+    false,
+  );
+
+  // Reject selecting winner with verdict 'falsified'
+  const badWinner = await executeSimTool("select", {
+    cwd: repo,
+    winner: "Q1",
+    verdict: "falsified",
+    observed: "Should not select falsified as winner",
+  });
+  assert.equal(badWinner.isError, true);
+  assert.match(badWinner.text, /cannot select Q1 as 'winner' with verdict 'falsified'/);
+
+  // Valid select lands Q1 (despite queued reverted: true) and drops Q2 (despite queued reverted: false)
+  const sel = await executeSimTool("select", {
+    cwd: repo,
+    winner: "Q1",
+    verdict: "fixed",
+    observed: "Winner landed cleanly.",
+    falsified: [{ id: "Q2", observed: "Loser failed benchmarks." }],
+  });
+  assert.equal(Boolean(sel.isError), false, sel.text);
+  assert.equal(fs.existsSync(path.join(repo, "winner.txt")), true, "winner must be landed");
+  assert.equal(fs.existsSync(path.join(repo, "loser.txt")), false, "falsified loser must NEVER be cherry-picked onto primary");
+  assert.equal(git(repo, ["status", "--porcelain"]), "");
 });

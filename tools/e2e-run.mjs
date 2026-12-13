@@ -47,6 +47,7 @@ export const PRICING_PER_1M = {
 };
 
 const PLUGIN_PAYLOAD_ITEMS = [
+  "package.json",
   "plugin.json",
   "mcp_config.json",
   "dist",
@@ -105,7 +106,8 @@ export function parsePriceOverride(spec) {
     throw new Error(`Invalid --price '${spec}'; expected MODEL=in,cacheRead,out[,cacheWrite]`);
   }
   const model = spec.slice(0, eq).trim().toLowerCase();
-  const parts = spec.slice(eq + 1).split(",").map((p) => Number(p.trim()));
+  const rawParts = spec.slice(eq + 1).split(",").map((p) => p.trim());
+  const parts = rawParts.map((p) => (p === "" ? Number.NaN : Number(p)));
   if ((parts.length !== 3 && parts.length !== 4) || parts.some((n) => !Number.isFinite(n) || n < 0)) {
     throw new Error(`Invalid --price '${spec}'; expected 3 or 4 non-negative numbers`);
   }
@@ -244,6 +246,9 @@ export function parseDshOutput(stdout, elapsedSeconds = null) {
       } else if (ev.reason?.kind === "error") {
         ok = false;
         error = String(ev.reason.error?.message ?? ev.reason.error?.code ?? "dsh run failed");
+      } else if (ev.reason?.kind) {
+        ok = false;
+        error = `dsh ended with reason: ${String(ev.reason.kind)}`;
       }
     }
   }
@@ -314,21 +319,24 @@ export function createIsolatedAgyHome(pluginDir) {
     const resolvedPlugin = path.resolve(pluginDir);
     const manifestPath = path.join(resolvedPlugin, "plugin.json");
     const mcpEntryPath = path.join(resolvedPlugin, "dist", "mcp.js");
-    if (!fs.existsSync(manifestPath)) {
-      fs.rmSync(homeDir, { recursive: true, force: true });
-      throw new Error(`Candidate plugin.json not found in ${resolvedPlugin}`);
-    }
-    if (!fs.existsSync(mcpEntryPath)) {
-      fs.rmSync(homeDir, { recursive: true, force: true });
-      throw new Error(`Candidate dist/mcp.js not found in ${resolvedPlugin} (run 'pnpm run build' first)`);
-    }
+    try {
+      if (!fs.existsSync(manifestPath)) {
+        throw new Error(`Candidate plugin.json not found in ${resolvedPlugin}`);
+      }
+      if (!fs.existsSync(mcpEntryPath)) {
+        throw new Error(`Candidate dist/mcp.js not found in ${resolvedPlugin} (run 'pnpm run build' first)`);
+      }
 
-    const targetDir = path.join(pluginsDir, "sim-harness");
-    fs.mkdirSync(targetDir, { recursive: true });
-    for (const item of PLUGIN_PAYLOAD_ITEMS) {
-      const src = path.join(resolvedPlugin, item);
-      if (!fs.existsSync(src)) continue;
-      fs.cpSync(src, path.join(targetDir, item), { recursive: true });
+      const targetDir = path.join(pluginsDir, "sim-harness");
+      fs.mkdirSync(targetDir, { recursive: true });
+      for (const item of PLUGIN_PAYLOAD_ITEMS) {
+        const src = path.join(resolvedPlugin, item);
+        if (!fs.existsSync(src)) continue;
+        fs.cpSync(src, path.join(targetDir, item), { recursive: true });
+      }
+    } catch (err) {
+      fs.rmSync(homeDir, { recursive: true, force: true });
+      throw err;
     }
   }
 
@@ -447,6 +455,7 @@ function runAgy(workspaceDir, opts) {
       encoding: "utf8",
       env: { ...process.env, HOME: isolated.homeDir },
       timeout: (opts.timeoutSec + 15) * 1000,
+      maxBuffer: 50 * 1024 * 1024,
     });
     const elapsed = (Date.now() - t0) / 1000;
 
@@ -505,13 +514,23 @@ function runDsh(workspaceDir, opts) {
       cwd: workspaceDir,
       encoding: "utf8",
       timeout: (opts.timeoutSec + 15) * 1000,
+      maxBuffer: 50 * 1024 * 1024,
     });
     const elapsed = (Date.now() - t0) / 1000;
 
     if (res.error) {
       throw new Error(`Failed to run dsh: ${res.error.message}`);
     }
+    if ((res.status !== 0 || res.signal) && !String(res.stdout ?? "").trim()) {
+      const why = res.signal ? `signal ${res.signal}` : `exit ${res.status}`;
+      throw new Error(`dsh failed (${why}): ${String(res.stderr ?? "").trim().slice(0, 300)}`);
+    }
     const parsed = parseDshOutput(res.stdout, elapsed);
+    if (!parsed.ok && !parsed.error && (res.status !== 0 || res.signal)) {
+      const why = res.signal ? `signal ${res.signal}` : `exit ${res.status}`;
+      const errTail = String(res.stderr ?? "").trim().slice(0, 300);
+      parsed.error = errTail ? `dsh failed (${why}): ${errTail}` : `dsh failed (${why})`;
+    }
     const { rate, pricingKey } = resolvePrice(opts.dshModel, {
       overrides: opts.priceOverrides,
       deepseekWindow: opts.deepseekWindow,
@@ -562,8 +581,10 @@ export function formatSummaryTable(report) {
 
   if (report.runs.length > 1) {
     const t = report.totals;
+    const totOutStr =
+      t.thinking_tokens > 0 ? `${fmtNum(t.output_tokens)} (${fmtNum(t.thinking_tokens)})` : fmtNum(t.output_tokens);
     lines.push(
-      `| **total** | — | ${report.ok ? "PASS" : "FAIL"} | ${t.steps} | ${fmtNum(t.uncached_input_tokens)} | ${fmtNum(t.cache_read_tokens)} | ${fmtNum(t.prompt_tokens)} | ${fmtNum(t.output_tokens)} | ${t.duration_seconds.toFixed(2)}s | ${fmtUsd(t.est_cost_usd)} |`,
+      `| **total** | — | ${report.ok ? "PASS" : "FAIL"} | ${t.steps} | ${fmtNum(t.uncached_input_tokens)} | ${fmtNum(t.cache_read_tokens)} | ${fmtNum(t.prompt_tokens)} | ${totOutStr} | ${t.duration_seconds.toFixed(2)}s | ${fmtUsd(t.est_cost_usd)} |`,
     );
   }
 
@@ -646,8 +667,8 @@ export function main(argv = process.argv.slice(2)) {
   const workspaceDir = createdTempWorkspace
     ? fs.mkdtempSync(path.join(os.tmpdir(), "sim-e2e-ws-"))
     : path.resolve(opts.workspace);
-  if (!fs.existsSync(workspaceDir)) {
-    process.stderr.write(`error: workspace does not exist: ${workspaceDir}\n`);
+  if (!fs.existsSync(workspaceDir) || !fs.statSync(workspaceDir).isDirectory()) {
+    process.stderr.write(`error: workspace is not a directory: ${workspaceDir}\n`);
     return 2;
   }
 
@@ -714,7 +735,15 @@ export function main(argv = process.argv.slice(2)) {
   return report.ok ? 0 : 1;
 }
 
-const isEntrypoint = process.argv[1] && path.resolve(process.argv[1]) === __filename;
-if (isEntrypoint) {
+function isMainEntrypoint() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(__filename);
+  } catch {
+    return path.resolve(process.argv[1]) === __filename;
+  }
+}
+
+if (isMainEntrypoint()) {
   process.exit(main());
 }

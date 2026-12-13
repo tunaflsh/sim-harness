@@ -23,7 +23,6 @@ export interface SimConfig {
 }
 export declare const DEFAULT_SYNC_TARGETS: string[];
 export declare const DEFAULT_CONFIG: SimConfig;
-export declare function simDir(root: string): string;
 export declare function configPath(root: string): string;
 export declare function lockPath(root: string): string;
 export declare function isInitialized(root: string): boolean;
@@ -41,7 +40,8 @@ export interface SimRoots {
 export declare function resolveSimRoots(start?: string): SimRoots | null;
 /**
  * Exclusive advisory lockfile (`.sim/.lock`) guarding read-modify-write cycles
- * of `.sim/ledger.json`, `.sim/config.json`, and synced instruction files.
+ * of `.sim/ledger.json`, `.sim/queue.json`, `.sim/proposals.json`, `.sim/config.json`,
+ * `.sim/skill-drafts/`, and synced instruction files.
  */
 export declare function withProjectLock<T>(root: string, fn: () => T | Promise<T>, options?: LockOptions): Promise<T>;
 export declare function validateConfig(cfg: unknown): SimConfig;

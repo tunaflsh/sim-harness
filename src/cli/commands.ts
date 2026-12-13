@@ -50,21 +50,19 @@ export interface CliIO {
   stderr: (text: string) => void;
   isTTY: boolean;
   ask?: (prompt: string) => Promise<string>;
-  env: NodeJS.ProcessEnv;
   cwd: string;
 }
 
-export function defaultIO(): CliIO {
+function defaultIO(): CliIO {
   return {
     stdout: (text) => process.stdout.write(text),
     stderr: (text) => process.stderr.write(text),
     isTTY: Boolean(process.stdin.isTTY),
-    env: process.env,
     cwd: process.cwd(),
   };
 }
 
-export function resolveCwd(io: Pick<CliIO, "cwd">, projectArg?: string): string {
+function resolveCwd(io: Pick<CliIO, "cwd">, projectArg?: string): string {
   return path.resolve(io.cwd, projectArg ?? ".");
 }
 
@@ -583,6 +581,9 @@ async function cmdPromote(
   const qid = parsed.positionals[0];
   const skillsAll = Boolean(parsed.flags.skills);
   const skill = parsed.flags.skill as string | undefined;
+  if (skill !== undefined && !skill.trim()) {
+    throw new UsageError("--skill requires a non-empty draft name");
+  }
   const dismiss = Boolean(parsed.flags.dismiss);
   const continueOp = Boolean(parsed.flags.continue);
   const onPushedRaw = parsed.flags["on-pushed"] as string | undefined;

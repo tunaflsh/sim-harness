@@ -8,7 +8,7 @@ import { contextWarnings, syncAll } from "../sync/fenced-sync.js";
 import { installGitHook } from "../sync/hook.js";
 import { configureVcs } from "../sync/vcs.js";
 import { checkTools } from "../tool-gate/drafts.js";
-export function applyInitPatch(base, patch = {}) {
+function applyInitPatch(base, patch = {}) {
     const cfg = {
         ...base,
         tools_ignore: [...base.tools_ignore],

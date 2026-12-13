@@ -1,4 +1,5 @@
 import * as assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -6,6 +7,7 @@ import { test } from "node:test";
 
 import { lockPath, withProjectLock } from "../src/config.js";
 import { SimError } from "../src/core/errors.js";
+import { envPositiveInt } from "../src/core/utils.js";
 import { PULL_RULE } from "../src/ledger/render.js";
 import { idNum, loadLedger } from "../src/ledger/store.js";
 import { loadQueue } from "../src/queue.js";
@@ -133,10 +135,12 @@ test("stale lock recovery cleans up dead-PID and expired-age lockfiles", async (
   fs.mkdirSync(path.join(dir, ".sim"), { recursive: true });
   const lp = lockPath(dir);
 
-  // 1. Dead local PID lockfile
+  // 1. Dead local PID lockfile (obtain a guaranteed-exited PID dynamically)
+  const exitedChild = spawnSync(process.execPath, ["-e", ""]);
+  assert.ok(typeof exitedChild.pid === "number" && exitedChild.pid > 0);
   fs.writeFileSync(
     lp,
-    JSON.stringify({ pid: 999_999, hostname: os.hostname(), createdAt: Date.now(), token: "dead-token" }),
+    JSON.stringify({ pid: exitedChild.pid, hostname: os.hostname(), createdAt: Date.now(), token: "dead-token" }),
     "utf8",
   );
   let ran = false;
@@ -145,6 +149,47 @@ test("stale lock recovery cleans up dead-PID and expired-age lockfiles", async (
   }, { timeoutMs: 2000, staleMs: 60_000 });
   assert.equal(ran, true);
   assert.equal(fs.existsSync(lp), false);
+
+  // 1b. Dangling symlink at .sim/.lock must recover cleanly instead of busy-spinning
+  fs.symlinkSync(path.join(dir, "does-not-exist"), lp);
+  ran = false;
+  await withProjectLock(dir, () => {
+    ran = true;
+  }, { timeoutMs: 500, staleMs: 60_000, retryMinMs: 5, retryMaxMs: 10 });
+  assert.equal(ran, true);
+  assert.equal(fs.existsSync(lp), false);
+
+  // 1c. Waiting >= staleMs before acquisition must stamp a fresh createdAt so a second waiter cannot steal the live lock
+  const prevEnv = process.env.SIM_LOCK_STALE_MS;
+  process.env.SIM_LOCK_STALE_MS = "0.5";
+  assert.equal(envPositiveInt("SIM_LOCK_STALE_MS", 30_000), 30_000);
+  if (prevEnv === undefined) {
+    delete process.env.SIM_LOCK_STALE_MS;
+  } else {
+    process.env.SIM_LOCK_STALE_MS = prevEnv;
+  }
+
+  let acquiredAt = 0;
+  let stampedCreatedAt = 0;
+  const holder = withProjectLock(
+    dir,
+    async () => {
+      await new Promise((r) => setTimeout(r, 90));
+    },
+    { timeoutMs: 1000, staleMs: 500, retryMinMs: 5, retryMaxMs: 10 },
+  );
+  await new Promise((r) => setTimeout(r, 20));
+  const waiter = withProjectLock(
+    dir,
+    () => {
+      acquiredAt = Date.now();
+      const parsed = JSON.parse(fs.readFileSync(lp, "utf8")) as { createdAt: number };
+      stampedCreatedAt = parsed.createdAt;
+    },
+    { timeoutMs: 1000, staleMs: 80, retryMinMs: 5, retryMaxMs: 10 },
+  );
+  await Promise.all([holder, waiter]);
+  assert.ok(Math.abs(acquiredAt - stampedCreatedAt) < 50, "createdAt must be stamped at acquisition time, not before waiting");
 
   // 2. Expired lockfile from another host (cannot check PID locally -> relies on age)
   fs.writeFileSync(

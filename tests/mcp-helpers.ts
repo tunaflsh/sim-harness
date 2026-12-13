@@ -30,7 +30,19 @@ export class McpStdioClient {
         const line = this.buffer.slice(0, idx).replace(/\r$/, "");
         this.buffer = this.buffer.slice(idx + 1);
         if (!line.trim()) continue;
-        const msg = JSON.parse(line) as JsonRpcResponse;
+        let msg: JsonRpcResponse;
+        try {
+          msg = JSON.parse(line) as JsonRpcResponse;
+        } catch (err) {
+          const parseFailure = new Error(
+            `MCP server emitted non-JSON line: ${line.slice(0, 200)} (${(err as Error).message})`,
+          );
+          for (const [, waiter] of this.pending) {
+            waiter.reject(parseFailure);
+          }
+          this.pending.clear();
+          continue;
+        }
         if (msg.id === null) {
           this.parseErrors.push(msg);
           continue;
@@ -95,7 +107,14 @@ export class McpStdioClient {
         resolve();
         return;
       }
-      this.child.once("exit", () => resolve());
+      const timer = setTimeout(() => {
+        this.child.kill("SIGKILL");
+        resolve();
+      }, 5000);
+      this.child.once("exit", () => {
+        clearTimeout(timer);
+        resolve();
+      });
     });
   }
 }
@@ -103,22 +122,20 @@ export class McpStdioClient {
 export async function recordViaClient(
   client: McpStdioClient,
   queueArgs: Record<string, unknown>,
-  promoteExtra: Record<string, unknown> = {},
 ): Promise<{ text: string; isError: boolean }> {
   const q = await client.callTool("queue", queueArgs);
   assert.equal(q.isError, false, q.text);
   const match = q.text.match(/Queued (Q\d+)/);
   assert.ok(match, `expected Queued Q# in output, got: ${q.text}`);
-  return client.callTool("promote", { cwd: queueArgs.cwd, id: match[1], ...promoteExtra });
+  return client.callTool("promote", { cwd: queueArgs.cwd, id: match[1] });
 }
 
 export async function recordDirect(
   queueArgs: Record<string, unknown>,
-  promoteExtra: Record<string, unknown> = {},
 ): Promise<{ text: string; isError?: boolean }> {
   const q = await executeSimTool("queue", queueArgs);
   assert.equal(Boolean(q.isError), false, q.text);
   const match = q.text.match(/Queued (Q\d+)/);
   assert.ok(match, `expected Queued Q# in output, got: ${q.text}`);
-  return executeSimTool("promote", { cwd: queueArgs.cwd, id: match[1], ...promoteExtra });
+  return executeSimTool("promote", { cwd: queueArgs.cwd, id: match[1] });
 }

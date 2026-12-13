@@ -39,5 +39,4 @@ export interface InitResult {
     hookNote: string | null;
     warnings: string[];
 }
-export declare function applyInitPatch(base: SimConfig, patch?: InitPatch): SimConfig;
 export declare function executeInit(options: ExecuteInitOptions): Promise<InitResult>;

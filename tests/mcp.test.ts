@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 
+import { VERSION } from "../src/config.js";
 import {
   executeSimTool,
   handleJsonRpcMessage,
@@ -27,12 +28,14 @@ import { McpStdioClient, recordDirect, recordViaClient } from "./mcp-helpers.js"
 
 test("stdio MCP server handles initialize, tools/list (10 focused tools), and full workflow via explicit cwd", async (t) => {
   const project = makeTempDir("sim-mcp-");
-  t.after(() => rmDir(project));
   copyToyProject(project, true);
 
   // Spawn server with process cwd = REPO (plugin dir), NOT the target project
   const client = new McpStdioClient(REPO);
-  t.after(() => client.close());
+  t.after(async () => {
+    await client.close();
+    rmDir(project);
+  });
 
   // 1. initialize + notifications/initialized + ping
   const initRpc = await client.request("initialize", {
@@ -49,7 +52,7 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
   assert.equal(initResult.protocolVersion, "2025-03-26");
   assert.deepEqual(initResult.capabilities, { tools: {} });
   assert.equal(initResult.serverInfo.name, "sim-harness");
-  assert.equal(initResult.serverInfo.version, "1.0.0");
+  assert.equal(initResult.serverInfo.version, VERSION);
 
   client.notify("notifications/initialized");
   const pingRpc = await client.request("ping");
@@ -317,15 +320,15 @@ test("stdio MCP server handles initialize, tools/list (10 focused tools), and fu
   assert.equal(client.stderr, "");
 });
 
-test("stdio MCP server requires cwd, supports queue/promote/dismiss, staged check_tools, and coordinates parallel writers", async (t) => {
+test("stdio MCP server requires cwd, supports queue/promote/dismiss, check_tools/promote skills, and coordinates parallel writers", async (t) => {
   const project = makeTempDir("sim-mcp-edge-");
-  t.after(() => rmDir(project));
   copyToyProject(project, true);
 
   const c1 = new McpStdioClient(project);
   const c2 = new McpStdioClient(REPO);
   t.after(async () => {
     await Promise.all([c1.close(), c2.close()]);
+    rmDir(project);
   });
 
   // MCP enforces cwd deterministically when omitted or blank

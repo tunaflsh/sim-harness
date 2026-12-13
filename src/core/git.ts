@@ -53,7 +53,8 @@ export function runGit(
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...(extraEnv ?? {}) },
   });
   if (res.error) {
-    return { ok: false, missingGit: true, stdout: "", stderr: res.error.message };
+    const errCode = (res.error as NodeJS.ErrnoException).code;
+    return { ok: false, missingGit: errCode === "ENOENT", stdout: "", stderr: res.error.message };
   }
   const trimOutput = options.trim ?? true;
   const rawOut = res.stdout ?? "";
@@ -105,7 +106,8 @@ export function resolveGitDirFromDotGit(worktreeDir: string): ResolvedDotGit | n
 
 /**
  * Pure-fs detection of whether `start` lies inside a Git worktree, and if linked,
- * which primary worktree owns `.git/`. Returns `null` outside Git repos or for bare-only common dirs.
+ * which primary worktree owns `.git/`. Returns `null` outside Git repos, and treats
+ * worktrees attached to a bare repository as non-linked roots.
  */
 export function detectGitWorktree(start?: string): GitWorktreeInfo | null {
   let cur = path.resolve(start || process.cwd());
@@ -239,7 +241,7 @@ export function readCommitMetadata(gitDir: string, shas: Iterable<string>): Map<
   const seen = new Set<string>();
   for (const raw of shas) {
     const trimmed = raw.trim();
-    if (!trimmed || trimmed.startsWith("-")) continue;
+    if (!trimmed || !COMMIT_SHA_RE.test(trimmed)) continue;
     const key = trimmed.toLowerCase();
     if (!seen.has(key)) {
       seen.add(key);
@@ -258,7 +260,8 @@ export function readCommitMetadata(gitDir: string, shas: Iterable<string>): Map<
         "-z",
         "-m",
         "--first-parent",
-        sha,
+        `${sha}^{commit}`,
+        "--",
       ],
       { trim: false, timeout: 3000 },
     );
@@ -306,11 +309,16 @@ export function parsePorcelainZPaths(stdout: string): string[] {
     const x = entry[0];
     const y = entry[1];
     const filePath = entry.slice(3);
-    if (x === "R" || x === "C" || y === "R" || y === "C") {
-      // Rename/copy emits a second NUL-terminated original path right after.
-      i += 1;
-    }
     paths.push(filePath);
+    if (x === "R" || x === "C" || y === "R" || y === "C") {
+      // Rename/copy emits a second NUL-terminated original path right after; include it so
+      // renames into `.sim/` cannot mask changes to the original tracked path.
+      i += 1;
+      const origPath = tokens[i];
+      if (origPath) {
+        paths.push(origPath);
+      }
+    }
   }
   return paths;
 }

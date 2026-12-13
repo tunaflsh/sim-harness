@@ -59,7 +59,8 @@ export function envPositiveInt(name, fallback) {
     if (!raw)
         return fallback;
     const n = Number(raw);
-    return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+    const floored = Math.floor(n);
+    return Number.isFinite(n) && floored >= 1 ? floored : fallback;
 }
 export function sleepMs(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));

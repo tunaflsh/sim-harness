@@ -322,7 +322,13 @@ export function renderUsageStats(report: UsageStatsReport): string {
       : `${report.active_problems_count} active`;
   lines.push("", `### Problem Relevance (${scopeSuffix})`);
   if (report.problems.length === 0) {
-    lines.push("- No problems in ledger.");
+    if (report.archived_problems_count > 0) {
+      lines.push(
+        `- No active problems in ledger (${report.archived_problems_count} archived; pass --include-archived to show).`,
+      );
+    } else {
+      lines.push("- No problems in ledger.");
+    }
   } else {
     for (const p of report.problems) {
       const badges: string[] = [];

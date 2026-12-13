@@ -14,15 +14,10 @@ const BATCH_ID_RE = /^\s*[Bb]\s*(\d+)\s*$/;
 export function proposalsPath(root) {
     return path.join(root, SIM_DIR, PROPOSALS_FILE);
 }
-export function isBatchId(text) {
-    const m = BATCH_ID_RE.exec(String(text));
-    const num = m ? Number(m[1]) : 0;
-    return Boolean(m && Number.isInteger(num) && num > 0);
-}
 export function canonicalBatchId(text) {
     const m = BATCH_ID_RE.exec(String(text));
     const num = m ? Number(m[1]) : 0;
-    if (!m || !Number.isInteger(num) || num <= 0) {
+    if (!m || !Number.isSafeInteger(num) || num <= 0) {
         throw new SimError(`invalid batch id ${JSON.stringify(text)} (expected B<number>)`);
     }
     return `B${num}`;

@@ -10,7 +10,10 @@ function simPathPrefix(simRelPrefix) {
 }
 export function dirtyNonSimFiles(worktreeDir, simRelPrefix, includeUntracked) {
     const res = runGit(worktreeDir, ["status", "--porcelain=v1", includeUntracked ? "--untracked-files=all" : "--untracked-files=no", "-z"], undefined, { trim: false });
-    if (!res.ok || !res.stdout) {
+    if (!res.ok) {
+        throw new SimError(`failed to inspect git status in ${worktreeDir}: ${res.stderr || res.stdout || "unknown error"}`);
+    }
+    if (!res.stdout) {
         return [];
     }
     const simPrefix = simPathPrefix(simRelPrefix);
@@ -76,6 +79,9 @@ export function checkNoUnfinishedGitOp(worktreeDir, qid, label) {
     }
     if (fs.existsSync(path.join(gitDirAbs, "REVERT_HEAD"))) {
         throw new SimError(`${label} (${worktreeDir}) has an unfinished revert.${formatConflicts()}\nResolve and run \`git revert --continue\` (or \`git revert --abort\`) before running \`promote\` for ${qid}.`);
+    }
+    if (fs.existsSync(path.join(gitDirAbs, "sequencer", "todo"))) {
+        throw new SimError(`${label} (${worktreeDir}) has an unfinished cherry-pick/revert sequencer.${formatConflicts()}\nFinish with \`git cherry-pick --continue\` / \`git revert --continue\` (or \`--abort\`) before running \`promote\` for ${qid}.`);
     }
 }
 export function currentBranchLabel(worktreeDir) {
@@ -202,6 +208,9 @@ export function cleanupLandedLinkedWorktree(params) {
         }
         else if (fs.existsSync(itemWorktree)) {
             notes.push(removeWorktreeDir(primaryTop, itemWorktree));
+        }
+        else {
+            runGit(primaryTop, ["worktree", "prune"]);
         }
     }
     notes.push(...removeUnsharedBranch({

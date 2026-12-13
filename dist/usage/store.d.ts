@@ -1,5 +1,4 @@
 import { type UsageChannel, type UsageEvent, type UsageEventMeta, type UsageToolName } from "./types.js";
-export declare function clearUsageExcludeCache(): void;
 export declare function usagePath(simRoot: string): string;
 export declare function isUsageToolName(value: string): value is UsageToolName;
 export declare function extractErrorInfo(err: unknown): {

@@ -19,12 +19,12 @@ export function queuePath(root) {
 export function isQueueId(text) {
     const m = QUEUE_ID_RE.exec(String(text));
     const num = m ? Number(m[1]) : 0;
-    return Boolean(m && Number.isInteger(num) && num > 0);
+    return Boolean(m && Number.isSafeInteger(num) && num > 0);
 }
 export function canonicalQueueId(text) {
     const m = QUEUE_ID_RE.exec(String(text));
     const num = m ? Number(m[1]) : 0;
-    if (!m || !Number.isInteger(num) || num <= 0) {
+    if (!m || !Number.isSafeInteger(num) || num <= 0) {
         throw new SimError(`invalid queue id ${JSON.stringify(text)} (expected Q<number>)`);
     }
     return `Q${num}`;

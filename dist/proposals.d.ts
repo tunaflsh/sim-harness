@@ -24,7 +24,6 @@ export interface ProposalStore {
     batches: ProposalBatch[];
 }
 export declare function proposalsPath(root: string): string;
-export declare function isBatchId(text: unknown): boolean;
 export declare function canonicalBatchId(text: unknown): string;
 export declare function batchIdNum(bid: string): number;
 export declare function sanitizeDirSegment(raw?: string, fallback?: string): string;

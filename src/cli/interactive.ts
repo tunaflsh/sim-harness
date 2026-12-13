@@ -2,14 +2,14 @@ import * as readline from "node:readline/promises";
 
 import type { SimConfig } from "../config.js";
 import { SimError } from "../core/errors.js";
-import { parseTargets } from "./argv.js";
+import { splitCsv } from "./argv.js";
 
 export interface InteractiveIO {
   stdout: (text: string) => void;
   ask?: (prompt: string) => Promise<string>;
 }
 
-export async function promptLine(
+async function promptLine(
   askRaw: (prompt: string) => Promise<string>,
   prompt: string,
   def: string,
@@ -74,7 +74,7 @@ export async function promptInteractiveInit(io: InteractiveIO, cfg: SimConfig): 
       "3b. Sync targets (comma-separated relative file paths, or 'none')",
       defaultTargets,
     );
-    cfg.sync_targets = targetsStr.toLowerCase() === "none" ? [] : parseTargets([targetsStr]);
+    cfg.sync_targets = targetsStr.toLowerCase() === "none" ? [] : splitCsv([targetsStr]);
 
     return cfg;
   } finally {

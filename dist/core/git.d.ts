@@ -35,7 +35,8 @@ export declare function runGitReadOnly(cwd: string, args: string[], options?: Gi
 export declare function resolveGitDirFromDotGit(worktreeDir: string): ResolvedDotGit | null;
 /**
  * Pure-fs detection of whether `start` lies inside a Git worktree, and if linked,
- * which primary worktree owns `.git/`. Returns `null` outside Git repos or for bare-only common dirs.
+ * which primary worktree owns `.git/`. Returns `null` outside Git repos, and treats
+ * worktrees attached to a bare repository as non-linked roots.
  */
 export declare function detectGitWorktree(start?: string): GitWorktreeInfo | null;
 export declare function resolveGitDir(worktreeDir: string): string;

@@ -193,12 +193,29 @@ export async function executePromoteContinue(options: ExecutePromoteContinueOpti
     if (!pendingOp) {
       throw new SimError(`${item.id} has no pending git conflict to continue; run ${rerunHint(item.id)}`);
     }
+    if (options.dismiss && !pendingOp.dismiss) {
+      throw new SimError(
+        `cannot dismiss ${item.id} while continuing a ${pendingOp.kind} conflict; abort with \`git ${pendingOp.kind} --abort\` first, then dismiss ${item.id}`,
+      );
+    }
 
     const effectiveDismiss = Boolean(options.dismiss) || pendingOp.dismiss;
-    const mergedOv: PendingPromoteOverrides = { ...(pendingOp.overrides ?? {}), ...explicitOverrides };
-    // Validate required inputs before continuing git, then load the fresh ledger AFTER git finishes
-    // (so any rebase --autostash of tracked .sim/ledger.json has been popped before we append to it).
+    const savedOv = pendingOp.overrides ?? {};
+    const mergedOv: PendingPromoteOverrides = {
+      ...savedOv,
+      ...explicitOverrides,
+    };
+    if (explicitOverrides.problem_id !== undefined && explicitOverrides.name === undefined) {
+      delete mergedOv.name;
+    } else if (explicitOverrides.name !== undefined && explicitOverrides.problem_id === undefined) {
+      delete mergedOv.problem_id;
+    }
+    // Validate required inputs and dry-run logAttempt before mutating git, then load the fresh
+    // ledger AFTER git finishes (so any rebase --autostash of tracked .sim/ledger.json has popped).
     const logInput = effectiveDismiss ? null : buildLogInputFromQueueItem(item, mergedOv, style);
+    if (logInput) {
+      logAttempt(structuredClone(loadLedger(options.simRoot)), logInput);
+    }
 
     let gitRes;
     try {

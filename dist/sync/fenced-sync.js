@@ -160,7 +160,7 @@ export function contextWarnings(root, cfg) {
         const names = files.map((f) => f.label).join(", ");
         msgs.push(`Instruction files (${names}) total ~${tokens} tokens ` +
             `(> ${CONTEXT_TOKEN_LIMIT}): harnesses commonly truncate or demote oversized always-on instruction files ` +
-            "to path pointers. Trim them; agents can still pull the briefing via the `sim` MCP tool or `sim summary`.");
+            "to path pointers. Trim them; agents can still pull the briefing via the `summary` MCP tool or `sim summary`.");
     }
     return msgs;
 }

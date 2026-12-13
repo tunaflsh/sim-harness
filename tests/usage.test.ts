@@ -415,7 +415,7 @@ test("size-capped rotation trims oldest lines cleanly without splitting JSON or 
   assert.equal(events[events.length - 1].query, "query_测试_39");
 });
 
-test("window filtering (--days N) and --reset flag validation", (t) => {
+test("window filtering (--days N) and --reset flag validation", async (t) => {
   const dir = makeTempDir("sim-usage-win-");
   t.after(() => rmDir(dir));
   copyToyProject(dir, false);
@@ -451,4 +451,34 @@ test("window filtering (--days N) and --reset flag validation", (t) => {
   assert.deepEqual(resetJson, { reset: true, removed: true });
   const afterReset = JSON.parse(assertOk(runCliSync(dir, ["stats", "--json"])).stdout) as UsageStatsReport;
   assert.equal(afterReset.total_calls, 0);
+
+  // Invalid timestamps in usage.jsonl count as malformed, and archived-only ledgers report clearly
+  fs.writeFileSync(
+    usagePath(dir),
+    JSON.stringify({ ts: "not-a-date", tool: "summary", channel: "cli", ok: true, duration_ms: 1 }) + "\n",
+    "utf8",
+  );
+  const badTsRes = JSON.parse(assertOk(runCliSync(dir, ["stats", "--json"])).stdout) as UsageStatsReport;
+  assert.equal(badTsRes.malformed_lines, 1);
+  assert.equal(badTsRes.total_calls, 0);
+
+  assert.equal(
+    Boolean(
+      (
+        await executeSimTool("queue", {
+          cwd: dir,
+          name: "Archived only problem",
+          what: "Test archived stats message",
+          observed: "Done",
+          verdict: "fixed",
+          backfill: true,
+        })
+      ).isError,
+    ),
+    false,
+  );
+  assert.equal(Boolean((await executeSimTool("promote", { cwd: dir, id: "Q1" })).isError), false);
+  assert.equal(Boolean((await executeSimTool("archive", { cwd: dir, id: "P1", archived: true })).isError), false);
+  const archStatsOut = assertOk(runCliSync(dir, ["stats"])).stdout;
+  assert.match(archStatsOut, /No active problems in ledger \(1 archived; pass --include-archived to show\)/);
 });

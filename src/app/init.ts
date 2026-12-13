@@ -63,7 +63,7 @@ export interface InitResult {
   warnings: string[];
 }
 
-export function applyInitPatch(base: SimConfig, patch: InitPatch = {}): SimConfig {
+function applyInitPatch(base: SimConfig, patch: InitPatch = {}): SimConfig {
   const cfg: SimConfig = {
     ...base,
     tools_ignore: [...base.tools_ignore],

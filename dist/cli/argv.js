@@ -4,9 +4,6 @@ export { UsageError };
 export function splitCsv(values) {
     return cleanList(values);
 }
-export function parseTargets(values) {
-    return cleanList(values);
-}
 export function parseIntStrict(raw, flag) {
     if (!/^-?\d+$/.test(raw.trim())) {
         throw new UsageError(`${flag} must be an integer, got ${JSON.stringify(raw)}`);

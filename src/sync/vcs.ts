@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { SIM_DIR, VCS_MODES } from "../config.js";
@@ -31,10 +32,14 @@ export function gitExcludePath(root: string, options: { useGitBinary?: boolean }
 
   let cur = path.resolve(root);
   while (true) {
+    const dotGit = path.join(cur, ".git");
     try {
       const resolved = resolveGitDirFromDotGit(cur);
       if (resolved) {
         return path.join(resolved.commonDir ?? resolved.gitDir, "info", "exclude");
+      }
+      if (fs.existsSync(dotGit)) {
+        return null;
       }
     } catch {
       // not here
@@ -154,9 +159,12 @@ export function configureVcs(root: string, mode: string, options: { useGitBinary
     atomicWrite(excludePath, nextLines.length > 0 ? nextLines.join("\n") + "\n" : "");
     if (!hasEntry) {
       msgs.push(`added ${localExcludeLine} to ${relExclude}`);
-      const tracked = runGit(root, ["ls-files", "--", SIM_DIR], undefined, { timeout: 10_000 });
-      if (tracked.ok && tracked.stdout) {
-        msgs.push("warning: .sim/ is already tracked by git; run `git rm -r --cached .sim` to stop tracking it");
+      if (options.useGitBinary ?? true) {
+        const tracked = runGit(root, ["ls-files", "--", SIM_DIR], undefined, { timeout: 10_000 });
+        if (tracked.ok && tracked.stdout) {
+          const rmTarget = localExcludeLine.replace(/\/+$/, "");
+          msgs.push(`warning: .sim/ is already tracked by git; run \`git rm -r --cached ${rmTarget}\` to stop tracking it`);
+        }
       }
     } else if (stripped.removed) {
       msgs.push(`removed transient SIM entries from ${relExclude}`);

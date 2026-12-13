@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { isInitialized, loadConfig, lockPath, SIM_DIR } from "../config.js";
 import { atomicWrite, fileSize, realpathSafe } from "../core/fs.js";
+import { releaseFileLockSync, tryAcquireFileLockSync } from "../core/lock.js";
 import { isPlainObject, nowIso, oneLine } from "../core/utils.js";
 import { configureVcs, gitExcludePath } from "../sync/vcs.js";
 import { USAGE_CHANNELS, USAGE_ERROR_MAX_CHARS, USAGE_FILE, USAGE_MAX_IDS_PER_EVENT, USAGE_QUERY_MAX_CHARS, USAGE_ROTATE_KEEP_BYTES, USAGE_ROTATE_MAX_BYTES, USAGE_TOOL_NAMES, } from "./types.js";
@@ -9,9 +10,6 @@ const VALID_CHANNELS = new Set(USAGE_CHANNELS);
 const VALID_TOOLS = new Set(USAGE_TOOL_NAMES);
 const VALID_SUMMARY_MODES = new Set(["expanded", "index", "empty"]);
 const excludeCache = new Map();
-export function clearUsageExcludeCache() {
-    excludeCache.clear();
-}
 export function usagePath(simRoot) {
     return path.join(simRoot, SIM_DIR, USAGE_FILE);
 }
@@ -149,22 +147,8 @@ export function ensureUsageExcluded(simRoot) {
 }
 function rotateUsageLog(simRoot, filePath, maxBytes, keepBytes) {
     const lp = lockPath(simRoot);
-    let fd = null;
-    try {
-        fd = fs.openSync(lp, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o666);
-        fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, purpose: "usage-rotate" }), "utf8");
-        fs.closeSync(fd);
-        fd = null;
-    }
-    catch {
-        if (fd !== null) {
-            try {
-                fs.closeSync(fd);
-            }
-            catch {
-                // ignore
-            }
-        }
+    const token = tryAcquireFileLockSync(lp);
+    if (!token) {
         return;
     }
     try {
@@ -193,12 +177,7 @@ function rotateUsageLog(simRoot, filePath, maxBytes, keepBytes) {
         atomicWrite(filePath, keptBuf.toString("utf8"));
     }
     finally {
-        try {
-            fs.unlinkSync(lp);
-        }
-        catch {
-            // ignore
-        }
+        releaseFileLockSync(lp, token);
     }
 }
 /**
@@ -233,7 +212,7 @@ export function recordUsageEvent(simRoot, event, options = {}) {
 function parseUsageEvent(raw) {
     if (!isPlainObject(raw))
         return null;
-    if (typeof raw.ts !== "string" || !raw.ts)
+    if (typeof raw.ts !== "string" || !raw.ts || !Number.isFinite(Date.parse(raw.ts)))
         return null;
     if (typeof raw.tool !== "string" || !VALID_TOOLS.has(raw.tool))
         return null;
