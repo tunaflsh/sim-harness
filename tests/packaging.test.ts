@@ -64,6 +64,7 @@ test("root package.json has zero runtime deps, sim bin, mcp_config.json in files
   assert.deepEqual(deps, {}, "runtime dependencies must be empty");
 
   const files = pkg.files as string[] | undefined;
+  assert.ok(Array.isArray(files) && files.includes("bin"), 'package.json "files" must include bin');
   assert.ok(Array.isArray(files) && files.includes("mcp_config.json"), 'package.json "files" must include mcp_config.json');
   assert.ok(Array.isArray(files) && files.includes("agents"), 'package.json "files" must include agents');
   assert.ok(Array.isArray(files) && files.includes("rules"), 'package.json "files" must include rules');
@@ -114,12 +115,16 @@ test("root package.json has zero runtime deps, sim bin, mcp_config.json in files
 });
 
 test("dist/ contains clean zero-dependency ESM output and executable cli.js and mcp.js", () => {
-  for (const binFile of [CLI_DIST, MCP_DIST]) {
+  const binShim = path.join(REPO, "bin", "sim");
+  for (const binFile of [CLI_DIST, MCP_DIST, binShim]) {
     assert.ok(fs.existsSync(binFile), `${path.basename(binFile)} must be built`);
     const text = fs.readFileSync(binFile, "utf8");
     assert.ok(text.startsWith("#!/usr/bin/env node\n"), `${path.basename(binFile)} must have node shebang`);
     assert.ok((fs.statSync(binFile).mode & 0o111) !== 0, `${path.basename(binFile)} must be executable`);
   }
+  const shimRes = spawnSync(binShim, ["--version"], { cwd: REPO, encoding: "utf8" });
+  assert.equal(shimRes.status, 0, `bin/sim --version failed: ${shimRes.stderr}`);
+  assert.equal(shimRes.stdout.trim(), `sim-harness ${VERSION}`);
 
   const distRoot = path.join(REPO, "dist");
   const distFiles: string[] = [];

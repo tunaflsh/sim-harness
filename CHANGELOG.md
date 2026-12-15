@@ -2,6 +2,11 @@
 
 All notable changes to `sim-harness` are documented here. Entries follow [Semantic Versioning](https://semver.org/) and are injected automatically when a repository's `.sim/config.json` `harness_version` diverges from the installed `sim-harness` version.
 
+## [2.0.1] - 2026-12-15
+
+### Fixed
+- **Plugin `bin/sim` on `$PATH`:** Shipped an executable `bin/sim` CLI shim at the plugin root (included in `package.json` `"files"`) so plugin hosts that expose `<plugin_dir>/bin` on `$PATH`—including Antigravity chats, subagents, and `/swarm` workers without MCP access—can run `sim` directly without a manual `~/.local/bin/sim` wrapper or global npm/pnpm install.
+
 ## [2.0.0] - 2026-12-13
 
 ### Breaking Changes & Migration

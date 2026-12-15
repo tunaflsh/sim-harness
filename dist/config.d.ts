@@ -1,5 +1,5 @@
 import { type LockOptions } from "./core/lock.js";
-export declare const VERSION = "2.0.0";
+export declare const VERSION = "2.0.1";
 export declare const SIM_DIR = ".sim";
 export declare const CONFIG_FILE = "config.json";
 export declare const LOCK_FILE = ".lock";

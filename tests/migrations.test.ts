@@ -110,8 +110,12 @@ test("legacy v1.0.0 repo blocks all non-init MCP and CLI calls with migration hi
   ] as const) {
     const res = await executeSimTool(tool, { ...args });
     assert.equal(res.isError, true, `${tool} must error on outdated repo`);
-    assert.match(res.text, /sim-harness updated from v1\.0\.0 \(pre-2\.0\.0 config\) to v2\.0\.0/);
+    assert.ok(
+      res.text.includes(`sim-harness updated from v1.0.0 (pre-2.0.0 config) to v${VERSION}`),
+      `${tool}: unexpected header: ${res.text}`,
+    );
     assert.ok(res.text.includes("repository migration required"), `${tool}: missing migration header`);
+    assert.ok(res.text.includes(`## [${VERSION}]`), `${tool}: missing CHANGELOG [${VERSION}] section`);
     assert.ok(res.text.includes("## [2.0.0]"), `${tool}: missing CHANGELOG [2.0.0] section`);
     assert.ok(res.text.includes("Unified `queue` and `promote` into `record`"), `${tool}: missing breaking notes`);
   }
@@ -152,13 +156,15 @@ test("patch-level updates trigger migration gate with patch notes and newer repo
   copyToyProject(dir, false);
   assertOk(runCliSync(dir, ["init"]));
 
-  // Patch bump simulation (2.0.0 repo on hypothetical 2.0.1 harness)
-  const fakeChangelog = "## [2.0.1] - 2026-12-14\n\n### Fixed\n- Fixed lock timeout retry jitter.\n";
+  // Patch bump simulation (current VERSION repo on hypothetical next patch harness)
+  const [maj, min, pat] = parseSemver(VERSION)!;
+  const nextPatch = `${maj}.${min}.${pat + 1}`;
+  const fakeChangelog = `## [${nextPatch}] - 2026-12-16\n\n### Fixed\n- Fixed lock timeout retry jitter.\n`;
   assert.throws(
-    () => assertHarnessVersionCurrent(dir, undefined, { currentVersion: "2.0.1", changelogText: fakeChangelog }),
+    () => assertHarnessVersionCurrent(dir, undefined, { currentVersion: nextPatch, changelogText: fakeChangelog }),
     (err: unknown) =>
       err instanceof Error &&
-      err.message.includes("sim-harness updated from v2.0.0 to v2.0.1") &&
+      err.message.includes(`sim-harness updated from v${VERSION} to v${nextPatch}`) &&
       err.message.includes("Fixed lock timeout retry jitter."),
   );
 

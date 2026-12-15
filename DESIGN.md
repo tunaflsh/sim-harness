@@ -64,6 +64,8 @@ sim-harness/
 │   ├── index.ts              # Public library facade + DSH entry point
 │   ├── cli.ts                # `sim` CLI entry point (10 commands, #!/usr/bin/env node)
 │   └── mcp.ts                # 9-tool stdio MCP server entry point (#!/usr/bin/env node)
+├── bin/
+│   └── sim                   # Executable CLI shim auto-exposed on $PATH by Antigravity plugin loader
 ├── dist/                     # Compiled zero-dependency ESM output (built by `prepare`)
 ├── tools/
 │   └── e2e-run.mjs           # Reproducible agy/dsh mock E2E runner with token & USD cost tracking
@@ -92,11 +94,11 @@ sim-harness/
 ```
 
 ### Antigravity Plugin Contract (`plugin.json` & `mcp_config.json`)
-- `plugin.json` declares `name`, `displayName`, `description`, `version` (`"2.0.0"`), and `suggestedPrompts` (validated by `agy plugin validate .`).
+- `plugin.json` declares `name`, `displayName`, `description`, `version` (`"2.0.1"`), and `suggestedPrompts` (validated by `agy plugin validate .`).
 - `mcp_config.json` declares the `"mcp"` stdio server invoking `node` on `${PLUGIN_ROOT}/dist/mcp.js`.
 
 ### Package & DSH/Cordis Contract (`package.json` & `cordis.patch.yml`)
-- `"type": "module"`, `"bin": { "sim": "./dist/cli.js" }`, zero runtime `"dependencies"`, `"files": ["dist", "skills", "agents", "rules", "plugin.json", "mcp_config.json", "cordis.patch.yml", "CHANGELOG.md", "README.md", "DESIGN.md"]`.
+- `"type": "module"`, `"bin": { "sim": "./dist/cli.js" }`, zero runtime `"dependencies"`, `"files": ["bin", "dist", "skills", "agents", "rules", "plugin.json", "mcp_config.json", "cordis.patch.yml", "CHANGELOG.md", "README.md", "DESIGN.md"]`.
 - `"dsh": { "bundle": { "patch": "./cordis.patch.yml" } }` and `"exports"` exposing `"."`, `"./cordis.patch.yml"`, and `"./package.json"` so `dsh plugin add github:<owner>/sim-harness` and `pnpm add -g` work from the same package root.
 - `src/index.ts` exports `inject = ["skills", "tools"]` and `apply(ctx)`, registering all 3 bundled skills (`/sim`, `/sim-propose`, and `/sim-select`) via `ctx.skills.registerProvider(...)` and all 9 native `sim_<name>` tools via `ctx.tools.register(...)` (resolving session workspace `cwd` via `ctx.get("workingDirectory")`).
 
