@@ -182,7 +182,6 @@ export function computeUsageStats(simRoot, options = {}) {
                 id: p.id,
                 name: p.name,
                 archived: p.archived,
-                tags: [...p.tags],
                 attempts: p.attempts.length,
                 summary_impressions: acc.summary_impressions,
                 id_lookups: acc.id_lookups,

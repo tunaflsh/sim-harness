@@ -17,9 +17,9 @@ Commands:
   stats        Inspect local SIM usage metrics and per-problem ledger relevance
 
 Global options:
-  -C, --project DIR  Project root (default: nearest parent with .sim/config.json)
-  --version          Print version
-  -h, --help         Show help (or \`sim <command> -h\`)
+  -C, --cwd, --project DIR  Project root (default: nearest parent with .sim/config.json)
+  --version                 Print version
+  -h, --help                Show help (or \`sim <command> -h\`)
 `;
 
 export const SUB_HELP: Record<string, string> = {
@@ -40,32 +40,30 @@ export const SUB_HELP: Record<string, string> = {
   record: `Usage: sim record (--id P# | --name "...") --what "..." [--predicted "..."]
                   [--observed "..."] [--verdict falsified|partial|fixed|regressed]
                   [--reverted | --no-reverted] [--files ...] [--evidence ...]
-                  [--commits ...] [--tags ...]
+                  [--commits ...]
                   [--backfill | --base-commit REV --tip-commit REV]
                   [--timestamp ISO] [--promote] [--on-pushed revert|rewrite]
-       sim record <Q#> (--promote | --dismiss | --continue)
+       sim record (<Q#> | --id <Q#>) (--promote | --dismiss | --continue)
                   [--on-pushed revert|rewrite] [--observed "..."] [--verdict V]
                   [--problem-id P# | --name "..."] [--reverted | --no-reverted]
-                  [--tags ...]
 `,
   propose: `Usage: sim propose --goal TEXT [--count N]
                    [--eval-cmd CMD] [--baseline TEXT] [--setup-cmd CMD] [--json]
-       sim propose --status [--batch B#] [--json]
-       sim propose status [--batch B#] [--json]
+       sim propose --status [--batch-id B#] [--json]
+       sim propose status [--batch-id B#] [--json]
 `,
-  select: `Usage: sim select [--batch B#] --winner <Q#> --verdict V --observed "..."
+  select: `Usage: sim select [--batch-id B#] --winner <Q#> --verdict V --observed "..."
                   [--falsified <Q#>:<observed>]... [--json]
-       sim select [--batch B#] --dismiss-all [--falsified <Q#>:<observed>]... [--json]
+       sim select [--batch-id B#] --dismiss-all [--falsified <Q#>:<observed>]... [--json]
 `,
-  archive: `Usage: sim archive <P#> [--unarchive]
+  archive: `Usage: sim archive (<P#> | --id <P#>) [--unarchive | --archived=false]
 `,
-  consolidate: `Usage: sim consolidate <P#> [P# ...] --name "..." [--tags ...]
+  consolidate: `Usage: sim consolidate (<P#> [P# ...] | --sources <P#>...) --name "..."
 `,
-  summary: `Usage: sim summary [--tag TAG]... [--budget N] [--include-queue]
-  --tag TAG                   Repeatable; require all specified tags (case-insensitive)
+  summary: `Usage: sim summary [--budget N] [--include-queue]
   --include-queue             Coordinator option: include pending Q# queue entries
 `,
-  find: `Usage: sim find [query...] [--tag TAG]... [--verdict V]... [--include-archived] [--json]
+  find: `Usage: sim find ([query...] | --query TEXT) [--verdict V]... [--include-archived] [--json]
        sim find --id <P#|Q#> [--id ...] [--json]
 `,
   "check-tools": `Usage: sim check-tools [--staged] [--strict] [--json]

@@ -5,7 +5,6 @@ import type { ToolReport, ToolReportDict } from "../tool-gate/types.js";
 import type { SummaryRenderMode } from "../usage/types.js";
 export interface ExecuteSummaryOptions {
     simRoot: string;
-    tags?: string[];
     budget?: number;
     includeQueue?: boolean;
 }
@@ -21,7 +20,6 @@ export interface ExecuteFindOptions {
     simRoot: string;
     ids?: string[];
     query?: string;
-    tags?: string[];
     verdicts?: string[];
     includeArchived?: boolean;
 }

@@ -116,7 +116,6 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
         id: newId,
         name: oneLine(input.name!),
         archived: false,
-        tags: [],
         updated_at: now,
         attempts: [],
       };
@@ -152,11 +151,6 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
   };
 
   problem.attempts.push(attempt);
-  for (const t of cleanList(input.tags)) {
-    if (!problem.tags.includes(t)) {
-      problem.tags.push(t);
-    }
-  }
   if (!problem.updated_at || compareIsoTimestamps(now, problem.updated_at) > 0) {
     touch(problem, now);
   }
@@ -251,16 +245,6 @@ export function consolidateProblems(ledger: Ledger, input: ConsolidateInput): Pr
   });
   const attempts = tagged.map((entry, idx) => ({ ...entry.attempt, attempt: idx + 1 }));
 
-  const tags: string[] = [];
-  for (const s of sourceProblems) {
-    for (const t of s.tags) {
-      if (!tags.includes(t)) tags.push(t);
-    }
-  }
-  for (const t of cleanList(input.tags)) {
-    if (!tags.includes(t)) tags.push(t);
-  }
-
   const aka: string[] = [];
   const seenNames = new Set<string>([titleKey]);
   for (const s of sourceProblems) {
@@ -280,7 +264,6 @@ export function consolidateProblems(ledger: Ledger, input: ConsolidateInput): Pr
     id: newId,
     name: title,
     archived: false,
-    tags,
     updated_at: ts,
     attempts,
     supersedes: sourceIds,
@@ -317,7 +300,6 @@ function problemText(p: Problem): string {
     p.superseded_by ?? "",
     ...(p.supersedes ?? []),
     ...(p.aka ?? []),
-    ...p.tags,
   ];
   return parts.join(" ").toLowerCase();
 }
@@ -327,7 +309,6 @@ export function find(ledger: Ledger, query = "", options: FindOptions = {}): Fin
     .split(/\s+/)
     .map((t) => t.trim().toLowerCase())
     .filter(Boolean);
-  const wantTags = new Set(cleanList(options.tags).map((t) => t.toLowerCase()));
   const wantVerdicts = new Set(cleanList(options.verdicts));
   const badVerdicts = Array.from(wantVerdicts).filter((v) => !isVerdict(v));
   if (badVerdicts.length > 0) {
@@ -339,17 +320,6 @@ export function find(ledger: Ledger, query = "", options: FindOptions = {}): Fin
   for (const p of sortedProblems) {
     if (p.archived && !options.includeArchived) {
       continue;
-    }
-    if (wantTags.size > 0) {
-      const pTags = new Set(p.tags.map((t) => t.toLowerCase()));
-      let allMatch = true;
-      for (const wt of wantTags) {
-        if (!pTags.has(wt)) {
-          allMatch = false;
-          break;
-        }
-      }
-      if (!allMatch) continue;
     }
 
     let attempts = p.attempts;

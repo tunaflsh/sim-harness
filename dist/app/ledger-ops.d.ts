@@ -15,7 +15,6 @@ export interface ExecuteConsolidateOptions {
     simRoot: string;
     sources: string[];
     name: string;
-    tags?: string[];
 }
 export interface ConsolidateResult {
     created: Problem;

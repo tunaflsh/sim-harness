@@ -344,7 +344,6 @@ test("end-to-end propose -> parallel queue -> select winner + falsified + dismis
     name: "Bounded cache eviction bug",
     what: "Implemented Map insertion-order LRU in src/app.py",
     files: ["src/app.py"],
-    tags: ["cache"],
   });
   assert.equal(Boolean(q1.isError), false, q1.text);
 
@@ -369,7 +368,6 @@ test("end-to-end propose -> parallel queue -> select winner + falsified + dismis
     name: "Bounded cache eviction bug",
     what: "Implemented FIFO eviction in src/app.py",
     files: ["src/app.py"],
-    tags: ["cache"],
   });
   assert.equal(Boolean(q2.isError), false, q2.text);
 
@@ -382,7 +380,6 @@ test("end-to-end propose -> parallel queue -> select winner + falsified + dismis
     name: "Bounded cache eviction bug",
     what: "Implemented linear-scan LRU array in src/app.py",
     files: ["src/app.py"],
-    tags: ["cache"],
   });
   assert.equal(Boolean(q3.isError), false, q3.text);
 

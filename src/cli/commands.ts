@@ -120,6 +120,7 @@ const CLI_TRACKED_TOOLS: Record<string, UsageToolName> = {
   summary: "summary",
   find: "find",
   "check-tools": "check_tools",
+  check_tools: "check_tools",
 };
 
 async function cmdInit(
@@ -139,8 +140,8 @@ async function cmdInit(
       "queue-rule",
       "tool-rule",
     ]),
-    repeatableStrings: new Set(["sync-target", "tools-ignore"]),
-    aliases: { "-i": "--interactive" },
+    multi: new Set(["sync-target", "tools-ignore"]),
+    aliases: { "-i": "--interactive", "--sync-targets": "--sync-target" },
   });
   if (parsed.help) {
     usage.skip = true;
@@ -258,18 +259,27 @@ async function cmdArchive(
   usage: CliUsageContext,
 ): Promise<number> {
   const parsed = parseSubArgs(args, {
-    booleans: new Set(["unarchive"]),
+    booleans: new Set(["unarchive", "archived", "no-archived"]),
+    strings: new Set(["id"]),
   });
   if (parsed.help) {
     usage.skip = true;
     io.stdout(SUB_HELP.archive);
     return 0;
   }
-  if (parsed.positionals.length !== 1) {
-    throw new UsageError("usage: sim archive <P#> [--unarchive]");
+  const flagId = parsed.flags.id as string | undefined;
+  if (flagId !== undefined && parsed.positionals.length > 0) {
+    throw new UsageError("cannot combine positional <P#> with --id");
   }
-  const [pid] = parsed.positionals;
-  const archived = !parsed.flags.unarchive;
+  const pid = flagId ?? (parsed.positionals.length === 1 ? parsed.positionals[0] : undefined);
+  if (!pid) {
+    throw new UsageError("usage: sim archive (<P#> | --id <P#>) [--unarchive | --archived=false]");
+  }
+  const wantsUnarchive = Boolean(parsed.flags.unarchive) || Boolean(parsed.flags["no-archived"]);
+  if (parsed.flags.archived === true && wantsUnarchive) {
+    throw new UsageError("cannot combine --archived with --unarchive or --no-archived");
+  }
+  const archived = parsed.flags.archived !== undefined ? Boolean(parsed.flags.archived) : !wantsUnarchive;
   const roots = projectRoots((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
   usage.roots = roots;
 
@@ -295,26 +305,29 @@ async function cmdConsolidate(
 ): Promise<number> {
   const parsed = parseSubArgs(args, {
     strings: new Set(["name"]),
-    multi: new Set(["tags"]),
+    multi: new Set(["sources"]),
   });
   if (parsed.help) {
     usage.skip = true;
     io.stdout(SUB_HELP.consolidate);
     return 0;
   }
-  const sources = splitCsv(parsed.positionals);
+  const flagSources = parsed.flags.sources as string[] | undefined;
+  if (flagSources !== undefined && parsed.positionals.length > 0) {
+    throw new UsageError("cannot combine positional <P#> arguments with --sources");
+  }
+  const sources = splitCsv(flagSources ?? parsed.positionals);
   if (sources.length === 0) {
-    throw new UsageError('usage: sim consolidate <P#> [P# ...] --name "..." [--tags ...]');
+    throw new UsageError('usage: sim consolidate (<P#> [P# ...] | --sources <P#>...) --name "..."');
   }
   const name = parsed.flags.name as string | undefined;
   if (name === undefined) {
     throw new UsageError("--name is required");
   }
-  const tags = splitCsv((parsed.flags.tags as string[] | undefined) ?? []);
   const roots = projectRoots((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
   usage.roots = roots;
 
-  const res = await executeConsolidate({ simRoot: roots.simRoot, sources, name, tags });
+  const res = await executeConsolidate({ simRoot: roots.simRoot, sources, name });
   usage.meta.problem_ids = [...res.sources, res.created.id];
   usage.meta.outcome = "consolidated";
   printLine(io, res.summaryLine);
@@ -333,7 +346,6 @@ async function cmdSummary(
   const parsed = parseSubArgs(args, {
     booleans: new Set(["include-queue"]),
     strings: new Set(["budget"]),
-    repeatableStrings: new Set(["tag"]),
   });
   if (parsed.help) {
     usage.skip = true;
@@ -351,14 +363,11 @@ async function cmdSummary(
 
   const roots = projectRoots((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
   usage.roots = roots;
-  const tags = splitCsv((parsed.flags.tag as string[] | undefined) ?? []);
   const includeQueue = Boolean(parsed.flags["include-queue"]);
   usage.meta.include_queue = includeQueue;
-  if (tags.length > 0) usage.meta.tags = tags;
 
   const res = executeSummary({
     simRoot: roots.simRoot,
-    tags,
     budget,
     includeQueue,
   });
@@ -378,7 +387,9 @@ async function cmdFind(
 ): Promise<number> {
   const parsed = parseSubArgs(args, {
     booleans: new Set(["include-archived", "json"]),
-    repeatableStrings: new Set(["id", "tag", "verdict"]),
+    strings: new Set(["query"]),
+    repeatableStrings: new Set(["id", "verdict"]),
+    aliases: { "--verdicts": "--verdict" },
   });
   if (parsed.help) {
     usage.skip = true;
@@ -388,16 +399,17 @@ async function cmdFind(
   const roots = projectRoots((parsed.flags.project as string | undefined) ?? globalProject, io.cwd);
   usage.roots = roots;
 
+  const flagQuery = parsed.flags.query as string | undefined;
   const rawIdFlags = parsed.flags.id as string[] | undefined;
   if (rawIdFlags !== undefined) {
     usage.meta.find_mode = "id";
     usage.meta.lookup_ids = splitCsv(rawIdFlags);
     if (
       parsed.positionals.length > 0 ||
-      parsed.flags.tag !== undefined ||
+      flagQuery !== undefined ||
       parsed.flags.verdict !== undefined
     ) {
-      throw new UsageError("cannot combine --id lookup with query, --tag, or --verdict");
+      throw new UsageError("cannot combine --id lookup with query or --verdict");
     }
     if (splitCsv(rawIdFlags).length === 0) {
       throw new UsageError("usage: sim find --id <P#|Q#> [--id ...] [--json]");
@@ -415,16 +427,14 @@ async function cmdFind(
     return 0;
   }
 
-  const query = parsed.positionals.join(" ");
-  const tags = splitCsv((parsed.flags.tag as string[] | undefined) ?? []);
+  const queryParts = [flagQuery ?? "", ...parsed.positionals].filter((s) => s.trim().length > 0);
+  const query = queryParts.join(" ");
   usage.meta.find_mode = "search";
   if (query.trim()) usage.meta.query = query;
-  if (tags.length > 0) usage.meta.tags = tags;
 
   const res = executeFind({
     simRoot: roots.simRoot,
     query,
-    tags,
     verdicts: splitCsv((parsed.flags.verdict as string[] | undefined) ?? []),
     includeArchived: Boolean(parsed.flags["include-archived"]),
   });
@@ -548,7 +558,7 @@ async function cmdRecord(
       "timestamp",
       "on-pushed",
     ]),
-    multi: new Set(["files", "evidence", "commits", "tags"]),
+    multi: new Set(["files", "evidence", "commits"]),
   });
   if (parsed.help) {
     usage.skip = true;
@@ -611,14 +621,18 @@ async function cmdRecord(
     if (overrideVerdict !== undefined && !isVerdict(overrideVerdict)) {
       throw new UsageError(`--verdict must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(overrideVerdict)}`);
     }
-    const overrideReverted = parsed.flags.reverted ? true : parsed.flags["no-reverted"] ? false : undefined;
+    const overrideReverted =
+      parsed.flags.reverted !== undefined
+        ? Boolean(parsed.flags.reverted)
+        : parsed.flags["no-reverted"]
+          ? false
+          : undefined;
     const explicitOverrides: PendingPromoteOverrides = {
       ...(overridePid !== undefined ? { problem_id: overridePid } : {}),
       ...(overrideName !== undefined ? { name: overrideName } : {}),
       ...(parsed.flags.observed !== undefined ? { observed: parsed.flags.observed as string } : {}),
       ...(overrideVerdict !== undefined ? { verdict: overrideVerdict } : {}),
       ...(overrideReverted !== undefined ? { reverted: overrideReverted } : {}),
-      ...(parsed.flags.tags !== undefined ? { tags: splitCsv(parsed.flags.tags as string[]) } : {}),
     };
 
     const res = continueOp
@@ -685,7 +699,12 @@ async function cmdRecord(
     throw new UsageError(`--verdict must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(verdict)}`);
   }
 
-  const reverted = parsed.flags.reverted ? true : parsed.flags["no-reverted"] ? false : undefined;
+  const reverted =
+    parsed.flags.reverted !== undefined
+      ? Boolean(parsed.flags.reverted)
+      : parsed.flags["no-reverted"]
+        ? false
+        : undefined;
   const backfill = Boolean(parsed.flags.backfill);
   usage.meta.backfill = backfill;
 
@@ -703,7 +722,6 @@ async function cmdRecord(
       files: (parsed.flags.files as string[] | undefined) ?? [],
       evidence: (parsed.flags.evidence as string[] | undefined) ?? [],
       commits: splitCsv((parsed.flags.commits as string[] | undefined) ?? []),
-      tags: splitCsv((parsed.flags.tags as string[] | undefined) ?? []),
       timestamp: parsed.flags.timestamp as string | undefined,
       baseCommit: parsed.flags["base-commit"] as string | undefined,
       tipCommit: parsed.flags["tip-commit"] as string | undefined,
@@ -738,7 +756,6 @@ async function cmdRecord(
     files: (parsed.flags.files as string[] | undefined) ?? [],
     evidence: (parsed.flags.evidence as string[] | undefined) ?? [],
     commits: splitCsv((parsed.flags.commits as string[] | undefined) ?? []),
-    tags: splitCsv((parsed.flags.tags as string[] | undefined) ?? []),
     timestamp: parsed.flags.timestamp as string | undefined,
     baseCommit: parsed.flags["base-commit"] as string | undefined,
     tipCommit: parsed.flags["tip-commit"] as string | undefined,
@@ -954,7 +971,7 @@ export async function runCli(argv: string[], ioOverride?: Partial<CliIO>): Promi
       io.stdout(MAIN_HELP);
       return 0;
     }
-    if (tok === "-C" || tok === "--project") {
+    if (tok === "-C" || tok === "--project" || tok === "--cwd") {
       if (i + 1 >= argv.length) {
         printErr(io, `${tok} requires a directory`);
         return 2;
@@ -963,7 +980,7 @@ export async function runCli(argv: string[], ioOverride?: Partial<CliIO>): Promi
       i += 2;
       continue;
     }
-    if (tok.startsWith("-C=") || tok.startsWith("--project=")) {
+    if (tok.startsWith("-C=") || tok.startsWith("--project=") || tok.startsWith("--cwd=")) {
       globalProject = tok.slice(tok.indexOf("=") + 1);
       i += 1;
       continue;
@@ -1010,6 +1027,7 @@ export async function runCli(argv: string[], ioOverride?: Partial<CliIO>): Promi
         code = await cmdFind(rest, globalProject, io, usage);
         break;
       case "check-tools":
+      case "check_tools":
         code = await cmdCheckTools(rest, globalProject, io, usage);
         break;
       case "stats":

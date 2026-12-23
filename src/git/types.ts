@@ -16,7 +16,6 @@ export interface PendingPromoteOverrides {
   observed?: string;
   verdict?: string;
   reverted?: boolean;
-  tags?: string[];
 }
 
 export interface PendingGitOp {

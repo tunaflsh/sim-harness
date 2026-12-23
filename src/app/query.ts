@@ -12,7 +12,6 @@ import type { SummaryRenderMode } from "../usage/types.js";
 
 export interface ExecuteSummaryOptions {
   simRoot: string;
-  tags?: string[];
   budget?: number;
   includeQueue?: boolean;
 }
@@ -30,7 +29,6 @@ export function executeSummary(options: ExecuteSummaryOptions): SummaryResult {
   const ledger = loadLedger(options.simRoot);
   const pendingLines = options.includeQueue ? renderQueueSummary(loadQueue(options.simRoot)) : [];
   return renderSummaryDetailed(ledger, cfg, {
-    tags: options.tags ?? [],
     budget: options.budget,
     pendingLines,
   });
@@ -40,7 +38,6 @@ export interface ExecuteFindOptions {
   simRoot: string;
   ids?: string[];
   query?: string;
-  tags?: string[];
   verdicts?: string[];
   includeArchived?: boolean;
 }
@@ -122,7 +119,6 @@ export function executeFind(options: ExecuteFindOptions): FindResult {
   }
 
   const results = find(ledger, options.query ?? "", {
-    tags: options.tags ?? [],
     verdicts: options.verdicts ?? [],
     includeArchived: Boolean(options.includeArchived),
   });

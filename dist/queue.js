@@ -4,7 +4,7 @@ import { SIM_DIR } from "./config.js";
 import { SimError } from "./core/errors.js";
 import { readJson, writeJson } from "./core/fs.js";
 import { COMMIT_SHA_RE, normalizeCommitShas } from "./core/git.js";
-import { brief, cleanList, cleanPaths, isPlainObject, isStrictInt, nowIso, oneLine } from "./core/utils.js";
+import { brief, cleanPaths, isPlainObject, isStrictInt, nowIso, oneLine } from "./core/utils.js";
 import {} from "./git/types.js";
 import { collectFieldLengthWarnings } from "./ledger/ops.js";
 import { canonicalId, normalizeName } from "./ledger/store.js";
@@ -63,7 +63,6 @@ export function normalizeQueue(data) {
             what: typeof raw.what === "string" ? raw.what : "",
             files: Array.isArray(raw.files) ? raw.files.map((f) => String(f)) : [],
             evidence: Array.isArray(raw.evidence) ? raw.evidence.map((e) => String(e)) : [],
-            tags: Array.isArray(raw.tags) ? raw.tags.map((t) => String(t)) : [],
             timestamp: typeof raw.timestamp === "string" ? raw.timestamp : "",
         };
         if (typeof raw.problem_id === "string" && raw.problem_id.trim()) {
@@ -167,7 +166,6 @@ function serializeQueueItem(item) {
         ...(item.files.length > 0 ? { files: item.files } : {}),
         ...(item.evidence.length > 0 ? { evidence: item.evidence } : {}),
         ...(item.commits && item.commits.length > 0 ? { commits: item.commits } : {}),
-        ...(item.tags.length > 0 ? { tags: item.tags } : {}),
         timestamp: item.timestamp,
         ...(item.worktree ? { worktree: item.worktree } : {}),
         ...(item.branch ? { branch: item.branch } : {}),
@@ -296,7 +294,6 @@ export function enqueueAttempt(queue, input) {
         files: cleanPaths(input.files),
         evidence: cleanPaths(input.evidence),
         ...(commits.length > 0 ? { commits } : {}),
-        tags: cleanList(input.tags),
         timestamp: ts,
         ...(worktree ? { worktree } : {}),
         ...(branch ? { branch } : {}),
@@ -351,9 +348,6 @@ export function renderQueueShow(item) {
     const state = item.verdict ? item.verdict : "awaiting feedback";
     const flags = item.reverted ? " (reverted)" : "";
     const lines = [`${item.id} [queued | ${state}${flags}] ${target}`];
-    if (item.tags.length > 0) {
-        lines.push(`tags: ${item.tags.join(", ")}`);
-    }
     lines.push(`queued: ${item.timestamp || ""}`.trimEnd());
     const gitParts = [];
     if (item.branch)

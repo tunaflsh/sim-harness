@@ -46,7 +46,6 @@ export interface ExecuteConsolidateOptions {
   simRoot: string;
   sources: string[];
   name: string;
-  tags?: string[];
 }
 
 export interface ConsolidateResult {
@@ -62,7 +61,6 @@ export async function executeConsolidate(options: ExecuteConsolidateOptions): Pr
     const created = consolidateProblems(ledger, {
       sources: options.sources,
       name: options.name,
-      tags: options.tags ?? [],
     });
     saveLedger(options.simRoot, ledger);
     const sources = created.supersedes ?? [];

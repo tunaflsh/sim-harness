@@ -68,18 +68,16 @@ test("cross-channel instrumentation (MCP, DSH, CLI), linked worktree aggregation
   commitAll(repoDir, "init sim");
 
   // Seed P1, P2, P3
-  for (const [name, tags, what, obs] of [
-    ["Cache TTL boundary", "cache,ttl", "Changed <= to <", "Boundary test passes"],
-    ["Unused metrics spike", "metrics", "Capped labels", "Bounded"],
-    ["Auth token race", "auth", "Deduplicated refresh", "Zero dupes"],
+  for (const [name, what, obs] of [
+    ["Cache TTL boundary", "Changed <= to <", "Boundary test passes"],
+    ["Unused metrics spike", "Capped labels", "Bounded"],
+    ["Auth token race", "Deduplicated refresh", "Zero dupes"],
   ]) {
     assertOk(
       runCliSync(repoDir, [
         "record",
         "--name",
         name,
-        "--tags",
-        tags,
         "--what",
         what,
         "--observed",

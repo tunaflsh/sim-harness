@@ -35,7 +35,6 @@ export async function executeQueue(options) {
             files: options.files ?? [],
             evidence: options.evidence ?? [],
             commits: resolvedCommits,
-            tags: options.tags ?? [],
             timestamp: options.timestamp,
             ...gitProv,
         });
@@ -80,7 +79,6 @@ export function buildLogInputFromQueueItem(item, overrides, style = {}) {
         files: item.files,
         evidence: item.evidence,
         ...(item.commits && item.commits.length > 0 ? { commits: item.commits } : {}),
-        tags: overrides.tags ? [...item.tags, ...overrides.tags] : item.tags,
         timestamp: item.timestamp || undefined,
     };
 }
@@ -153,7 +151,6 @@ export async function executeRecordOneStep(options) {
             files: options.files ?? [],
             evidence: options.evidence ?? [],
             commits: resolvedCommits,
-            tags: options.tags ?? [],
             timestamp: options.timestamp,
             ...gitProv,
         });

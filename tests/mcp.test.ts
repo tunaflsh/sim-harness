@@ -105,7 +105,6 @@ test("stdio MCP server handles initialize, tools/list (9 focused tools), and ful
     what: "Flipped projection Y suspecting missing Vulkan viewport Y-flip",
     observed: "Geometry inverted; brightness unchanged",
     verdict: "falsified",
-    tags: ["vulkan", "reflections"],
     files: ["src/app.py"],
     evidence: ["captures/a1.png"],
   });
@@ -147,11 +146,11 @@ test("stdio MCP server handles initialize, tools/list (9 focused tools), and ful
   assert.equal(badFindCombo.isError, true);
   assert.match(badFindCombo.text, /cannot combine 'id' lookup with/);
 
-  // 6. summary (full, tag filtering, and binary 1-line index overflow via summary_budget_chars)
+  // 6. summary (full, binary 1-line index overflow via summary_budget_chars, and rejection of removed tags param)
   const summary = await client.callTool("summary", { cwd: project });
   assert.equal(summary.isError, false, summary.text);
   assert.ok(summary.text.includes("How to use these entries:"));
-  assert.ok(summary.text.includes("**P1** [vulkan, reflections | 2 falsified, 1 fixed]: Reflections dark on case_04"));
+  assert.ok(summary.text.includes("**P1** [2 falsified, 1 fixed]: Reflections dark on case_04"));
   assert.ok(summary.text.includes("A1 ✗ falsified (reverted): Flipped projection Y"));
   assert.ok(summary.text.includes("A2 ✗ falsified: Added diagnostic counter"));
 
@@ -163,13 +162,16 @@ test("stdio MCP server handles initialize, tools/list (9 focused tools), and ful
   assert.ok(summaryTinyBudget.text.includes("-> `sim find --id P1`"));
   await client.callTool("init", { cwd: project, summary_budget_chars: 16000 });
 
-  const summaryAllTags = await client.callTool("summary", { cwd: project, tags: ["vulkan", "reflections"] });
-  assert.equal(summaryAllTags.isError, false, summaryAllTags.text);
-  assert.ok(summaryAllTags.text.includes("Reflections dark"));
-
-  const summaryMissingOneTag = await client.callTool("summary", { cwd: project, tags: ["vulkan", "nonexistent"] });
-  assert.equal(summaryMissingOneTag.isError, false, summaryMissingOneTag.text);
-  assert.equal(summaryMissingOneTag.text.includes("Reflections dark"), false);
+  for (const [toolName, args] of [
+    ["summary", { cwd: project, tags: ["vulkan"] }],
+    ["find", { cwd: project, tags: ["vulkan"] }],
+    ["record", { cwd: project, name: "Tagged", what: "w", tags: ["vulkan"] }],
+    ["consolidate", { cwd: project, sources: ["P1"], name: "Tagged", tags: ["vulkan"] }],
+  ] as const) {
+    const rejected = await client.callTool(toolName, args);
+    assert.equal(rejected.isError, true, `${toolName} must reject removed tags argument`);
+    assert.match(rejected.text, /unknown argument\(s\).*tags/);
+  }
 
   // 7. archive -> blocked promote -> unarchive -> promote -> archive/unarchive
   const arch = await client.callTool("archive", { cwd: project, id: "P1" });
@@ -207,7 +209,7 @@ test("stdio MCP server handles initialize, tools/list (9 focused tools), and ful
     include_archived: true,
   });
   assert.equal(findArchived.isError, false);
-  assert.ok(findArchived.text.includes("P1 [archived | vulkan, reflections"));
+  assert.ok(findArchived.text.includes("P1 [archived | 2 falsified, 1 regressed, 1 fixed]:"));
 
   const unarch = await client.callTool("archive", { cwd: project, id: "P1", archived: false });
   assert.equal(unarch.isError, false, unarch.text);
@@ -234,7 +236,6 @@ test("stdio MCP server handles initialize, tools/list (9 focused tools), and ful
     cwd: project,
     sources: ["P1", "P2"],
     name: "Vulkan reflection targets default to UNORM",
-    tags: ["gamma"],
   });
   assert.equal(consolidated.isError, false, consolidated.text);
   assert.ok(consolidated.text.includes("Consolidated P1, P2 -> P3 (5 attempts); archived P1, P2"));

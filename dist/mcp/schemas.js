@@ -30,11 +30,6 @@ export const SIM_TOOL_DEFINITIONS = [
             additionalProperties: false,
             properties: {
                 cwd: CWD_PROP,
-                tags: {
-                    type: "array",
-                    items: { type: "string" },
-                    description: "Filter to problems carrying all specified tags.",
-                },
                 include_queue: {
                     type: "boolean",
                     description: "Coordinator only: append pending Q# entries.",
@@ -45,8 +40,8 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "find",
-        description: 'Search accepted SIM problems by query, tags, or verdicts, or pass id (e.g. "P1,P3" or "Q1") for full attempts, files, evidence, lineage, and live Git commit details. ' +
-            "Do not combine id with query, tags, or verdicts.",
+        description: 'Search accepted SIM problems by query or verdicts, or pass id (e.g. "P1,P3" or "Q1") for full attempts, files, evidence, lineage, and live Git commit details. ' +
+            "Do not combine id with query or verdicts.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -57,11 +52,6 @@ export const SIM_TOOL_DEFINITIONS = [
                     description: 'Exact P# or Q# ID, or comma-separated IDs like "P1,P3".',
                 },
                 query: { type: "string", description: "Space-separated terms; all must match." },
-                tags: {
-                    type: "array",
-                    items: { type: "string" },
-                    description: "Require all specified tags.",
-                },
                 verdicts: {
                     type: "array",
                     items: { type: "string", enum: [...VERDICTS] },
@@ -149,7 +139,6 @@ export const SIM_TOOL_DEFINITIONS = [
                     items: { type: "string" },
                     description: "Mode 1/2 only: Git commit SHA(s), verified against Git in a repo. Pass on backfill=true historical entries.",
                 },
-                tags: { type: "array", items: { type: "string" }, description: "Tags to attach on new attempts or append on Q# promotion." },
                 timestamp: { type: "string", description: "Mode 1/2 only: ISO-8601 timestamp." },
                 base_commit: {
                     type: "string",
@@ -305,7 +294,6 @@ export const SIM_TOOL_DEFINITIONS = [
                     description: 'Source P# IDs to supersede, e.g. ["P1", "P3"] or ["P1"].',
                 },
                 name: { type: "string", description: "Title for the new active P#." },
-                tags: { type: "array", items: { type: "string" }, description: "Extra tags to union with source tags." },
             },
             required: ["cwd", "sources", "name"],
         },

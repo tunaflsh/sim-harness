@@ -34,8 +34,6 @@ test("CLI queue -> find --id Q# -> promote / dismiss lifecycle (default summary 
       "Feels collaborative instead of a form",
       "--files",
       "skills/sim/SKILL.md",
-      "--tags",
-      "ux",
     ]),
   );
   assert.ok(q1.stdout.includes("Queued Q1 (new: Onboarding tone | awaiting feedback)"));
@@ -87,7 +85,7 @@ test("CLI queue -> find --id Q# -> promote / dismiss lifecycle (default summary 
 
   const sum2 = assertOk(runCliSync(p, ["summary", "--include-queue"])).stdout;
   assert.equal(sum2.includes("### Pending Queue"), false);
-  assert.ok(sum2.includes("**P1** [ux | 1 fixed]: Onboarding tone"));
+  assert.ok(sum2.includes("**P1** [1 fixed]: Onboarding tone"));
   assert.equal(sum2.includes("Throwaway noise"), false);
 
   // Passing --base-commit outside a git repository fails cleanly

@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { runCli } from "../src/cli.js";
 import { loadConfig } from "../src/config.js";
+import { SIM_TOOL_DEFINITIONS } from "../src/mcp.js";
 import { blockOf, FIXTURE_PROSE, proseOutsideBlock, queueArgs, recordAttempt, summaryOf } from "./cli-helpers.js";
 import {
   assertOk,
@@ -180,9 +181,6 @@ test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -
       "src/app.py",
       "--evidence",
       "captures/p1_a1_diff.png",
-      "--tags",
-      "vulkan",
-      "reflections",
     ],
   });
   assert.ok(firstPromo.stdout.includes("Promoted Q1 -> Created P1: attempt 1 falsified (reverted)"));
@@ -206,7 +204,7 @@ test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -
   let s = summaryOf(p);
   assert.ok(
     s.includes(
-      "- **P1** [vulkan, reflections | 2 falsified]: " +
+      "- **P1** [2 falsified]: " +
         "Reflection pass output inverted and dark on case_04",
     ),
   );
@@ -222,10 +220,13 @@ test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -
   assert.ok(show.includes("files: src/app.py"));
   assert.ok(show.includes("evidence: captures/p1_a1_diff.png"));
 
-  // Combining --id with search filters fails cleanly
+  // Combining --id with search filters fails cleanly, and removed --tag/--tags flags are rejected
   assert.equal(runCliSync(p, ["find", "--id", "P1", "reflection"]).status, 2);
-  assert.equal(runCliSync(p, ["find", "--id", "P1", "--tag", "vulkan"]).status, 2);
+  assert.equal(runCliSync(p, ["find", "--id", "P1", "--query", "reflection"]).status, 2);
   assert.equal(runCliSync(p, ["find", "--id", "P1", "--verdict", "falsified"]).status, 2);
+  assert.match(runCliSync(p, ["summary", "--tag", "vulkan"]).stderr, /unknown option/);
+  assert.match(runCliSync(p, ["find", "--tag", "vulkan"]).stderr, /unknown option/);
+  assert.match(runCliSync(p, ["record", "--name", "x", "--what", "w", "--tags", "t"]).stderr, /unknown option/);
 
   // Over-budget summary switches ALL non-archived problems to 1-line index entries
   for (let i = 2; i <= 25; i++) {
@@ -247,16 +248,10 @@ test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -
   assert.ok(s.includes("over the 2500-char budget"));
   assert.ok(
     s.includes(
-      "- **P1** [vulkan, reflections | 2 falsified]: " +
+      "- **P1** [2 falsified]: " +
         "Reflection pass output inverted and dark on case_04 -> `sim find --id P1`",
     ),
   );
-
-  // Filtering an over-budget ledger with --tag returns full mode when the subset fits budget
-  const byTag = summaryOf(p, ["--tag", "vulkan"]);
-  assert.ok(byTag.includes("### Recorded Problems\n"));
-  assert.ok(byTag.includes("Flipped projection Y"));
-  assert.equal(byTag.includes("Distinct problem 2"), false);
 
   // Multi-ID `sim find --id` (repeatable --id text, comma-separated JSON, single-ID JSON preserved)
   const singleJson = JSON.parse(assertOk(runCliSync(p, ["find", "--id", "P1", "--json"])).stdout);
@@ -295,7 +290,7 @@ test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -
   assert.equal(summaryOf(p).includes("**P1**"), false);
   assert.equal(runCliSync(p, ["find", "reflection"]).status, 1);
   const found = assertOk(runCliSync(p, ["find", "reflection", "--include-archived"])).stdout;
-  assert.ok(found.startsWith("P1 [archived | vulkan, reflections"));
+  assert.ok(found.startsWith("P1 [archived | 2 falsified]:"));
   assert.ok(assertOk(runCliSync(p, ["find", "--id", "P1"])).stdout.startsWith("P1 [archived]"));
 
   assertOk(runCliSync(p, queueArgs({ pid: "P1", verdict: "regressed", i: 99 })));
@@ -336,17 +331,13 @@ test("consolidate, lineage pointers, repeatable list flags, and subdirectory dis
         "e1.png",
         "--evidence",
         "e2.png",
-        "--tags",
-        "t1",
-        "--tags",
-        "t2,t3",
       ],
     },
     { cwd: path.join(p, "src") },
   );
   recordAttempt(p, { name: "Crash in loader on start", i: 2 });
   const consolidated = assertOk(
-    runCliSync(p, ["consolidate", "P1", "P2", "--name", "Startup loader race", "--tags", "startup"]),
+    runCliSync(p, ["consolidate", "P1", "P2", "--name", "Startup loader race"]),
   );
   assert.ok(consolidated.stdout.includes("Consolidated P1, P2 -> P3 (2 attempts); archived P1, P2"));
 
@@ -388,7 +379,7 @@ test("consolidate, lineage pointers, repeatable list flags, and subdirectory dis
   assert.deepEqual(a1.evidence, ["e1.png", "e2.png"]);
   assert.equal("harness" in a1, false);
   assert.equal("model" in a1, false);
-  assert.deepEqual(p3.tags, ["t1", "t2", "t3", "startup"]);
+  assert.equal("tags" in p3, false);
 });
 
 test("sim summary pulls all problems while AGENTS.md stays static, and oversized AGENTS.md warns on init", (t) => {
@@ -605,4 +596,104 @@ test("CLI init emits a non-fatal warning for undocumented tools and no warning w
   makeSkill(p, "legacy-check", "Run legacy check");
   const docInit = assertOk(runCliSync(p, ["init", "--tools-dir", "tools"]));
   assert.equal(docInit.stderr, "");
+});
+
+test("CLI maintains 1:1 parity with every MCP tool name and parameter (including --cwd, --snake_case, and =true/=false)", (t) => {
+  const p = makeTempDir();
+  t.after(() => rmDir(p));
+  copyToyProject(p);
+
+  // 1. Live end-to-end invocations using exact MCP tool names and snake_case flags
+  assertOk(
+    runCliSync(null, [
+      "init",
+      "--cwd",
+      p,
+      "--sync_targets",
+      "AGENTS.md",
+      "--tools_ignore",
+      "*.tmp",
+      "--summary_budget_chars",
+      "12000",
+    ]),
+  );
+  assertOk(
+    runCliSync(null, [
+      "record",
+      "--cwd",
+      p,
+      "--name",
+      "Parity problem one",
+      "--what",
+      "Tested parity flag",
+      "--observed",
+      "Worked on first try",
+      "--verdict",
+      "falsified",
+      "--reverted=false",
+      "--promote=true",
+    ]),
+  );
+  assertOk(
+    runCliSync(null, [
+      "record",
+      "--cwd",
+      p,
+      "--name",
+      "Parity problem two",
+      "--what",
+      "Tested second entry",
+      "--observed",
+      "Fixed cleanly",
+      "--verdict",
+      "fixed",
+      "--promote=true",
+    ]),
+  );
+
+  const sumRes = assertOk(runCliSync(null, ["--cwd", p, "summary", "--include_queue=true"]));
+  assert.ok(sumRes.stdout.includes("Parity problem one"));
+  assert.ok(sumRes.stdout.includes("A1 ✗ falsified: Tested parity flag"));
+
+  const findRes = assertOk(
+    runCliSync(null, ["find", "--cwd", p, "--query", "parity", "--verdicts", "falsified", "--include_archived=false"]),
+  );
+  assert.ok(findRes.stdout.includes("P1 [1 falsified]: Parity problem one"));
+  assert.equal(findRes.stdout.includes("P2"), false);
+
+  assertOk(runCliSync(null, ["check_tools", "--cwd", p]));
+  assertOk(runCliSync(null, ["archive", "--cwd", p, "--id", "P1", "--archived=true"]));
+  assert.equal(summaryOf(p).includes("**P1**"), false);
+  assertOk(runCliSync(null, ["archive", "--cwd", p, "--id", "P1", "--archived=false"]));
+  assert.ok(summaryOf(p).includes("**P1**"));
+
+  const consRes = assertOk(
+    runCliSync(null, ["consolidate", "--cwd", p, "--sources", "P1", "P2", "--name", "Unified parity issue"]),
+  );
+  assert.ok(consRes.stdout.includes("Consolidated P1, P2 -> P3"));
+
+  // 2. Exhaustive reflection check over SIM_TOOL_DEFINITIONS: every MCP tool name & property must be accepted by CLI parser
+  for (const def of SIM_TOOL_DEFINITIONS) {
+    const props = def.inputSchema.properties as Record<string, { type: string }>;
+    for (const [propName, schema] of Object.entries(props)) {
+      const cliArgs: string[] = [def.name, "--cwd", p];
+      if (propName !== "cwd") {
+        if (schema.type === "boolean") {
+          cliArgs.push(`--${propName}=false`);
+        } else if (schema.type === "integer") {
+          cliArgs.push(`--${propName}`, "2");
+        } else if (def.name === "select" && propName === "falsified") {
+          cliArgs.push(`--${propName}`, "Q1:reason");
+        } else {
+          cliArgs.push(`--${propName}`, "testval");
+        }
+      }
+      const res = runCliSync(null, cliArgs);
+      assert.equal(
+        /unknown command|unknown option/i.test(res.stderr),
+        false,
+        `CLI rejected MCP tool/param '${def.name} --${propName}': ${res.stderr}`,
+      );
+    }
+  }
 });

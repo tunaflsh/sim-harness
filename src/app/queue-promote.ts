@@ -40,7 +40,6 @@ export interface ExecuteQueueOptions {
   files?: string[];
   evidence?: string[];
   commits?: string[];
-  tags?: string[];
   timestamp?: string;
   baseCommit?: string;
   tipCommit?: string;
@@ -83,7 +82,6 @@ export async function executeQueue(options: ExecuteQueueOptions): Promise<QueueR
       files: options.files ?? [],
       evidence: options.evidence ?? [],
       commits: resolvedCommits,
-      tags: options.tags ?? [],
       timestamp: options.timestamp,
       ...gitProv,
     });
@@ -145,7 +143,6 @@ export function buildLogInputFromQueueItem(
     files: item.files,
     evidence: item.evidence,
     ...(item.commits && item.commits.length > 0 ? { commits: item.commits } : {}),
-    tags: overrides.tags ? [...item.tags, ...overrides.tags] : item.tags,
     timestamp: item.timestamp || undefined,
   };
 }
@@ -244,7 +241,6 @@ export async function executeRecordOneStep(options: ExecuteRecordOneStepOptions)
       files: options.files ?? [],
       evidence: options.evidence ?? [],
       commits: resolvedCommits,
-      tags: options.tags ?? [],
       timestamp: options.timestamp,
       ...gitProv,
     });

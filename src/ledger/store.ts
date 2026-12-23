@@ -116,10 +116,6 @@ export function normalizeLedger(data: unknown): Ledger {
       archived = raw.archived;
     }
 
-    const tags = raw.tags === undefined ? [] : raw.tags;
-    if (!Array.isArray(tags)) {
-      throw new SimError(`${id}: 'tags' must be a list`);
-    }
     const attempts = raw.attempts === undefined ? [] : raw.attempts;
     if (!Array.isArray(attempts)) {
       throw new SimError(`${id}: 'attempts' must be a list`);
@@ -136,7 +132,6 @@ export function normalizeLedger(data: unknown): Ledger {
       id,
       name: typeof raw.name === "string" ? raw.name : id,
       archived,
-      tags: tags.map((t) => String(t)),
       updated_at: updatedAt,
       attempts: attempts.map((a, idx) => normalizeAttempt(a, idx + 1)),
     };
@@ -194,7 +189,6 @@ function serializeProblem(p: Problem): Record<string, unknown> {
     id: p.id,
     name: p.name,
     ...(p.archived ? { archived: true } : {}),
-    ...(p.tags.length > 0 ? { tags: p.tags } : {}),
     updated_at: p.updated_at,
     attempts: p.attempts.map(serializeAttempt),
     ...(p.aka && p.aka.length > 0 ? { aka: p.aka } : {}),

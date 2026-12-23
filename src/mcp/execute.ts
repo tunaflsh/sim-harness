@@ -89,7 +89,6 @@ function extractPromoteOverrides(rawArgs: Record<string, unknown>): PendingPromo
     throw new SimError(`'verdict' must be one of ${VERDICTS.join(", ")}, got ${JSON.stringify(verdict)}`);
   }
   const reverted = optBool(rawArgs, "reverted");
-  const tags = optStringArray(rawArgs, "tags");
 
   return {
     ...(overridePid !== undefined ? { problem_id: overridePid } : {}),
@@ -97,7 +96,6 @@ function extractPromoteOverrides(rawArgs: Record<string, unknown>): PendingPromo
     ...(observed !== undefined ? { observed } : {}),
     ...(verdict !== undefined ? { verdict } : {}),
     ...(reverted !== undefined ? { reverted } : {}),
-    ...(tags !== undefined ? { tags } : {}),
   };
 }
 
@@ -236,12 +234,10 @@ export async function executeSimTool(
       case "summary": {
         const roots = requireProjectRoots(cwd);
         usageRoots = roots;
-        const tags = optStringArray(rawArgs, "tags") ?? [];
         const includeQueue = optBool(rawArgs, "include_queue") ?? false;
         usageMeta.include_queue = includeQueue;
-        if (tags.length > 0) usageMeta.tags = tags;
 
-        const res = executeSummary({ simRoot: roots.simRoot, tags, includeQueue });
+        const res = executeSummary({ simRoot: roots.simRoot, includeQueue });
         usageMeta.mode = res.mode;
         usageMeta.chars = res.chars;
         usageMeta.budget = res.budget;
@@ -341,7 +337,6 @@ export async function executeSimTool(
         const files = optStringArray(rawArgs, "files") ?? [];
         const evidence = optStringArray(rawArgs, "evidence") ?? [];
         const commits = optStringArray(rawArgs, "commits") ?? [];
-        const tags = optStringArray(rawArgs, "tags") ?? [];
         const timestamp = optString(rawArgs, "timestamp");
         const baseCommit = optString(rawArgs, "base_commit");
         const tipCommit = optString(rawArgs, "tip_commit");
@@ -362,7 +357,6 @@ export async function executeSimTool(
             files,
             evidence,
             commits,
-            tags,
             timestamp,
             baseCommit,
             tipCommit,
@@ -395,7 +389,6 @@ export async function executeSimTool(
           files,
           evidence,
           commits,
-          tags,
           timestamp,
           baseCommit,
           tipCommit,
@@ -508,7 +501,6 @@ export async function executeSimTool(
         usageRoots = roots;
         const rawId = optString(rawArgs, "id");
         const query = optString(rawArgs, "query") ?? "";
-        const tags = optStringArray(rawArgs, "tags") ?? [];
         const verdicts = [...(optStringArray(rawArgs, "verdicts") ?? [])];
         const includeArchived = optBool(rawArgs, "include_archived") ?? false;
 
@@ -518,8 +510,8 @@ export async function executeSimTool(
             .split(",")
             .map((s) => s.trim())
             .filter(Boolean);
-          if (query.trim() || tags.length > 0 || verdicts.length > 0) {
-            throw new SimError("cannot combine 'id' lookup with 'query', 'tags', or 'verdicts'");
+          if (query.trim() || verdicts.length > 0) {
+            throw new SimError("cannot combine 'id' lookup with 'query' or 'verdicts'");
           }
           const res = executeFind({ simRoot: roots.simRoot, ids: [rawId] });
           if (res.mode === "id") {
@@ -531,8 +523,7 @@ export async function executeSimTool(
 
         usageMeta.find_mode = "search";
         if (query.trim()) usageMeta.query = query;
-        if (tags.length > 0) usageMeta.tags = tags;
-        const res = executeFind({ simRoot: roots.simRoot, query, tags, verdicts, includeArchived });
+        const res = executeFind({ simRoot: roots.simRoot, query, verdicts, includeArchived });
         if (res.mode === "search") {
           usageMeta.matched_ids = res.matchedIds;
           usageMeta.match_count = res.matchCount;
@@ -561,8 +552,7 @@ export async function executeSimTool(
           throw new SimError("'sources' is required and must contain at least one problem ID");
         }
         const name = reqString(rawArgs, "name");
-        const tags = optStringArray(rawArgs, "tags") ?? [];
-        const res = await executeConsolidate({ simRoot: roots.simRoot, sources, name, tags });
+        const res = await executeConsolidate({ simRoot: roots.simRoot, sources, name });
         usageMeta.problem_ids = [...res.sources, res.created.id];
         usageMeta.outcome = "consolidated";
         const lines = res.gitNote ? [res.summaryLine, `  git: ${res.gitNote}`] : [res.summaryLine];

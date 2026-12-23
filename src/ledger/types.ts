@@ -30,7 +30,6 @@ export interface Problem {
   id: string;
   name: string;
   archived: boolean;
-  tags: string[];
   updated_at: string;
   attempts: Attempt[];
   aka?: string[];
@@ -55,7 +54,6 @@ export interface LogAttemptInput {
   files?: string[];
   evidence?: string[];
   commits?: string[];
-  tags?: string[];
   timestamp?: string;
   now?: string;
 }
@@ -70,18 +68,15 @@ export interface LogResult {
 export interface ConsolidateInput {
   sources: string[];
   name: string;
-  tags?: string[];
   now?: string;
 }
 
 export interface SummaryOptions {
-  tags?: string[];
   budget?: number;
   pendingLines?: string[];
 }
 
 export interface FindOptions {
-  tags?: string[];
   verdicts?: string[];
   includeArchived?: boolean;
 }

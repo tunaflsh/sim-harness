@@ -22,7 +22,12 @@ export function parseSubArgs(args, spec) {
     const strings = new Set([...(spec.strings ?? []), "project"]);
     const repeatableStrings = spec.repeatableStrings ?? new Set();
     const multi = spec.multi ?? new Set();
-    const aliases = { "-h": "--help", "-C": "--project", ...(spec.aliases ?? {}) };
+    const aliases = {
+        "-h": "--help",
+        "-C": "--project",
+        "--cwd": "--project",
+        ...(spec.aliases ?? {}),
+    };
     const flags = {};
     const positionals = [];
     let i = 0;
@@ -54,15 +59,30 @@ export function parseSubArgs(args, spec) {
         if (flagToken in aliases) {
             flagToken = aliases[flagToken];
         }
+        else if (flagToken.startsWith("--") && flagToken.includes("_")) {
+            const kebab = `--${flagToken.slice(2).replace(/_/g, "-")}`;
+            flagToken = kebab in aliases ? aliases[kebab] : kebab;
+        }
         if (!flagToken.startsWith("--")) {
             throw new UsageError(`unknown option ${JSON.stringify(tok)}`);
         }
         const name = flagToken.slice(2);
         if (booleans.has(name)) {
             if (eqValue !== undefined) {
-                throw new UsageError(`option --${name} does not take a value`);
+                const lower = eqValue.trim().toLowerCase();
+                if (lower === "true") {
+                    flags[name] = true;
+                }
+                else if (lower === "false") {
+                    flags[name] = false;
+                }
+                else {
+                    throw new UsageError(`option --${name} expects true or false, got ${JSON.stringify(eqValue)}`);
+                }
             }
-            flags[name] = true;
+            else {
+                flags[name] = true;
+            }
             i += 1;
             continue;
         }

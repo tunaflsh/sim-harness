@@ -15,7 +15,6 @@ export interface QueueItem {
     files: string[];
     evidence: string[];
     commits?: string[];
-    tags: string[];
     timestamp: string;
     worktree?: string;
     branch?: string;
@@ -39,7 +38,6 @@ export interface EnqueueInput {
     files?: string[];
     evidence?: string[];
     commits?: string[];
-    tags?: string[];
     timestamp?: string;
     now?: string;
     worktree?: string;

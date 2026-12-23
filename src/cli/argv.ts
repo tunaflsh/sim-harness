@@ -41,7 +41,12 @@ export function parseSubArgs(args: string[], spec: ParseSpec): ParsedArgs {
   const strings = new Set([...(spec.strings ?? []), "project"]);
   const repeatableStrings = spec.repeatableStrings ?? new Set<string>();
   const multi = spec.multi ?? new Set<string>();
-  const aliases: Record<string, string> = { "-h": "--help", "-C": "--project", ...(spec.aliases ?? {}) };
+  const aliases: Record<string, string> = {
+    "-h": "--help",
+    "-C": "--project",
+    "--cwd": "--project",
+    ...(spec.aliases ?? {}),
+  };
 
   const flags: Record<string, boolean | string | string[]> = {};
   const positionals: string[] = [];
@@ -76,6 +81,9 @@ export function parseSubArgs(args: string[], spec: ParseSpec): ParsedArgs {
 
     if (flagToken in aliases) {
       flagToken = aliases[flagToken];
+    } else if (flagToken.startsWith("--") && flagToken.includes("_")) {
+      const kebab = `--${flagToken.slice(2).replace(/_/g, "-")}`;
+      flagToken = kebab in aliases ? aliases[kebab] : kebab;
     }
 
     if (!flagToken.startsWith("--")) {
@@ -85,9 +93,17 @@ export function parseSubArgs(args: string[], spec: ParseSpec): ParsedArgs {
 
     if (booleans.has(name)) {
       if (eqValue !== undefined) {
-        throw new UsageError(`option --${name} does not take a value`);
+        const lower = eqValue.trim().toLowerCase();
+        if (lower === "true") {
+          flags[name] = true;
+        } else if (lower === "false") {
+          flags[name] = false;
+        } else {
+          throw new UsageError(`option --${name} expects true or false, got ${JSON.stringify(eqValue)}`);
+        }
+      } else {
+        flags[name] = true;
       }
-      flags[name] = true;
       i += 1;
       continue;
     }

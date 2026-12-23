@@ -65,7 +65,6 @@ export interface ProblemRelevanceStats {
     id: string;
     name: string;
     archived: boolean;
-    tags: string[];
     attempts: number;
     summary_impressions: number;
     id_lookups: number;

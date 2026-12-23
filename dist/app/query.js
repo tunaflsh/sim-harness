@@ -11,7 +11,6 @@ export function executeSummary(options) {
     const ledger = loadLedger(options.simRoot);
     const pendingLines = options.includeQueue ? renderQueueSummary(loadQueue(options.simRoot)) : [];
     return renderSummaryDetailed(ledger, cfg, {
-        tags: options.tags ?? [],
         budget: options.budget,
         pendingLines,
     });
@@ -72,7 +71,6 @@ export function executeFind(options) {
         };
     }
     const results = find(ledger, options.query ?? "", {
-        tags: options.tags ?? [],
         verdicts: options.verdicts ?? [],
         includeArchived: Boolean(options.includeArchived),
     });

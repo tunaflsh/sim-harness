@@ -1,7 +1,7 @@
 import {} from "../config.js";
 import { SimError } from "../core/errors.js";
 import { FIND_COMMIT_FILES_LIMIT } from "../core/git.js";
-import { brief, cleanList, isStrictInt, oneLine } from "../core/utils.js";
+import { brief, isStrictInt, oneLine } from "../core/utils.js";
 import { idNum } from "./store.js";
 import { BRIEFING_FIELD_LIMIT, isVerdict, VERDICT_MARK, } from "./types.js";
 export const BRIEFING_TITLE = "## SIM Instructions";
@@ -48,9 +48,6 @@ export function headerBracket(problem) {
     const parts = [];
     if (problem.archived) {
         parts.push(problem.superseded_by ? `archived -> ${problem.superseded_by}` : "archived");
-    }
-    if (problem.tags.length > 0) {
-        parts.push(problem.tags.map((t) => brief(t, 40)).join(", "));
     }
     parts.push(verdictCounts(problem));
     return parts.join(" | ");
@@ -127,7 +124,6 @@ function negTs(ts) {
 }
 /**
  * Agent-first pulled briefing of non-archived evaluated problems with render metadata.
- * Optional `tags` filters to problems carrying all requested tags (case-insensitive).
  * Sorted deterministically by `updated_at` descending, then `idNum` descending.
  * Renders all visible problems in full if within `budget`; otherwise renders all
  * visible problems as 1-line index entries with a brief note.
@@ -137,20 +133,7 @@ export function renderSummaryDetailed(ledger, cfg, options = {}) {
         throw new SimError("summary budget must be a positive integer");
     }
     const budget = options.budget ?? cfg.summary_budget_chars ?? 16000;
-    const requestedTags = cleanList(options.tags);
-    const wantTags = new Set(requestedTags.map((t) => t.toLowerCase()));
-    const visible = ledger.problems.filter((p) => {
-        if (p.archived)
-            return false;
-        if (wantTags.size > 0) {
-            const pTags = new Set(p.tags.map((t) => t.toLowerCase()));
-            for (const wt of wantTags) {
-                if (!pTags.has(wt))
-                    return false;
-            }
-        }
-        return true;
-    });
+    const visible = ledger.problems.filter((p) => !p.archived);
     visible.sort((a, b) => {
         const ta = negTs(a.updated_at);
         const tb = negTs(b.updated_at);
@@ -167,10 +150,6 @@ export function renderSummaryDetailed(ledger, cfg, options = {}) {
             fullLines.push(...renderExpanded(p));
         }
     }
-    else if (requestedTags.length > 0) {
-        const tagList = requestedTags.map((t) => brief(t, 40)).join(", ");
-        fullLines.push(`- No active problems match tags: ${tagList}.`);
-    }
     else {
         fullLines.push("- None yet. Record tested fixes or findings via `record` with `promote: true` for solo/coordinators, or without `promote` as a worker.");
     }
@@ -185,7 +164,7 @@ export function renderSummaryDetailed(ledger, cfg, options = {}) {
     const indexLines = [
         ...header,
         INDEX_HEADING,
-        `Note: full output is ${full.length} chars, over the ${budget}-char budget; showing all ${visible.length} ${problemWord} as a 1-line index. Inspect entries with \`find\` by ID, or filter with \`tags\` or \`query\`.`,
+        `Note: full output is ${full.length} chars, over the ${budget}-char budget; showing all ${visible.length} ${problemWord} as a 1-line index. Inspect entries with \`find\` by ID, or search with \`query\`.`,
         ...visible.map((p) => renderIndex(p)),
         ...pendingSuffix,
     ];
@@ -222,9 +201,6 @@ export function renderShow(_ledger, problem, options = {}) {
     }
     if (problem.aka && problem.aka.length > 0) {
         lines.push(`also known as: ${problem.aka.join("; ")}`);
-    }
-    if (problem.tags.length > 0) {
-        lines.push(`tags: ${problem.tags.join(", ")}`);
     }
     lines.push(`updated: ${problem.updated_at || ""}`);
     lines.push(`verdicts: ${verdictCounts(problem)}`);

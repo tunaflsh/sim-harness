@@ -50,6 +50,7 @@ const PLUGIN_PAYLOAD_ITEMS = [
   "package.json",
   "plugin.json",
   "mcp_config.json",
+  "bin",
   "dist",
   "skills",
   "agents",
