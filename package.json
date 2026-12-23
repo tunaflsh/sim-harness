@@ -1,6 +1,6 @@
 {
   "name": "sim-harness",
-  "version": "2.0.1",
+  "version": "3.0.0",
   "description": "Portable Self-Improvement Memory (SIM) ledger of evaluated hypotheses/fixes plus tools/ -> SKILL.md enforcement across coding-agent harnesses.",
   "type": "module",
   "license": "MIT",

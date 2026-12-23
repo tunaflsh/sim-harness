@@ -2,6 +2,20 @@
 
 All notable changes to `sim-harness` are documented here. Entries follow [Semantic Versioning](https://semver.org/) and are injected automatically when a repository's `.sim/config.json` `harness_version` diverges from the installed `sim-harness` version.
 
+## [3.0.0] - 2026-12-23
+
+### Breaking Changes & Migration
+- **Removed `tags` across MCP, DSH, CLI, ledger, queue, and usage analytics:** Removed the `tags` argument and `--tag` / `--tags` CLI flags from `summary`, `find`, `record`, and `consolidate`, and removed tag rendering from problem header brackets. Production telemetry across 787 live calls showed `0%` tag filtering while tags bloated summary indexes. Existing `.sim/ledger.json` and `.sim/queue.json` files with legacy `tags` fields load cleanly without error and drop `tags` automatically on the next save.
+- **Migration steps for existing `2.x` repositories:**
+  1. Run `init` (`sim init`) in the primary worktree to update `.sim/config.json` to `harness_version: "3.0.0"` and refresh the `<!-- SIM:START -->` pointer block in synced instruction files.
+  2. Remove any `--tag` / `--tags` flags or `tags` arguments from repo-local skills, scripts, custom `queue_rule` text, or subagent prompts.
+  3. Inspect large catch-all `P#` problems in `.sim/ledger.json` and archive obsolete wave umbrellas or split future fixes into one specific root cause per `P#`.
+  4. Update any separately installed global `sim` CLI (`pnpm add -g`) so pre-commit hooks match `3.0.0`.
+
+### Added
+- **Full 1:1 MCP ↔ CLI parity:** Every MCP tool name and parameter is now accepted verbatim on the `sim` CLI, including `--cwd` as a global alias for `-C` / `--project`, `sim check_tools` as an alias for `sim check-tools`, automatic `--snake_case` to `--kebab-case` normalization, `--flag=true|false` boolean values, `sim find --query` and `--verdicts`, `sim archive --id` and `--archived=false`, `sim consolidate --sources`, and `sim init --sync-targets`.
+- **Anti-mega-problem wave-dumping guardrails (`P17`):** Tightened `DEFAULT_QUEUE_RULE`, `SUMMARY_RULES`, MCP/DSH `record` schemas, and CLI help to keep one specific root cause per `P#`, forbid wave/milestone catch-all changelogs and cross-problem bundling, and record failed or reverted hypotheses as separate `falsified` attempts. Added shared non-blocking soft hygiene warnings across stage and promote for high-attempt `P#` targets (`>= 8` attempts), wave/milestone prefixes, and buried falsified tries inside `fixed` or `partial` attempts—improving 3-scenario live `agy` + `dsh` E2E pass rate from `7/12` (`0/4` on Scenario B) to `12/12` with zero false-positive blocking.
+
 ## [2.0.1] - 2026-12-15
 
 ### Fixed

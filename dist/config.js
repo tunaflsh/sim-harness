@@ -4,7 +4,7 @@ import { isExistingFile, readJson, writeJson } from "./core/fs.js";
 import { detectGitWorktree } from "./core/git.js";
 import { withFileLock } from "./core/lock.js";
 import { isPlainObject, isStrictInt, normalizeSlashes } from "./core/utils.js";
-export const VERSION = "2.0.1";
+export const VERSION = "3.0.0";
 export const SIM_DIR = ".sim";
 export const CONFIG_FILE = "config.json";
 export const LOCK_FILE = ".lock";

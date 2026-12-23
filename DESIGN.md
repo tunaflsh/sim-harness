@@ -94,7 +94,7 @@ sim-harness/
 ```
 
 ### Antigravity Plugin Contract (`plugin.json` & `mcp_config.json`)
-- `plugin.json` declares `name`, `displayName`, `description`, `version` (`"2.0.1"`), and `suggestedPrompts` (validated by `agy plugin validate .`).
+- `plugin.json` declares `name`, `displayName`, `description`, `version` (`"3.0.0"`), and `suggestedPrompts` (validated by `agy plugin validate .`).
 - `mcp_config.json` declares the `"mcp"` stdio server invoking `node` on `${PLUGIN_ROOT}/dist/mcp.js`.
 
 ### Package & DSH/Cordis Contract (`package.json` & `cordis.patch.yml`)
@@ -187,7 +187,7 @@ Empty arrays (`files`, `evidence`, `commits`) and default booleans (`archived: f
 ### Ledger Invariants
 1. **Safe-by-default `record` lifecycle:** Calling `record` without `promote` stages a pending `Q#` in `.sim/queue.json` without touching `.sim/ledger.json` or Git. Entries enter `.sim/ledger.json` only when evaluated with `observed` and `verdict` via `record` with `promote: true` (1-step or promoting a queued `Q#`), or via `consolidate` from existing evaluated problems.
 2. **Explicit archiving (`archived: boolean`):** Non-archived problems remain visible with their verdict counts until archived via `archive` (restored via `archive` with `archived: false` / `--unarchive`) or superseded via `consolidate`. Promoting against an archived problem fails with a clear hint pointing to `archive` (or `superseded_by` when applicable).
-3. **Concise by construction:** `what` (what was tried and why) and `observed` are required 1–2 sentence summaries on accepted attempts; `predicted` is optional (all soft-warn > 280 chars). Raw logs, diffs, and traces live as path pointers in `evidence[]`.
+3. **Concise by construction & non-blocking hygiene warnings:** `what` (what was tried and why) and `observed` are required 1–2 sentence summaries on accepted attempts; `predicted` is optional. Across stage and promote, `record` emits non-blocking soft warnings for long fields (`> 280` chars), appending to high-attempt `P#` targets (`>= 8` existing attempts), wave/milestone changelog prefixes, and buried falsified/reverted tries inside `fixed` or `partial` entries. Raw logs, diffs, and traces live as path pointers in `evidence[]`.
 4. **`reverted` defaults:** `verdict === "falsified"` defaults to `reverted: true` (opt out via `reverted: false` / `--no-reverted`); `partial`, `fixed`, and `regressed` default to `reverted: false` (opt in via `reverted: true` / `--reverted`).
 5. **Zero destructive operations & non-destructive `consolidate`:** Promoting a normalized duplicate name reuses the existing active `P#`. Because long-running projects experience goal drift and model swaps, `consolidate` lets the coordinator generalize multiple related problems (or re-scope a single drifted entry) into a new active `P#`: attempts are copied chronologically (with `origin` provenance), `aka` aliases are merged deterministically, `supersedes` lists the source IDs, and every source entry remains intact on disk marked `archived: true` with `superseded_by` pointing to the new `P#`. No accepted entry is ever deleted.
 6. **Advisory multi-agent locking (`.sim/.lock`):** All mutating operations across MCP, DSH, and CLI (`init`, `record`, `check_tools` with `promote`/`dismiss`, `propose`, `select`, `archive`, `consolidate`) acquire `.sim/.lock` in the primary worktree with atomic `O_CREAT | O_EXCL`, jittered retry, timeout, and race-safe stale-lock recovery (dead local PID or expired mtime/age).
