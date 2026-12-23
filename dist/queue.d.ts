@@ -1,5 +1,5 @@
 import { type PendingGitOp } from "./git/types.js";
-import { type Verdict } from "./ledger/types.js";
+import { type Problem, type Verdict } from "./ledger/types.js";
 export declare const QUEUE_FILE = "queue.json";
 export declare const QUEUE_VERSION = 1;
 export declare const PENDING_QUEUE_HEADING = "### Pending Queue";
@@ -44,6 +44,7 @@ export interface EnqueueInput {
     branch?: string;
     base_commit?: string;
     tip_commit?: string;
+    existingProblem?: Pick<Problem, "id" | "attempts"> | null;
 }
 export interface EnqueueResult {
     item: QueueItem;

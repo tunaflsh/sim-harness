@@ -95,12 +95,18 @@ export {
 } from "./ledger/store.js";
 export {
   archiveProblem,
+  BURIED_FALSIFIED_RE,
+  collectAttemptHygieneWarnings,
+  collectFieldLengthWarnings,
   consolidateProblems,
   find,
+  HIGH_ATTEMPT_WARNING_THRESHOLD,
   logAttempt,
   REQUIRED_TEXT_FIELDS,
   setArchived,
   unarchiveProblem,
+  WAVE_CHANGELOG_PREFIX_RE,
+  type AttemptHygieneInput,
 } from "./ledger/ops.js";
 export {
   BRIEFING_TITLE,

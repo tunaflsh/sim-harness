@@ -25,6 +25,21 @@ import {
 
 export const REQUIRED_TEXT_FIELDS = ["what", "observed"] as const;
 
+export const HIGH_ATTEMPT_WARNING_THRESHOLD = 8;
+
+export const WAVE_CHANGELOG_PREFIX_RE = /^\s*(?:wave|sprint|milestone|phase)\s+\d+\s*[:\-–—]/i;
+
+export const BURIED_FALSIFIED_RE =
+  /\b(?:reverted|falsified|first tried|initially tried|did not fix|didn't fix|does not fix|dead end)\b/i;
+
+export interface AttemptHygieneInput {
+  targetProblem?: Pick<Problem, "id" | "attempts"> | null;
+  name?: string;
+  what: string;
+  observed?: string;
+  verdict?: string;
+}
+
 export function collectFieldLengthWarnings(fields: Array<[string, string]>): string[] {
   const warnings: string[] = [];
   for (const [field, text] of fields) {
@@ -35,6 +50,40 @@ export function collectFieldLengthWarnings(fields: Array<[string, string]>): str
       );
     }
   }
+  return warnings;
+}
+
+export function collectAttemptHygieneWarnings(input: AttemptHygieneInput): string[] {
+  const warnings: string[] = [];
+
+  if (input.targetProblem && input.targetProblem.attempts.length >= HIGH_ATTEMPT_WARNING_THRESHOLD) {
+    warnings.push(
+      `${input.targetProblem.id} already has ${input.targetProblem.attempts.length} attempts; confirm this shares the exact same root cause rather than an unrelated fix or wave changelog—otherwise open a new P# via 'name' or split/archive catch-all entries`,
+    );
+  }
+
+  const waveFields: string[] = [];
+  if (input.name && WAVE_CHANGELOG_PREFIX_RE.test(input.name)) {
+    waveFields.push("'name'");
+  }
+  if (WAVE_CHANGELOG_PREFIX_RE.test(input.what)) {
+    waveFields.push("'what'");
+  }
+  if (waveFields.length > 0) {
+    warnings.push(
+      `${waveFields.join(" and ")} starts with a wave/milestone changelog prefix; do not batch wave changelogs under one attempt or P#—record each distinct root cause separately`,
+    );
+  }
+
+  if (input.verdict === "fixed" || input.verdict === "partial") {
+    const observed = input.observed ?? "";
+    if (BURIED_FALSIFIED_RE.test(input.what) || BURIED_FALSIFIED_RE.test(observed)) {
+      warnings.push(
+        `'${input.verdict}' attempt mentions a reverted or failed earlier try; record falsified hypotheses as separate verdict='falsified' attempts instead of burying them inside a '${input.verdict}' entry`,
+      );
+    }
+  }
+
   return warnings;
 }
 
@@ -134,6 +183,16 @@ export function logAttempt(ledger: Ledger, input: LogAttemptInput): LogResult {
       `${problem.id} is archived; unarchive ${problem.id} first via \`archive\` with \`archived: false\` or \`sim archive ${problem.id} --unarchive\``,
     );
   }
+
+  warnings.push(
+    ...collectAttemptHygieneWarnings({
+      targetProblem: created ? null : problem,
+      name: input.name !== undefined ? oneLine(input.name) : undefined,
+      what: requiredTexts.what.trim(),
+      observed: requiredTexts.observed.trim(),
+      verdict: input.verdict,
+    }),
+  );
 
   const maxAttempt = problem.attempts.reduce((mx, a) => Math.max(mx, a.attempt ?? 0), 0);
   const reverted = input.reverted !== undefined ? Boolean(input.reverted) : input.verdict === "falsified";

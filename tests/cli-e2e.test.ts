@@ -697,3 +697,59 @@ test("CLI maintains 1:1 parity with every MCP tool name and parameter (including
     }
   }
 });
+
+test("CLI sim record emits non-blocking hygiene warnings on stderr for bad inputs and stays silent on clean inputs", (t) => {
+  const p = makeTempDir();
+  t.after(() => rmDir(p));
+  copyToyProject(p);
+  assertOk(runCliSync(p, ["init"]));
+
+  // `sim record -h` includes concise hygiene guidance
+  const helpRes = assertOk(runCliSync(p, ["record", "-h"]));
+  assert.ok(helpRes.stdout.includes("one specific root cause per P#"));
+  assert.ok(helpRes.stdout.includes("--verdict falsified"));
+
+  // Clean 1-step records emit zero warnings on stderr up through 8 attempts
+  for (let i = 0; i < 8; i++) {
+    const res = assertOk(
+      runCliSync(p, [
+        "record",
+        ...(i === 0 ? ["--name", "Socket timeout on idle reconnect"] : ["--id", "P1"]),
+        "--what",
+        `Tuned keepalive interval iteration ${i}`,
+        "--observed",
+        `Reconnect probe ${i} completed`,
+        "--verdict",
+        i === 7 ? "fixed" : "partial",
+        "--promote",
+      ]),
+    );
+    assert.equal(res.stderr, "", `clean attempt ${i + 1} should produce empty stderr`);
+  }
+
+  // Staging against P1 (8 existing attempts) with wave prefix & buried-falsified text succeeds (exit 0) and warns on stderr
+  const stageWarn = assertOk(
+    runCliSync(p, [
+      "record",
+      "--id",
+      "P1",
+      "--what",
+      "Phase 4: first tried retry loop, then reset socket",
+      "--observed",
+      "Retry loop did not fix timeout; reset fixed it",
+      "--verdict",
+      "fixed",
+    ]),
+  );
+  assert.ok(stageWarn.stdout.includes("Queued Q1"));
+  assert.match(stageWarn.stderr, /sim: warning: P1 already has 8 attempts/);
+  assert.match(stageWarn.stderr, /sim: warning: 'what' starts with a wave\/milestone changelog prefix/);
+  assert.match(stageWarn.stderr, /sim: warning: 'fixed' attempt mentions a reverted or failed earlier try/);
+
+  // Promoting Q1 also succeeds (exit 0) and emits all 3 warnings on stderr
+  const promoteWarn = assertOk(runCliSync(p, ["record", "Q1", "--promote"]));
+  assert.ok(promoteWarn.stdout.includes("Promoted Q1 -> Updated P1: attempt 9 fixed"));
+  assert.match(promoteWarn.stderr, /sim: warning: P1 already has 8 attempts/);
+  assert.match(promoteWarn.stderr, /sim: warning: 'what' starts with a wave\/milestone changelog prefix/);
+  assert.match(promoteWarn.stderr, /sim: warning: 'fixed' attempt mentions a reverted or failed earlier try/);
+});

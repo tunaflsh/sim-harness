@@ -99,6 +99,7 @@ export const SIM_TOOL_DEFINITIONS = [
             "Mode 1 — Stage Q# (default, safe for subagents, workers, and delayed feedback): omit promote with id='P#' or name and what to stage into .sim/queue.json without touching .sim/ledger.json or Git. " +
             "Mode 2 — 1-step record (solo agents and top-level coordinators): commit code first unless backfill=true, then pass promote=true with id='P#' or name, what, observed, and verdict to write and auto-commit .sim/ledger.json in one call with no follow-up summary or manual ledger commit. " +
             "Mode 3 — Review queued Q# (top-level coordinators): pass id='Q#' with promote=true, dismiss=true, or continue=true to land/drop Git commits and finalize or discard Q#. " +
+            "Keep one specific root cause per P# and one focused attempt per call: never dump unrelated fixes or wave/milestone changelogs into a catch-all P# or bundle them together, and record failed or reverted hypotheses as separate verdict='falsified' attempts. " +
             "Subagents, workers, and internal coordinators must never pass promote=true or dismiss=true.",
         inputSchema: {
             type: "object",
@@ -107,13 +108,16 @@ export const SIM_TOOL_DEFINITIONS = [
                 cwd: CWD_PROP,
                 id: {
                     type: "string",
-                    description: "Mode 1/2: existing P# to append to (reuse matching P# from summary; exclusive with name). Mode 3: queued Q# ID to promote, dismiss, or continue.",
+                    description: "Mode 1/2: existing P# to append to when sharing the exact same root cause, exclusive with name; do not dump unrelated fixes into a catch-all P#. Mode 3: queued Q# ID to promote, dismiss, or continue.",
                 },
                 name: {
                     type: "string",
-                    description: "Mode 1/2: title for a new problem (exclusive with P# id). Mode 3: override title when promoting Q#.",
+                    description: "Mode 1/2: specific root-cause title for a new P#, not a wave or milestone changelog, exclusive with P# id. Mode 3: override title when promoting Q#.",
                 },
-                what: { type: "string", description: "Mode 1/2 only: 1-2 sentence summary of what was tried and why." },
+                what: {
+                    type: "string",
+                    description: "Mode 1/2 only: 1-2 sentence summary of one focused attempt and why; do not bundle unrelated fixes or wave changelogs.",
+                },
                 predicted: { type: "string", description: "Mode 1/2 only: predicted outcome when awaiting delayed feedback." },
                 observed: {
                     type: "string",
@@ -122,7 +126,7 @@ export const SIM_TOOL_DEFINITIONS = [
                 verdict: {
                     type: "string",
                     enum: [...VERDICTS],
-                    description: "Evaluated verdict; falsified defaults reverted=true. Required for Mode 2 promote=true, and for Mode 3 if missing on Q#.",
+                    description: "Evaluated verdict; record failed or reverted hypotheses as separate falsified attempts instead of burying them inside fixed or partial. Falsified defaults reverted=true. Required for Mode 2 promote=true, and for Mode 3 if missing on Q#.",
                 },
                 reverted: {
                     type: "boolean",

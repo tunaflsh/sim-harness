@@ -5,7 +5,15 @@ import { test } from "node:test";
 
 import { DEFAULT_CONFIG, defaultConfig, validateConfig, type SimConfig } from "../src/config.js";
 import { SimError } from "../src/core/errors.js";
-import { archiveProblem, consolidateProblems, find, logAttempt, REQUIRED_TEXT_FIELDS } from "../src/ledger/ops.js";
+import {
+  archiveProblem,
+  consolidateProblems,
+  find,
+  HIGH_ATTEMPT_WARNING_THRESHOLD,
+  logAttempt,
+  REQUIRED_TEXT_FIELDS,
+} from "../src/ledger/ops.js";
+import { enqueueAttempt, newQueue } from "../src/queue.js";
 import {
   BRIEFING_TITLE,
   CLI_FALLBACK_LINE,
@@ -427,6 +435,8 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.equal(ptrWithTools.includes(EXPANDED_HEADING), false);
   assert.equal(ptrWithTools.includes(INDEX_HEADING), false);
   assert.ok(ptrWithTools.includes(`\n2. ${DEFAULT_QUEUE_RULE}\n`));
+  assert.ok(ptrWithTools.includes("one specific root cause per `P#`"));
+  assert.ok(ptrWithTools.includes('separate `verdict: "falsified"` attempts'));
   assert.ok(ptrWithTools.includes(`\n3. ${defaultToolRule("tools")}\n`));
   assert.ok(ptrWithTools.includes("in-process commands, live client APIs, helper mods, or scripts"));
   assert.ok(ptrWithTools.includes(".sim/skill-drafts/<name>.md"));
@@ -495,6 +505,9 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.equal(pulledSmall.includes(CLI_FALLBACK_LINE), false);
   assert.equal(pulledSmall.includes(PULL_RULE), false);
   assert.ok(pulledSmall.includes("1. Treat entries as prior experience, not rigid rules."));
+  assert.ok(pulledSmall.includes("Keep one specific root cause per `P#`"));
+  assert.ok(pulledSmall.includes("Never dump unrelated fixes or wave/milestone changelogs"));
+  assert.ok(pulledSmall.includes('own `verdict: "falsified"` attempt rather than burying it'));
   assert.ok(pulledSmall.includes("verify prior claims still hold after major refactors or environment changes"));
   assert.ok(pulledSmall.includes("`record`"));
   assert.ok(pulledSmall.includes("`consolidate`"));
@@ -663,4 +676,145 @@ test("save/load roundtrip omits empty/default fields and normalizeLedger strips 
     merged.attempts.map((a) => a.timestamp),
     ["2026-01-01T13:00:00+02:00", "2026-01-01T12:00:00Z", "2026-01-01T12:00:00.500Z"],
   );
+});
+
+test("non-blocking soft hygiene warnings fire on high-attempt P#, wave prefixes, and buried falsified tries while staying silent on clean inputs", () => {
+  const ledger = newLedger();
+
+  // 1. High-attempt-count split warning: silent for existing attempts 0..7 (attempts #1..#8), fires at >= 8 existing
+  for (let i = 0; i < HIGH_ATTEMPT_WARNING_THRESHOLD; i++) {
+    const res = log(ledger, "partial", i, {
+      ...(i === 0 ? { name: "Shader uniform buffer alignment mismatch" } : { pid: "P1" }),
+      what: `Adjusted uniform stride offset candidate ${i}`,
+      observed: `Alignment check step ${i} still differs`,
+    });
+    assert.deepEqual(res.warnings, [], `attempt ${i + 1} (existing=${i}) should emit zero warnings`);
+  }
+  const ninthByPid = log(ledger, "fixed", 8, {
+    pid: "P1",
+    what: "Aligned std140 struct padding to 16 bytes",
+    observed: "Uniform layout matches SPIR-V reflection",
+  });
+  assert.equal(ninthByPid.attempt.attempt, 9);
+  assert.equal(ninthByPid.warnings.length, 1);
+  assert.match(ninthByPid.warnings[0], /P1 already has 8 attempts.*exact same root cause.*new P# via 'name'/);
+
+  // Matching existing high-attempt problem by name also emits the split warning
+  const tenthByName = log(ledger, "partial", 9, {
+    name: "shader uniform buffer alignment mismatch",
+    what: "Checked secondary pipeline layout",
+    observed: "Second pipeline still unaligned",
+  });
+  assert.equal(tenthByName.created, false);
+  assert.equal(tenthByName.warnings.length, 1);
+  assert.match(tenthByName.warnings[0], /P1 already has 9 attempts/);
+
+  // 2. Wave/milestone/sprint/phase changelog prefix warning
+  for (const prefixTitle of [
+    "Wave 4: renderer and lock cleanup",
+    "sprint 12 - auth fixes",
+    "Milestone 2 — storage overhaul",
+    "Phase 3–perf improvements",
+  ]) {
+    const waveNameRes = log(ledger, "fixed", 10, {
+      name: prefixTitle,
+      what: "Fixed texture sampling offset",
+      observed: "Sample test passed",
+    });
+    assert.equal(waveNameRes.warnings.length, 1, `expected wave warning for ${prefixTitle}`);
+    assert.match(waveNameRes.warnings[0], /'name' starts with a wave\/milestone changelog prefix/);
+  }
+
+  const waveWhatRes = log(ledger, "fixed", 11, {
+    name: "Cache eviction leak",
+    what: "Wave 2: fixed cache eviction and unrelated CLI parsing",
+    observed: "Tests pass",
+  });
+  assert.equal(waveWhatRes.warnings.length, 1);
+  assert.match(waveWhatRes.warnings[0], /'what' starts with a wave\/milestone changelog prefix/);
+
+  const waveBothRes = log(ledger, "fixed", 12, {
+    name: "Sprint 5: mixed fixes",
+    what: "Phase 1: updated lock and schema",
+    observed: "All green",
+  });
+  assert.equal(waveBothRes.warnings.length, 1);
+  assert.match(waveBothRes.warnings[0], /'name' and 'what' starts with a wave\/milestone changelog prefix/);
+
+  // Non-prefix mentions of wave/phase stay completely silent
+  const cleanWaveMention = log(ledger, "fixed", 13, {
+    name: "Wavefront OBJ parser drops normals",
+    what: "Fixed shader phase 1 alignment in vertex loader",
+    observed: "OBJ normals match reference",
+  });
+  assert.deepEqual(cleanWaveMention.warnings, []);
+
+  // 3. Buried-falsified warning on fixed/partial verdicts, silent on falsified/regressed and clean entries
+  for (const phrase of [
+    "reverted",
+    "falsified",
+    "first tried",
+    "initially tried",
+    "did not fix",
+    "didn't fix",
+    "does not fix",
+    "dead end",
+  ]) {
+    const inWhat = log(ledger, "fixed", 20, {
+      name: `Buried what ${phrase}`,
+      what: `Tried cache tweak (${phrase}), then fixed lock order`,
+      observed: "Deadlock gone",
+    });
+    assert.equal(inWhat.warnings.length, 1, `expected buried-falsified warning for '${phrase}' in what`);
+    assert.match(inWhat.warnings[0], /'fixed' attempt mentions a reverted or failed earlier try.*verdict='falsified'/);
+
+    const inObs = log(ledger, "partial", 21, {
+      name: `Buried obs ${phrase}`,
+      what: "Raised worker queue limit",
+      observed: `Lower limit ${phrase}; higher limit reduced timeouts`,
+    });
+    assert.equal(inObs.warnings.length, 1, `expected buried-falsified warning for '${phrase}' in observed`);
+    assert.match(inObs.warnings[0], /'partial' attempt mentions a reverted or failed earlier try.*verdict='falsified'/);
+  }
+
+  for (const otherVerdict of ["falsified", "regressed"] as const) {
+    const okRes = log(ledger, otherVerdict, 30, {
+      name: `Allowed ${otherVerdict} phrasing`,
+      what: "First tried clearing cache (reverted)",
+      observed: "Did not fix the race; dead end confirmed",
+    });
+    assert.deepEqual(okRes.warnings, [], `${otherVerdict} should not emit buried-falsified warning`);
+  }
+
+  // 4. Coexists with existing >280-char soft length warnings without blocking
+  const combined = log(ledger, "fixed", 31, {
+    pid: "P1",
+    what: "Wave 9: first tried clamping, then " + "x".repeat(260),
+    observed: "Verified output",
+  });
+  assert.ok(combined.warnings.some((w) => w.includes("'what' is")));
+  assert.ok(combined.warnings.some((w) => w.includes("P1 already has")));
+  assert.ok(combined.warnings.some((w) => w.includes("wave/milestone changelog prefix")));
+  assert.ok(combined.warnings.some((w) => w.includes("verdict='falsified'")));
+
+  // 5. enqueueAttempt shares the exact same non-blocking hygiene warnings (and stays silent when awaiting feedback)
+  const queue = newQueue();
+  const qClean = enqueueAttempt(queue, {
+    name: "Clean staged problem",
+    what: "First tried probing lock state (reverted)",
+  });
+  assert.deepEqual(qClean.warnings, [], "awaiting-feedback stage without verdict should not fire buried-falsified");
+
+  const qWarn = enqueueAttempt(queue, {
+    pid: "P1",
+    existingProblem: getProblem(ledger, "P1"),
+    what: "Milestone 4: first tried bump, then patched",
+    observed: "Didn't fix until second patch",
+    verdict: "fixed",
+  });
+  assert.equal(qWarn.item.id, "Q2");
+  assert.equal(qWarn.warnings.length, 3);
+  assert.ok(qWarn.warnings.some((w) => w.includes("P1 already has")));
+  assert.ok(qWarn.warnings.some((w) => w.includes("wave/milestone changelog prefix")));
+  assert.ok(qWarn.warnings.some((w) => w.includes("verdict='falsified'")));
 });

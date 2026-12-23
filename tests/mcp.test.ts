@@ -595,3 +595,89 @@ test("MCP server input validation, protocol fallback, split >64KB UTF-8 EOF, and
     assert.match(blocked.stdout + blocked.stderr, /\[FAIL\] tools\/quoted-path-tool\.sh: missing/);
   }
 });
+
+test("MCP record surfaces non-blocking hygiene warnings across stage, 1-step promote, and Q# promote while staying silent on clean inputs", async (t) => {
+  const project = makeTempDir("sim-mcp-hygiene-");
+  t.after(() => rmDir(project));
+  copyToyProject(project, true);
+
+  const initRes = await executeSimTool("init", { cwd: project });
+  assert.equal(Boolean(initRes.isError), false, initRes.text);
+
+  // Schema guidance mentions root-cause scoping and separate falsified attempts
+  const recordSchema = SIM_TOOL_DEFINITIONS.find((d) => d.name === "record");
+  assert.ok(recordSchema?.description.includes("one specific root cause per P#"));
+  assert.ok(recordSchema?.description.includes("verdict='falsified'"));
+
+  // Clean 1-step records emit zero warnings up through 8 attempts (existing 0..7)
+  for (let i = 0; i < 8; i++) {
+    const res = await executeSimTool("record", {
+      cwd: project,
+      ...(i === 0 ? { name: "Specific Vulkan barrier hazard" } : { id: "P1" }),
+      what: `Adjusted barrier stage mask step ${i}`,
+      observed: `Hazard validation step ${i} checked`,
+      verdict: i === 7 ? "fixed" : "partial",
+      promote: true,
+    });
+    assert.equal(Boolean(res.isError), false, res.text);
+    assert.equal(res.text.includes("warning:"), false, `attempt ${i + 1} should be warning-free: ${res.text}`);
+  }
+
+  // Attempt 9 on P1 emits high-attempt warning on stage (Mode 1) AND on 1-step promote (Mode 2, deduplicated)
+  const stageHigh = await executeSimTool("record", {
+    cwd: project,
+    id: "P1",
+    what: "Added secondary memory barrier",
+  });
+  assert.equal(Boolean(stageHigh.isError), false, stageHigh.text);
+  assert.match(stageHigh.text, /warning: P1 already has 8 attempts/);
+  await executeSimTool("record", { cwd: project, id: "Q1", dismiss: true });
+
+  const oneStepHigh = await executeSimTool("record", {
+    cwd: project,
+    id: "P1",
+    what: "Wave 3: first tried fence wait, then added barrier",
+    observed: "Fence wait did not fix it; barrier fixed hazard",
+    verdict: "fixed",
+    promote: true,
+  });
+  assert.equal(Boolean(oneStepHigh.isError), false, oneStepHigh.text);
+  const warningLines = oneStepHigh.text.split("\n").filter((l) => l.startsWith("warning: "));
+  assert.equal(warningLines.length, 3, `expected 3 deduplicated warnings, got:\n${oneStepHigh.text}`);
+  assert.ok(warningLines.some((l) => l.includes("P1 already has 8 attempts")));
+  assert.ok(warningLines.some((l) => l.includes("wave/milestone changelog prefix")));
+  assert.ok(warningLines.some((l) => l.includes("verdict='falsified'")));
+
+  // Stage awaiting feedback (no buried-falsified warning yet) -> Mode 3 Q# promote emits buried-falsified warning
+  const qWave = await executeSimTool("record", {
+    cwd: project,
+    name: "Sprint 2: cache fixes",
+    what: "Initially tried TTL tweak, then rebuilt key",
+  });
+  assert.equal(Boolean(qWave.isError), false, qWave.text);
+  assert.match(qWave.text, /warning: 'name' starts with a wave\/milestone changelog prefix/);
+  assert.equal(qWave.text.includes("verdict='falsified'"), false);
+
+  const promoWave = await executeSimTool("record", {
+    cwd: project,
+    id: "Q1",
+    observed: "Key rebuild passed tests",
+    verdict: "fixed",
+    promote: true,
+  });
+  assert.equal(Boolean(promoWave.isError), false, promoWave.text);
+  assert.match(promoWave.text, /warning: 'name' starts with a wave\/milestone changelog prefix/);
+  assert.match(promoWave.text, /warning: 'fixed' attempt mentions a reverted or failed earlier try/);
+
+  // Standalone falsified attempt stays completely warning-free
+  const cleanFalsified = await executeSimTool("record", {
+    cwd: project,
+    name: "Stale index lookup on reload",
+    what: "First tried invalidating reader map (reverted)",
+    observed: "Did not fix reload race; dead end",
+    verdict: "falsified",
+    promote: true,
+  });
+  assert.equal(Boolean(cleanFalsified.isError), false, cleanFalsified.text);
+  assert.equal(cleanFalsified.text.includes("warning:"), false, cleanFalsified.text);
+});

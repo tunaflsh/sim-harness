@@ -7,9 +7,16 @@ import { readJson, writeJson } from "./core/fs.js";
 import { COMMIT_SHA_RE, normalizeCommitShas } from "./core/git.js";
 import { brief, cleanPaths, isPlainObject, isStrictInt, nowIso, oneLine } from "./core/utils.js";
 import { type PendingGitOp } from "./git/types.js";
-import { collectFieldLengthWarnings } from "./ledger/ops.js";
+import { collectAttemptHygieneWarnings, collectFieldLengthWarnings } from "./ledger/ops.js";
 import { canonicalId, normalizeName } from "./ledger/store.js";
-import { BRIEFING_FIELD_LIMIT, isVerdict, VERDICT_MARK, VERDICTS, type Verdict } from "./ledger/types.js";
+import {
+  BRIEFING_FIELD_LIMIT,
+  isVerdict,
+  VERDICT_MARK,
+  VERDICTS,
+  type Problem,
+  type Verdict,
+} from "./ledger/types.js";
 
 export const QUEUE_FILE = "queue.json";
 export const QUEUE_VERSION = 1;
@@ -60,6 +67,7 @@ export interface EnqueueInput {
   branch?: string;
   base_commit?: string;
   tip_commit?: string;
+  existingProblem?: Pick<Problem, "id" | "attempts"> | null;
 }
 
 export interface EnqueueResult {
@@ -336,11 +344,20 @@ export function enqueueAttempt(queue: Queue, input: EnqueueInput): EnqueueResult
     ts = rawTs;
   }
 
-  const warnings = collectFieldLengthWarnings([
-    ["what", what],
-    ...(predicted ? ([["predicted", predicted]] as Array<[string, string]>) : []),
-    ...(observed ? ([["observed", observed]] as Array<[string, string]>) : []),
-  ]);
+  const warnings = [
+    ...collectFieldLengthWarnings([
+      ["what", what],
+      ...(predicted ? ([["predicted", predicted]] as Array<[string, string]>) : []),
+      ...(observed ? ([["observed", observed]] as Array<[string, string]>) : []),
+    ]),
+    ...collectAttemptHygieneWarnings({
+      targetProblem: input.existingProblem,
+      name,
+      what,
+      observed,
+      verdict,
+    }),
+  ];
 
   const worktree = (input.worktree ?? "").trim();
   const branch = (input.branch ?? "").trim();

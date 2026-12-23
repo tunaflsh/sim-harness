@@ -44,6 +44,10 @@ export const SUB_HELP = {
        sim record (<Q#> | --id <Q#>) (--promote | --dismiss | --continue)
                   [--on-pushed revert|rewrite] [--observed "..."] [--verdict V]
                   [--problem-id P# | --name "..."] [--reverted | --no-reverted]
+
+Hygiene: keep one specific root cause per P# and one focused attempt per call;
+never dump unrelated fixes or wave/milestone changelogs into a catch-all P#,
+and record failed or reverted hypotheses as separate --verdict falsified attempts.
 `,
     propose: `Usage: sim propose --goal TEXT [--count N]
                    [--eval-cmd CMD] [--baseline TEXT] [--setup-cmd CMD] [--json]

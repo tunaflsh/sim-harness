@@ -6,9 +6,9 @@ import { readJson, writeJson } from "./core/fs.js";
 import { COMMIT_SHA_RE, normalizeCommitShas } from "./core/git.js";
 import { brief, cleanPaths, isPlainObject, isStrictInt, nowIso, oneLine } from "./core/utils.js";
 import {} from "./git/types.js";
-import { collectFieldLengthWarnings } from "./ledger/ops.js";
+import { collectAttemptHygieneWarnings, collectFieldLengthWarnings } from "./ledger/ops.js";
 import { canonicalId, normalizeName } from "./ledger/store.js";
-import { BRIEFING_FIELD_LIMIT, isVerdict, VERDICT_MARK, VERDICTS } from "./ledger/types.js";
+import { BRIEFING_FIELD_LIMIT, isVerdict, VERDICT_MARK, VERDICTS, } from "./ledger/types.js";
 export const QUEUE_FILE = "queue.json";
 export const QUEUE_VERSION = 1;
 export const PENDING_QUEUE_HEADING = "### Pending Queue";
@@ -264,11 +264,20 @@ export function enqueueAttempt(queue, input) {
         }
         ts = rawTs;
     }
-    const warnings = collectFieldLengthWarnings([
-        ["what", what],
-        ...(predicted ? [["predicted", predicted]] : []),
-        ...(observed ? [["observed", observed]] : []),
-    ]);
+    const warnings = [
+        ...collectFieldLengthWarnings([
+            ["what", what],
+            ...(predicted ? [["predicted", predicted]] : []),
+            ...(observed ? [["observed", observed]] : []),
+        ]),
+        ...collectAttemptHygieneWarnings({
+            targetProblem: input.existingProblem,
+            name,
+            what,
+            observed,
+            verdict,
+        }),
+    ];
     const worktree = (input.worktree ?? "").trim();
     const branch = (input.branch ?? "").trim();
     const baseCommit = (input.base_commit ?? "").trim();

@@ -11,8 +11,8 @@ import {
   type PendingPromoteOverrides,
 } from "../git/types.js";
 import { logAttempt } from "../ledger/ops.js";
-import { loadLedger, resolveId, saveLedger } from "../ledger/store.js";
-import type { LogAttemptInput, LogResult } from "../ledger/types.js";
+import { findByName, getProblem, loadLedger, saveLedger } from "../ledger/store.js";
+import type { LogAttemptInput, LogResult, Problem } from "../ledger/types.js";
 import { loadProposalStore } from "../proposals.js";
 import {
   applyQueueRemap,
@@ -52,12 +52,25 @@ export interface QueueResult {
   summaryLine: string;
 }
 
+function resolveExistingTargetProblem(
+  simRoot: string,
+  pid?: string,
+  name?: string,
+): Problem | undefined {
+  if (pid !== undefined) {
+    const ledger = loadLedger(simRoot);
+    return getProblem(ledger, pid);
+  }
+  if (name !== undefined && name.trim()) {
+    const ledger = loadLedger(simRoot);
+    return findByName(ledger, name) ?? undefined;
+  }
+  return undefined;
+}
+
 export async function executeQueue(options: ExecuteQueueOptions): Promise<QueueResult> {
   return withProjectLock(options.simRoot, () => {
-    if (options.pid !== undefined) {
-      const ledger = loadLedger(options.simRoot);
-      resolveId(ledger, options.pid);
-    }
+    const existingProblem = resolveExistingTargetProblem(options.simRoot, options.pid, options.name);
     if (options.backfill && (options.baseCommit !== undefined || options.tipCommit !== undefined)) {
       throw new SimError("cannot combine 'backfill' with 'base_commit' or 'tip_commit'");
     }
@@ -83,6 +96,7 @@ export async function executeQueue(options: ExecuteQueueOptions): Promise<QueueR
       evidence: options.evidence ?? [],
       commits: resolvedCommits,
       timestamp: options.timestamp,
+      existingProblem,
       ...gitProv,
     });
     const warnings = [...res.warnings];
@@ -214,10 +228,7 @@ export async function executeRecordOneStep(options: ExecuteRecordOneStepOptions)
   return withProjectLock(options.simRoot, () => {
     assertNotInProposalSlot(options.simRoot, options.worktreeRoot);
 
-    if (options.pid !== undefined) {
-      const ledger = loadLedger(options.simRoot);
-      resolveId(ledger, options.pid);
-    }
+    const existingProblem = resolveExistingTargetProblem(options.simRoot, options.pid, options.name);
 
     const queue = loadQueue(options.simRoot);
     const resolvedCommits = resolveQueueCommits(options.worktreeRoot, options.commits);
@@ -242,6 +253,7 @@ export async function executeRecordOneStep(options: ExecuteRecordOneStepOptions)
       evidence: options.evidence ?? [],
       commits: resolvedCommits,
       timestamp: options.timestamp,
+      existingProblem,
       ...gitProv,
     });
     const item = staged.item;
