@@ -677,7 +677,7 @@
     {
       "id": "P17",
       "name": "Anti-mega-problem wave-dumping guardrails",
-      "updated_at": "2026-12-23T10:33:47Z",
+      "updated_at": "2026-12-23T10:34:14Z",
       "attempts": [
         {
           "attempt": 1,
@@ -718,6 +718,26 @@
             "dist/cli/help.js"
           ],
           "timestamp": "2026-12-23T10:31:38Z"
+        },
+        {
+          "attempt": 3,
+          "what": "Option 3: tightened SIM guidance across render.ts, MCP/DSH schemas, and CLI help, and added hard record guardrails (450-char cap, wave/milestone changelog reject, buried-falsified reject on fixed attempts) plus a >=8-attempt soft warning while keeping legacy ledgers backward-compatible.",
+          "observed": "Hard guardrails reached 12/12 on the synthetic benchmark with +16% output tokens and +34% dsh Scenario B cost, but the 450-char hard cap rejects 6/7 recent real sim-harness ledger entries and regex blocks risk false-positive rejections.",
+          "verdict": "falsified",
+          "reverted": true,
+          "files": [
+            "src/ledger/types.ts",
+            "src/ledger/ops.ts",
+            "src/ledger/render.ts",
+            "src/queue.ts",
+            "src/app/queue-promote.ts",
+            "src/mcp/schemas.ts",
+            "src/cli/help.ts",
+            "src/index.ts",
+            "tests/ledger.test.ts",
+            "tests/mcp.test.ts"
+          ],
+          "timestamp": "2026-12-23T10:34:14Z"
         }
       ]
     }
