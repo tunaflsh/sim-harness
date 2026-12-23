@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "next_id": 17,
+  "next_id": 18,
   "problems": [
     {
       "id": "P1",
@@ -671,6 +671,35 @@
             "2206553e8ef65f244959e3e43fd9a61abe1b8071"
           ],
           "timestamp": "2026-12-13T12:05:13Z"
+        }
+      ]
+    },
+    {
+      "id": "P17",
+      "name": "Anti-mega-problem wave-dumping guardrails",
+      "updated_at": "2026-12-23T10:33:47Z",
+      "attempts": [
+        {
+          "attempt": 1,
+          "what": "Option 2: added crisp root-cause scoping and separate-falsified guidance in DEFAULT_QUEUE_RULE, SUMMARY_RULES, MCP/DSH schemas, and CLI record help, plus shared non-blocking soft hygiene warnings across stage and promote for high-attempt P# targets (>=8 existing attempts), wave/milestone changelog prefixes, and buried falsified tries inside fixed/partial attempts.",
+          "observed": "Passed typecheck, 103/103 tests, 0 plugin errors, and 12/12 live agy+dsh runs vs 7/12 baseline, with 4/4 Scenario B runs splitting P4 (falsified+fixed) and P5 (fixed) and 4/4 Scenario C reusing P2. Soft warnings guard against wave dumping without false-positive rejections.",
+          "verdict": "fixed",
+          "files": [
+            "src/ledger/render.ts",
+            "src/mcp/schemas.ts",
+            "src/cli/help.ts",
+            "src/ledger/ops.ts",
+            "src/queue.ts",
+            "src/app/queue-promote.ts",
+            "src/index.ts",
+            "tests/ledger.test.ts",
+            "tests/mcp.test.ts",
+            "tests/cli-e2e.test.ts"
+          ],
+          "commits": [
+            "9888e62351e428858959d74a38eed579a0c97228"
+          ],
+          "timestamp": "2026-12-23T10:33:47Z"
         }
       ]
     }
