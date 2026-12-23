@@ -700,6 +700,24 @@
             "9888e62351e428858959d74a38eed579a0c97228"
           ],
           "timestamp": "2026-12-23T10:33:47Z"
+        },
+        {
+          "attempt": 2,
+          "what": "Implemented Option 1 (guidance-only, zero new runtime warnings or rejections): tightened DEFAULT_QUEUE_RULE, SUMMARY_RULES, record MCP/DSH schema descriptions, and CLI record help to require one specific problem per P#, forbid catch-all wave dumping and cross-problem bundling, require standalone falsified attempts for failed hypotheses, and keep what/observed to 1-2 concise sentences.",
+          "observed": "Guidance-only prose reached 11/12 live agy+dsh runs with a 343-char dsh Scenario C overrun, and dsh Scenario B still split one cache bug across two P# entries with a 'Wave 12:' title, showing prose alone lacks a runtime safety net.",
+          "verdict": "falsified",
+          "reverted": true,
+          "files": [
+            "src/ledger/render.ts",
+            "src/mcp/schemas.ts",
+            "src/cli/help.ts",
+            "tests/ledger.test.ts",
+            "dist/ledger/render.js",
+            "dist/ledger/render.d.ts",
+            "dist/mcp/schemas.js",
+            "dist/cli/help.js"
+          ],
+          "timestamp": "2026-12-23T10:31:38Z"
         }
       ]
     }
