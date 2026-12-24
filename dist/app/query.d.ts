@@ -16,20 +16,20 @@ export interface SummaryResult {
     shownIds: string[];
 }
 export declare function executeSummary(options: ExecuteSummaryOptions): SummaryResult;
-export interface ExecuteMultiSummaryOptions {
-    simRoots: string[];
+export interface ExecuteSummaryForRootsOptions {
+    roots: SimRoots[];
     budget?: number;
     includeQueue?: boolean;
 }
 export interface MultiSummaryWorkspaceResult extends SummaryResult {
-    simRoot: string;
+    roots: SimRoots;
 }
 export interface MultiSummaryResult {
     text: string;
     workspaces: MultiSummaryWorkspaceResult[];
 }
-export declare function executeMultiSummary(options: ExecuteMultiSummaryOptions): MultiSummaryResult;
-export declare function recordExtraSummaryUsage(allRoots: SimRoots[], workspaces: MultiSummaryWorkspaceResult[], channel: UsageChannel, includeQueue: boolean, durationMs: number): void;
+export declare function executeSummaryForRoots(options: ExecuteSummaryForRootsOptions): MultiSummaryResult;
+export declare function recordExtraSummaryUsage(workspaces: MultiSummaryWorkspaceResult[], channel: UsageChannel, includeQueue: boolean, durationMs: number): void;
 export interface ExecuteFindOptions {
     simRoot: string;
     ids?: string[];

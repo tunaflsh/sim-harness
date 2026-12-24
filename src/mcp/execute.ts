@@ -11,8 +11,7 @@ import {
 import {
   executeCheckTools,
   executeFind,
-  executeMultiSummary,
-  executeSummary,
+  executeSummaryForRoots,
   recordExtraSummaryUsage,
 } from "../app/query.js";
 import {
@@ -240,43 +239,29 @@ export async function executeSimTool(
       }
 
       case "summary": {
-        const roots = requireProjectRoots(cwd);
-        usageRoots = roots;
         const includeQueue = optBool(rawArgs, "include_queue") ?? false;
         const extraCwds = optStringArray(rawArgs, "extra_cwds", "extra_cwds must be a list of directory paths") ?? [];
         usageMeta.include_queue = includeQueue;
 
+        const roots = requireProjectRoots(cwd);
         const allRoots: SimRoots[] = [roots];
-        const seenSimRoots = new Set<string>([roots.simRoot]);
         for (const extra of extraCwds) {
           if (!extra.trim()) continue;
-          const extraRoots = requireProjectRoots(path.resolve(cwd, extra));
-          if (!seenSimRoots.has(extraRoots.simRoot)) {
-            seenSimRoots.add(extraRoots.simRoot);
-            allRoots.push(extraRoots);
-          }
+          const extraPath = path.resolve(cwd, extra);
+          resolvedCwd = extraPath;
+          allRoots.push(requireProjectRoots(extraPath));
         }
+        resolvedCwd = cwd;
+        usageRoots = roots;
 
-        if (allRoots.length === 1) {
-          const res = executeSummary({ simRoot: roots.simRoot, includeQueue });
-          usageMeta.mode = res.mode;
-          usageMeta.chars = res.chars;
-          usageMeta.budget = res.budget;
-          usageMeta.shown_ids = res.shownIds;
-          return emitSuccess("summary", roots, { text: res.text.trimEnd() });
-        }
-
-        const multi = executeMultiSummary({
-          simRoots: allRoots.map((r) => r.simRoot),
-          includeQueue,
-        });
-        const primary = multi.workspaces[0];
+        const res = executeSummaryForRoots({ roots: allRoots, includeQueue });
+        const primary = res.workspaces[0];
         usageMeta.mode = primary.mode;
         usageMeta.chars = primary.chars;
         usageMeta.budget = primary.budget;
         usageMeta.shown_ids = primary.shownIds;
-        recordExtraSummaryUsage(allRoots, multi.workspaces, channel, includeQueue, Date.now() - startMs);
-        return emitSuccess("summary", roots, { text: multi.text.trimEnd() });
+        recordExtraSummaryUsage(res.workspaces, channel, includeQueue, Date.now() - startMs);
+        return emitSuccess("summary", roots, { text: res.text.trimEnd() });
       }
 
       case "record": {

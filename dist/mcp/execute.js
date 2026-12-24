@@ -2,7 +2,7 @@ import * as path from "node:path";
 import { executeInit } from "../app/init.js";
 import { executeArchive, executeConsolidate } from "../app/ledger-ops.js";
 import { executeProposePrepare, executeProposeStatus, executeSelect, } from "../app/propose.js";
-import { executeCheckTools, executeFind, executeMultiSummary, executeSummary, recordExtraSummaryUsage, } from "../app/query.js";
+import { executeCheckTools, executeFind, executeSummaryForRoots, recordExtraSummaryUsage, } from "../app/query.js";
 import { executeDismissSkill, executePromoteAccept, executePromoteContinue, executePromoteDismiss, executePromoteSkills, executeQueue, executeRecordOneStep, } from "../app/queue-promote.js";
 import { CONFIG_FILE, resolveSimRoots, SIM_DIR, TOOL_GATE_MODES, VCS_MODES, VERSION, } from "../config.js";
 import { SimError } from "../core/errors.js";
@@ -151,41 +151,28 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 return emitSuccess("init", usageRoots, { text: lines.join("\n") });
             }
             case "summary": {
-                const roots = requireProjectRoots(cwd);
-                usageRoots = roots;
                 const includeQueue = optBool(rawArgs, "include_queue") ?? false;
                 const extraCwds = optStringArray(rawArgs, "extra_cwds", "extra_cwds must be a list of directory paths") ?? [];
                 usageMeta.include_queue = includeQueue;
+                const roots = requireProjectRoots(cwd);
                 const allRoots = [roots];
-                const seenSimRoots = new Set([roots.simRoot]);
                 for (const extra of extraCwds) {
                     if (!extra.trim())
                         continue;
-                    const extraRoots = requireProjectRoots(path.resolve(cwd, extra));
-                    if (!seenSimRoots.has(extraRoots.simRoot)) {
-                        seenSimRoots.add(extraRoots.simRoot);
-                        allRoots.push(extraRoots);
-                    }
+                    const extraPath = path.resolve(cwd, extra);
+                    resolvedCwd = extraPath;
+                    allRoots.push(requireProjectRoots(extraPath));
                 }
-                if (allRoots.length === 1) {
-                    const res = executeSummary({ simRoot: roots.simRoot, includeQueue });
-                    usageMeta.mode = res.mode;
-                    usageMeta.chars = res.chars;
-                    usageMeta.budget = res.budget;
-                    usageMeta.shown_ids = res.shownIds;
-                    return emitSuccess("summary", roots, { text: res.text.trimEnd() });
-                }
-                const multi = executeMultiSummary({
-                    simRoots: allRoots.map((r) => r.simRoot),
-                    includeQueue,
-                });
-                const primary = multi.workspaces[0];
+                resolvedCwd = cwd;
+                usageRoots = roots;
+                const res = executeSummaryForRoots({ roots: allRoots, includeQueue });
+                const primary = res.workspaces[0];
                 usageMeta.mode = primary.mode;
                 usageMeta.chars = primary.chars;
                 usageMeta.budget = primary.budget;
                 usageMeta.shown_ids = primary.shownIds;
-                recordExtraSummaryUsage(allRoots, multi.workspaces, channel, includeQueue, Date.now() - startMs);
-                return emitSuccess("summary", roots, { text: multi.text.trimEnd() });
+                recordExtraSummaryUsage(res.workspaces, channel, includeQueue, Date.now() - startMs);
+                return emitSuccess("summary", roots, { text: res.text.trimEnd() });
             }
             case "record": {
                 const roots = requireProjectRoots(cwd);

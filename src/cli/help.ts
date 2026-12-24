@@ -66,7 +66,7 @@ and record failed or reverted hypotheses as separate --verdict falsified attempt
   consolidate: `Usage: sim consolidate (<P#> [P# ...] | --sources <P#>...) --name "..."
 `,
   summary: `Usage: sim summary [--extra-cwds DIR...] [--budget N] [--include-queue]
-  --extra-cwds DIR...         Additional SIM workspaces to include in one briefing (prints shared rules once)
+  --extra-cwds DIR...         Additional SIM workspaces to include in one briefing (prints shared rules once; budget applies per workspace)
   --include-queue             Coordinator option: include pending Q# queue entries
 `,
   find: `Usage: sim find ([query...] | --query TEXT) [--verdict V]... [--include-archived] [--json]

@@ -10,6 +10,7 @@ import {
   inject,
   mcpServerPath,
   name as pluginName,
+  readUsageEvents,
   skillsRoot,
   VERSION,
   type DshSkillProvider,
@@ -399,6 +400,18 @@ test("Cordis/DSH apply() registers SkillProvider (3 skills) and 9 native sim_* t
   const fallbackInitOut = await byName.get("sim_init")!.execute({}, {});
   assert.ok(fallbackInitOut.includes("Initialized sim-harness"), fallbackInitOut);
   assert.ok(fs.existsSync(path.join(fallbackDir, ".sim", "ledger.json")));
+
+  // Exercise DSH sim_summary multi-workspace extra_cwds schema, concurrency safety, and dual-repo telemetry
+  const dshSummary = byName.get("sim_summary")!;
+  assert.ok("extra_cwds" in ((dshSummary.parameters.properties as Record<string, unknown>) ?? {}));
+  assert.equal(dshSummary.isConcurrencySafe({ extra_cwds: [fallbackDir] }), true);
+  const dshMultiOut = await dshSummary.execute({ extra_cwds: [fallbackDir] }, { agent: { session: fakeSession } });
+  assert.equal(dshMultiOut.split("How to use these entries:").length - 1, 1);
+  assert.ok(dshMultiOut.includes("DSH tool bug"));
+  assert.ok(dshMultiOut.includes(`## Workspace: ${path.basename(fallbackDir)}`));
+  const fallbackSummaryEvents = readUsageEvents(fallbackDir).events.filter((e) => e.tool === "summary");
+  assert.equal(fallbackSummaryEvents.length, 1);
+  assert.equal(fallbackSummaryEvents[0].channel, "dsh");
 
   apply(undefined); // safe no-op
 });

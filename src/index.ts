@@ -121,6 +121,7 @@ export {
   renderExpanded,
   renderFind,
   renderIndex,
+  renderSharedSummaryHeader,
   renderShow,
   renderStaticPointer,
   renderSummary,

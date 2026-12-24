@@ -509,11 +509,17 @@ test("CLI rejects unknown flags and strips unrecognized extra keys from .sim/con
   assert.equal("extra_unknown_key" in loaded, false);
   assertOk(runCliSync(p, ["summary"]));
 
-  const agentsBeforeRules = fs.readFileSync(path.join(p, "AGENTS.md"));
-  // Re-running `sim init` rewrites config.json without extra unknown keys and supports --tools-ignore, --queue-rule, and --tool-rule without touching AGENTS.md
+  const agentsPath = path.join(p, "AGENTS.md");
+  const fixedTime = new Date(Date.now() - 60_000);
+  fs.utimesSync(agentsPath, fixedTime, fixedTime);
+  const agentsBeforeRules = fs.readFileSync(agentsPath);
+  const agentsStatBefore = fs.statSync(agentsPath);
+  // Re-running `sim init` rewrites config.json without extra unknown keys and supports --tools-ignore, --queue-rule, --tool-rule, and --tools-dir without touching AGENTS.md
   const ruleInit = assertOk(
     runCliSync(p, [
       "init",
+      "--tools-dir",
+      "scripts",
       "--tools-ignore",
       "common_*",
       "--tools-ignore",
@@ -525,7 +531,9 @@ test("CLI rejects unknown flags and strips unrecognized extra keys from .sim/con
     ]),
   );
   assert.ok(ruleInit.stdout.includes("sync: AGENTS.md (unchanged)"));
-  assert.deepEqual(fs.readFileSync(path.join(p, "AGENTS.md")), agentsBeforeRules);
+  assert.deepEqual(fs.readFileSync(agentsPath), agentsBeforeRules);
+  assert.equal(fs.statSync(agentsPath).mtimeMs, agentsStatBefore.mtimeMs);
+  assert.equal(fs.statSync(agentsPath).ino, agentsStatBefore.ino);
   const rewritten = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as Record<string, unknown>;
   assert.equal("extra_unknown_key" in rewritten, false);
   assert.deepEqual(rewritten.tools_ignore, ["common_*", "*.tmp"]);
@@ -821,4 +829,61 @@ test("multi-workspace summary (extra_cwds) prints shared rules once across CLI a
   assert.equal(usageA.length, 2);
   assert.equal(usageB.length, 2);
   assert.deepEqual(usageB.map((e) => e.channel), ["cli", "mcp"]);
+
+  // Symlinked duplicate workspace dedup + singular --extra-cwd alias + blank entry ignored
+  const linkA = path.join(path.dirname(repoA), `${path.basename(repoA)}-link`);
+  fs.symlinkSync(repoA, linkA);
+  t.after(() => fs.rmSync(linkA, { force: true }));
+  const dedupSymlink = assertOk(
+    runCliSync(null, ["summary", "--cwd", repoA, "--extra-cwd", linkA, "--extra-cwd", ""]),
+  ).stdout;
+  assert.equal(dedupSymlink.includes("## Workspace:"), false, "symlinked duplicate should collapse to single-repo mode");
+
+  // Pending Q# entries hidden by default across both workspaces and shown with include_queue: true
+  assertOk(runCliSync(repoB, ["record", "--name", "Repo B pending item", "--what", "Staged worker try"]));
+  const hideQ = await executeSimTool("summary", { cwd: repoA, extra_cwds: [repoB] });
+  assert.equal(Boolean(hideQ.isError), false, hideQ.text);
+  assert.equal(hideQ.text.includes("Repo B pending item"), false);
+  const showQ = await executeSimTool("summary", { cwd: repoA, extra_cwds: [repoB], include_queue: true });
+  assert.equal(Boolean(showQ.isError), false, showQ.text);
+  assert.ok(showQ.text.includes("### Pending Queue"));
+  assert.ok(showQ.text.includes("Repo B pending item"));
+
+  // Per-workspace budget overflow: repoA expanded, repoB overflows to 1-line index; per-repo usage records exact mode
+  assertOk(runCliSync(repoB, ["init", "--summary-budget-chars", "10"]));
+  const mixedBudget = await executeSimTool("summary", { cwd: repoA, extra_cwds: [repoB] });
+  assert.equal(Boolean(mixedBudget.isError), false, mixedBudget.text);
+  assert.ok(mixedBudget.text.includes("### Recorded Problems"));
+  assert.ok(mixedBudget.text.includes("### Problem Index"));
+  const lastUsageA = readUsageEvents(repoA).events.filter((e) => e.tool === "summary").at(-1);
+  const lastUsageB = readUsageEvents(repoB).events.filter((e) => e.tool === "summary").at(-1);
+  assert.equal(lastUsageA?.mode, "expanded");
+  assert.equal(lastUsageB?.mode, "index");
+
+  // Uninitialized and version-mismatched extra_cwds name the failing workspace and do not log ok=false into primary
+  const primaryCountBeforeErr = readUsageEvents(repoA).events.length;
+  const uninitDir = makeTempDir("sim-multi-uninit-");
+  t.after(() => rmDir(uninitDir));
+  const errUninit = await executeSimTool("summary", { cwd: repoA, extra_cwds: [uninitDir] });
+  assert.equal(errUninit.isError, true);
+  assert.ok(errUninit.text.includes(uninitDir));
+
+  const cfgBPath = path.join(repoB, ".sim", "config.json");
+  const origCfgB = fs.readFileSync(cfgBPath, "utf8");
+  fs.writeFileSync(cfgBPath, JSON.stringify({ ...JSON.parse(origCfgB), harness_version: "2.0.0" }, null, 2) + "\n");
+  const errOld = await executeSimTool("summary", { cwd: repoA, extra_cwds: [repoB] });
+  assert.equal(errOld.isError, true);
+  assert.ok(errOld.text.includes(repoB), `expected failing workspace path in error: ${errOld.text}`);
+
+  fs.writeFileSync(cfgBPath, JSON.stringify({ ...JSON.parse(origCfgB), harness_version: "99.0.0" }, null, 2) + "\n");
+  const errNew = await executeSimTool("summary", { cwd: repoA, extra_cwds: [repoB] });
+  assert.equal(errNew.isError, true);
+  assert.ok(errNew.text.includes(repoB), `expected failing workspace path in error: ${errNew.text}`);
+  fs.writeFileSync(cfgBPath, origCfgB, "utf8");
+
+  assert.equal(
+    readUsageEvents(repoA).events.length,
+    primaryCountBeforeErr,
+    "failing extra_cwds must not log ok=false against healthy primary workspace",
+  );
 });

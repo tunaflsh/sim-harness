@@ -114,7 +114,7 @@ export function assertHarnessVersionCurrent(
   }
   if (cmp > 0) {
     throw new SimError(
-      `This repository uses sim-harness v${repoVer}, which is newer than the installed sim-harness v${current}. ` +
+      `This repository (${simRoot}) uses sim-harness v${repoVer}, which is newer than the installed sim-harness v${current}. ` +
         `Upgrade your sim-harness plugin and CLI to v${repoVer} or newer before running SIM tools here.`,
     );
   }
@@ -124,7 +124,7 @@ export function assertHarnessVersionCurrent(
       : readMigrationNotes(repoVer, current);
   const fromLabel = config.harness_version ? `v${repoVer}` : `v${repoVer} (pre-2.0.0 config)`;
   throw new SimError(
-    `sim-harness updated from ${fromLabel} to v${current} — repository migration required before running SIM tools.\n` +
+    `sim-harness updated from ${fromLabel} to v${current} — repository migration required for ${simRoot} before running SIM tools.\n` +
       `Solo agents and top-level coordinators: review the release notes below, run \`init\` (\`sim init\`) in the primary worktree to update .sim/config.json and synced instruction files, and apply any repo-specific migration steps.\n` +
       `Subagents and workers: stop and report this upgrade requirement to the coordinator.\n\n` +
       (notes || `See CHANGELOG.md for changes between v${repoVer} and v${current}.`),

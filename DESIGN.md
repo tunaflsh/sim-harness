@@ -119,7 +119,7 @@ Under the hood, `init` / `sim init` accepts flat configuration options (also edi
    - `tools_ignore`: optional filename glob patterns in `tools_dir` to skip during tool checks (`--tools-ignore GLOB` repeatable on CLI).
 2. **Summary budget:**
    - `summary_budget_chars`: char budget (default `16000`, ~4k tokens) before `summary` switches from full entries to a 1-line index of all visible problems.
-3. **VCS, sync targets & instruction rules:**
+3. **VCS, sync targets & briefing policies:**
    - `vcs_mode`: `"tracked"` (commit `.sim/`, default) or `"local"` (adds `.sim/` to `.git/info/exclude`, leaving `.gitignore` untouched).
    - `sync_targets`: relative instruction file paths (`["AGENTS.md"]` default; also e.g. `"CLAUDE.md"`, `"GEMINI.md"`), each updated via fenced `<!-- SIM:START --> ... <!-- SIM:END -->` blocks.
    - `queue_rule`: optional custom recording policy rendered in `summary` (`--queue-rule TEXT` on CLI; empty string resets to default; changing it does not rewrite instruction files).
@@ -200,8 +200,8 @@ Empty arrays (`files`, `evidence`, `commits`) and default booleans (`archived: f
 - **Deterministic ordering:** Visible problems are sorted by `updated_at` descending, then `P#` ID descending.
 - **Header brackets:** Each problem line shows `[verdict counts]` (plus `archived` in `find`), e.g.:
   `- **P1** [2 falsified, 1 fixed]: Connection pool deadlocks under concurrent reconnects`
-- **All-full or all-1-line index:**
-  - If rendering all visible problems in full fits within `budget` (`options.budget ?? cfg.summary_budget_chars ?? 16000`), `summary` renders every visible problem in full.
+- **All-full or all-1-line index (per workspace):**
+  - If rendering all visible problems in full fits within `budget` (`options.budget ?? cfg.summary_budget_chars ?? 16000`), `summary` renders every visible problem in full. In multi-workspace mode (`extra_cwds`), the budget applies independently to each workspace.
   - If it exceeds `budget`, `summary` renders every visible problem as a 1-line index entry (`-> sim find --id P#`) preceded by a brief note explaining that full output exceeded the budget and suggesting `find` with `id` (which accepts multiple IDs in one call: `sim find --id P1,P3` or `id: "P1,P3"`) or searching with `query` / `verdicts`.
 - **Appendix D.2 briefing instructions & repo policies:** `summary` includes 5 concise numbered rules (`How to use these entries:`) modeled on Appendix D.2 of arXiv:2611.18856 plus the repo's `Recording policy` (`queue_rule`) and `Tooling policy` (`tool_rule`). Passing `extra_cwds` (`sim summary --extra-cwds DIR...`) prints the shared rules once followed by a `## Workspace:` section for each deduplicated SIM workspace.
 - **Coordinator-only pending queue visibility:** Default `summary` hides `.sim/queue.json` so workers never see unaccepted entries. Passing `include_queue: true` (`sim summary --include-queue`) appends `### Pending Queue` in both full and 1-line index modes, and `find` (`id: "Q1"`) inspects full queued item details.
@@ -211,7 +211,7 @@ Empty arrays (`files`, `evidence`, `commits`) and default booleans (`archived: f
 
 Editing always-on instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) or hot-reloaded skill frontmatter mid-session invalidates the LLM input prompt cache for the rest of the session. In addition, coding-agent harnesses commonly truncate individual instruction files beyond **24 KB (24,000 bytes)** and truncate or demote aggregate always-on instruction files beyond **~20,000 tokens** to file path pointers.
 
-1. **Static synced instruction blocks (top-of-file insertion):** Synced blocks are prepended at the top of instruction files (immediately after leading YAML frontmatter when present) so oversized files do not drop SIM instructions under 24 KB truncation, and existing blocks are updated in place only when config changes so instruction files stay byte-identical across ledger and tool updates.
+1. **Static synced instruction blocks (top-of-file insertion):** Synced blocks are prepended at the top of instruction files (immediately after leading YAML frontmatter when present) so oversized files do not drop SIM instructions under 24 KB truncation, and existing blocks change only when `skills_dir` or `sync_targets` changes—so instruction files stay byte-identical across ledger, `queue_rule`, `tool_rule`, `tools_dir`, and tool updates.
 2. **Instruction-file size warnings:** `init` warns whenever any sync target exceeds 24,000 bytes (UTF-8 byte length) or deduplicated instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, plus configured `sync_targets`) exceed ~20,000 tokens (estimated at 4 UTF-8 bytes/token; symlinked files like `CLAUDE.md -> AGENTS.md` are counted once).
 3. **Direct solo skill edits vs. worker scratchpad drafts:** Solo agents and top-level coordinators edit `<skills_dir>/<name>/SKILL.md` directly without redundant draft round-trips, while subagents and workers write draft skill docs to `.sim/skill-drafts/<name>.md` to avoid concurrent edit collisions and mid-iteration cache churn. Coordinators validate and accept or dismiss worker drafts into `<skills_dir>/<name>/SKILL.md` via `check_tools` (`promote: true` / `dismiss: true`, or `sim check-tools --promote` / `--dismiss --skill <name>`).
 
