@@ -6,8 +6,8 @@ export declare const CLI_FALLBACK_LINE = "Use SIM tools, or the `sim` CLI if MCP
 export declare const SUMMARY_TITLE = "## SIM Memory Briefing";
 export declare const EXPANDED_HEADING = "### Recorded Problems";
 export declare const INDEX_HEADING = "### Problem Index";
-export declare const PULL_RULE = "1. Call `summary` at task start and after compaction.";
-export declare const DEFAULT_QUEUE_RULE = "Record problems with non-obvious root causes and recurring regressions via `record`: keep one specific root cause per `P#`, never dump unrelated fixes or wave/milestone changelogs into a catch-all `P#` or bundle them in one call, and log failed or reverted hypotheses as separate `verdict: \"falsified\"` attempts. Skip routine fixes, features, and refactors.";
+export declare const PULL_RULE = "1. Call `summary` at task start and after compaction to load SIM rules, tooling conventions, and experiment memory (pass `extra_cwds` when working across multiple SIM repos).";
+export declare const DEFAULT_QUEUE_RULE = "Record non-obvious root causes and recurring regressions via `record`; skip routine fixes, features, and refactors.";
 export declare function defaultToolRule(toolsDir?: string, skillsDir?: string): string;
 export declare const DEFAULT_TOOL_RULE: string;
 export declare const SUMMARY_RULES: string[];
@@ -30,6 +30,7 @@ export interface RenderedSummary {
  * visible problems as 1-line index entries with a brief note.
  */
 export declare function renderSummaryDetailed(ledger: Ledger, cfg: SimConfig, options?: SummaryOptions): RenderedSummary;
+export declare function renderSharedSummaryHeader(): string;
 /**
  * Agent-first pulled briefing of non-archived evaluated problems.
  */

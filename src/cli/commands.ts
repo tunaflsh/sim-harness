@@ -8,7 +8,13 @@ import {
   executeSelect,
   type SelectFalsifiedEntry,
 } from "../app/propose.js";
-import { executeCheckTools, executeFind, executeSummary } from "../app/query.js";
+import {
+  executeCheckTools,
+  executeFind,
+  executeMultiSummary,
+  executeSummary,
+  recordExtraSummaryUsage,
+} from "../app/query.js";
 import {
   executeDismissSkill,
   executePromoteAccept,
@@ -342,6 +348,8 @@ async function cmdSummary(
   const parsed = parseSubArgs(args, {
     booleans: new Set(["include-queue"]),
     strings: new Set(["budget"]),
+    multi: new Set(["extra-cwds"]),
+    aliases: { "--extra-cwd": "--extra-cwds" },
   });
   if (parsed.help) {
     usage.skip = true;
@@ -362,16 +370,44 @@ async function cmdSummary(
   const includeQueue = Boolean(parsed.flags["include-queue"]);
   usage.meta.include_queue = includeQueue;
 
-  const res = executeSummary({
-    simRoot: roots.simRoot,
+  const rawExtras = (parsed.flags["extra-cwds"] as string[] | undefined) ?? [];
+  const allRoots: SimRoots[] = [roots];
+  const seenSimRoots = new Set<string>([roots.simRoot]);
+  for (const extra of rawExtras) {
+    if (!extra.trim()) continue;
+    const extraRoots = projectRoots(extra, io.cwd);
+    if (!seenSimRoots.has(extraRoots.simRoot)) {
+      seenSimRoots.add(extraRoots.simRoot);
+      allRoots.push(extraRoots);
+    }
+  }
+
+  if (allRoots.length === 1) {
+    const res = executeSummary({
+      simRoot: roots.simRoot,
+      budget,
+      includeQueue,
+    });
+    usage.meta.mode = res.mode;
+    usage.meta.chars = res.chars;
+    usage.meta.budget = res.budget;
+    usage.meta.shown_ids = res.shownIds;
+    io.stdout(res.text);
+    return 0;
+  }
+
+  const multi = executeMultiSummary({
+    simRoots: allRoots.map((r) => r.simRoot),
     budget,
     includeQueue,
   });
-  usage.meta.mode = res.mode;
-  usage.meta.chars = res.chars;
-  usage.meta.budget = res.budget;
-  usage.meta.shown_ids = res.shownIds;
-  io.stdout(res.text);
+  const primary = multi.workspaces[0];
+  usage.meta.mode = primary.mode;
+  usage.meta.chars = primary.chars;
+  usage.meta.budget = primary.budget;
+  usage.meta.shown_ids = primary.shownIds;
+  recordExtraSummaryUsage(allRoots, multi.workspaces, "cli", includeQueue, 0);
+  io.stdout(multi.text);
   return 0;
 }
 

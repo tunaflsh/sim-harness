@@ -60,6 +60,8 @@ export interface ConsolidateInput {
 export interface SummaryOptions {
     budget?: number;
     pendingLines?: string[];
+    includeSharedRules?: boolean;
+    workspaceHeading?: string;
 }
 export interface FindOptions {
     verdicts?: string[];

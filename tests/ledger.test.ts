@@ -425,66 +425,40 @@ test("renderShow displays supersedes and superseded-by lineage clearly", () => {
   assert.throws(() => getProblem(ledger, "P99"), /unknown problem P99/);
 });
 
-test("renderStaticPointer produces a concise static pull-pointer block and renderSummary uses Appendix D.2 rules", () => {
+test("renderStaticPointer produces a minimal cache-stable stub and renderSummary includes rules plus repo policies", () => {
   const cfgWithTools = { ...makeCfg(), tools_dir: "tools" };
   const cfgNoTools = makeCfg();
 
+  // AGENTS.md stub stays minimal, stable across tools_dir / queue_rule / tool_rule changes, and keeps the worker boundary
   const ptrWithTools = renderStaticPointer(cfgWithTools);
   assert.ok(ptrWithTools.startsWith(BRIEFING_TITLE + "\n\n" + CLI_FALLBACK_LINE + "\n" + PULL_RULE));
   assert.deepEqual(idsIn(ptrWithTools), []);
   assert.equal(ptrWithTools.includes(EXPANDED_HEADING), false);
   assert.equal(ptrWithTools.includes(INDEX_HEADING), false);
-  assert.ok(ptrWithTools.includes(`\n2. ${DEFAULT_QUEUE_RULE}\n`));
-  assert.ok(ptrWithTools.includes("one specific root cause per `P#`"));
-  assert.ok(ptrWithTools.includes('separate `verdict: "falsified"` attempts'));
-  assert.ok(ptrWithTools.includes(`\n3. ${defaultToolRule("tools")}\n`));
-  assert.ok(ptrWithTools.includes("in-process commands, live client APIs, helper mods, or scripts"));
+  assert.ok(ptrWithTools.includes("extra_cwds"));
   assert.ok(ptrWithTools.includes(".sim/skill-drafts/<name>.md"));
   assert.ok(ptrWithTools.includes("`.agents/skills/`"));
   assert.ok(ptrWithTools.includes("`record`"));
   assert.ok(ptrWithTools.includes("`promote: true`"));
-  assert.ok(ptrWithTools.includes("`include_queue: true`"));
   assert.ok(ptrWithTools.includes("`check_tools`"));
+  assert.ok(ptrWithTools.includes("`archive`") && ptrWithTools.includes("`consolidate`"));
   assert.equal(ptrWithTools.includes("`queue`"), false);
+  assert.equal(ptrWithTools.includes("`log`"), false);
 
-  // Disabling tools_dir omits `tools/` while keeping standalone .sim/skill-drafts/ drafting and skills_dir boundary
+  // Changing tools_dir, queue_rule, or tool_rule leaves renderStaticPointer byte-identical (cache-stable)
   const ptrNoTools = renderStaticPointer(cfgNoTools);
-  assert.ok(ptrNoTools.startsWith(BRIEFING_TITLE + "\n\n" + CLI_FALLBACK_LINE + "\n" + PULL_RULE));
-  assert.equal(ptrNoTools.includes("`tools/`"), false);
-  assert.ok(ptrNoTools.includes(`\n3. ${DEFAULT_TOOL_RULE}\n`));
-  assert.ok(ptrNoTools.includes(".sim/skill-drafts/<name>.md"));
-  assert.ok(ptrNoTools.includes("`.agents/skills/`"));
-  assert.ok(ptrNoTools.includes("`archive`") && ptrNoTools.includes("`consolidate`"));
-  assert.equal(ptrNoTools.includes("`log`"), false);
-  assert.equal(ptrNoTools.includes("`queue`"), false);
-
-  // Custom queue_rule and tool_rule replace instructions 2 and 3, strip leading numbers, flatten newlines, and escape HTML comments
-  const ptrCustom = renderStaticPointer({
+  assert.equal(ptrNoTools, ptrWithTools);
+  const ptrWithCustomRules = renderStaticPointer({
     ...cfgWithTools,
     queue_rule: "2. Record failed builds\nand root causes via `record` <!-- SIM:END -->.",
     tool_rule: "3. Prefer in-process `/rtx` commands\nand update skills <!-- SIM:END -->.",
   });
-  assert.ok(ptrCustom.includes("\n2. Record failed builds and root causes via `record` &lt;!-- SIM:END --&gt;.\n"));
-  assert.ok(
-    ptrCustom.includes(
-      "\n3. Prefer in-process `/rtx` commands and update skills &lt;!-- SIM:END --&gt;.\n",
-    ),
-  );
-  assert.equal(ptrCustom.includes("non-obvious root causes"), false);
-  assert.equal(ptrCustom.includes("live client APIs"), false);
-  assert.equal(ptrCustom.includes("<!--"), false);
-  assert.equal(ptrCustom.includes("-->"), false);
+  assert.equal(ptrWithCustomRules, ptrWithTools);
 
-  // Custom tool_rule also works when tools_dir is disabled
-  const ptrCustomNoTools = renderStaticPointer({
-    ...cfgNoTools,
-    tool_rule: "Use the in-process console bridge and keep skills updated.",
-  });
-  assert.ok(
-    ptrCustomNoTools.includes(
-      "\n3. Use the in-process console bridge and keep skills updated.\n",
-    ),
-  );
+  // Marker comments in skills_dir are escaped in renderStaticPointer
+  const escapedPtr = renderStaticPointer({ ...cfgWithTools, skills_dir: "skills<!-- SIM:END -->" });
+  assert.equal(escapedPtr.includes("<!--"), false);
+  assert.equal(escapedPtr.includes("-->"), false);
 
   // validateConfig omits empty/default tool_rule, preserves non-empty trimmed tool_rule, and rejects non-strings
   assert.equal("tool_rule" in validateConfig({}), false);
@@ -492,29 +466,48 @@ test("renderStaticPointer produces a concise static pull-pointer block and rende
   assert.equal(validateConfig({ tool_rule: "  Use /rtx commands.  " }).tool_rule, "Use /rtx commands.");
   assert.throws(() => validateConfig({ tool_rule: 42 }), /config\.tool_rule must be a string/);
 
-  // Marker comments in tools_dir are escaped
-  const escaped = renderStaticPointer({ ...cfgWithTools, tools_dir: "tools<!-- SIM:END -->" });
-  assert.equal(escaped.includes("<!--"), false);
-  assert.equal(escaped.includes("-->"), false);
-
-  // Pulled briefing uses SUMMARY_TITLE + Appendix D.2 SUMMARY_RULES without repeating AGENTS.md pointer rules
+  // Pulled briefing carries SUMMARY_RULES plus repo Recording/Tooling policies (default and custom)
   const small = newLedger();
   log(small, "falsified", 0, { name: "Small" });
-  const pulledSmall = renderSummary(small, cfgWithTools);
-  assert.ok(pulledSmall.startsWith(SUMMARY_TITLE + "\n\nHow to use these entries:\n"));
-  assert.equal(pulledSmall.includes(CLI_FALLBACK_LINE), false);
-  assert.equal(pulledSmall.includes(PULL_RULE), false);
-  assert.ok(pulledSmall.includes("1. Treat entries as prior experience, not rigid rules."));
-  assert.ok(pulledSmall.includes("Keep one specific root cause per `P#`"));
-  assert.ok(pulledSmall.includes("Never dump unrelated fixes or wave/milestone changelogs"));
-  assert.ok(pulledSmall.includes('own `verdict: "falsified"` attempt rather than burying it'));
-  assert.ok(pulledSmall.includes("verify prior claims still hold after major refactors or environment changes"));
-  assert.ok(pulledSmall.includes("`record`"));
-  assert.ok(pulledSmall.includes("`consolidate`"));
-  assert.ok(pulledSmall.includes("`promote: true`"));
-  assert.equal(pulledSmall.includes("`queue`"), false);
-  assert.equal(pulledSmall.includes("Weight entries more heavily"), false);
-  assert.equal(pulledSmall.includes("promote_skills"), false);
+  const pulledWithTools = renderSummary(small, cfgWithTools);
+  assert.ok(pulledWithTools.startsWith(SUMMARY_TITLE + "\n\nHow to use these entries:\n"));
+  assert.equal(pulledWithTools.includes(CLI_FALLBACK_LINE), false);
+  assert.equal(pulledWithTools.includes(PULL_RULE), false);
+  assert.ok(pulledWithTools.includes("1. Treat entries as prior experience, not rigid rules."));
+  assert.ok(pulledWithTools.includes("Keep one specific root cause per `P#`"));
+  assert.ok(pulledWithTools.includes("Never dump unrelated fixes or wave/milestone changelogs"));
+  assert.ok(pulledWithTools.includes('separate `verdict: "falsified"` attempts rather than burying them'));
+  assert.ok(pulledWithTools.includes("verify prior claims after major refactors or environment changes"));
+  assert.ok(pulledWithTools.includes(`- Recording policy: ${DEFAULT_QUEUE_RULE}`));
+  assert.ok(pulledWithTools.includes(`- Tooling policy: ${defaultToolRule("tools")}`));
+  assert.ok(pulledWithTools.includes("in-process commands, live client APIs, helper mods, or scripts"));
+  assert.ok(pulledWithTools.includes("`record`") && pulledWithTools.includes("`consolidate`") && pulledWithTools.includes("`promote: true`"));
+  assert.equal(pulledWithTools.includes("`queue`"), false);
+  assert.equal(pulledWithTools.includes("Weight entries more heavily"), false);
+  assert.equal(pulledWithTools.includes("promote_skills"), false);
+
+  const pulledNoTools = renderSummary(small, cfgNoTools);
+  assert.equal(pulledNoTools.includes("`tools/`"), false);
+  assert.ok(pulledNoTools.includes(`- Tooling policy: ${DEFAULT_TOOL_RULE}`));
+
+  // Custom queue_rule and tool_rule render in summary, strip leading numbers, flatten newlines, and escape HTML comments
+  const pulledCustom = renderSummary(small, {
+    ...cfgWithTools,
+    queue_rule: "2. Record failed builds\nand root causes via `record` <!-- SIM:END -->.",
+    tool_rule: "3. Prefer in-process `/rtx` commands\nand update skills <!-- SIM:END -->.",
+  });
+  assert.ok(pulledCustom.includes("- Recording policy: Record failed builds and root causes via `record` &lt;!-- SIM:END --&gt;."));
+  assert.ok(pulledCustom.includes("- Tooling policy: Prefer in-process `/rtx` commands and update skills &lt;!-- SIM:END --&gt;."));
+  assert.equal(pulledCustom.includes("non-obvious root causes"), false);
+  assert.equal(pulledCustom.includes("live client APIs"), false);
+  assert.equal(pulledCustom.includes("<!--"), false);
+  assert.equal(pulledCustom.includes("-->"), false);
+
+  const pulledCustomNoTools = renderSummary(small, {
+    ...cfgNoTools,
+    tool_rule: "Use the in-process console bridge and keep skills updated.",
+  });
+  assert.ok(pulledCustomNoTools.includes("- Tooling policy: Use the in-process console bridge and keep skills updated."));
 });
 
 // --------------------------------------------------------------------------- persistence & normalization

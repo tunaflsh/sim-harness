@@ -1,14 +1,17 @@
-import { loadConfig, type SimConfig } from "../config.js";
+import * as path from "node:path";
+
+import { loadConfig, type SimConfig, type SimRoots } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { readCommitMetadata } from "../core/git.js";
 import { find } from "../ledger/ops.js";
-import { renderFind, renderShow, renderSummaryDetailed } from "../ledger/render.js";
+import { renderFind, renderSharedSummaryHeader, renderShow, renderSummaryDetailed } from "../ledger/render.js";
 import { getProblem, loadLedger } from "../ledger/store.js";
 import type { Problem } from "../ledger/types.js";
 import { getQueueItem, isQueueId, loadQueue, renderQueueShow, renderQueueSummary, type QueueItem } from "../queue.js";
 import { checkTools, formatToolReport } from "../tool-gate/drafts.js";
 import type { ToolReport, ToolReportDict } from "../tool-gate/types.js";
-import type { SummaryRenderMode } from "../usage/types.js";
+import { buildUsageEvent, recordUsageEvent } from "../usage/store.js";
+import type { SummaryRenderMode, UsageChannel } from "../usage/types.js";
 
 export interface ExecuteSummaryOptions {
   simRoot: string;
@@ -32,6 +35,97 @@ export function executeSummary(options: ExecuteSummaryOptions): SummaryResult {
     budget: options.budget,
     pendingLines,
   });
+}
+
+export interface ExecuteMultiSummaryOptions {
+  simRoots: string[];
+  budget?: number;
+  includeQueue?: boolean;
+}
+
+export interface MultiSummaryWorkspaceResult extends SummaryResult {
+  simRoot: string;
+}
+
+export interface MultiSummaryResult {
+  text: string;
+  workspaces: MultiSummaryWorkspaceResult[];
+}
+
+export function executeMultiSummary(options: ExecuteMultiSummaryOptions): MultiSummaryResult {
+  const uniqueRoots: string[] = [];
+  const seen = new Set<string>();
+  for (const r of options.simRoots) {
+    if (!seen.has(r)) {
+      seen.add(r);
+      uniqueRoots.push(r);
+    }
+  }
+  if (uniqueRoots.length === 0) {
+    throw new SimError("at least one SIM workspace root is required");
+  }
+  if (uniqueRoots.length === 1) {
+    const single = executeSummary({
+      simRoot: uniqueRoots[0],
+      budget: options.budget,
+      includeQueue: options.includeQueue,
+    });
+    return {
+      text: single.text,
+      workspaces: [{ simRoot: uniqueRoots[0], ...single }],
+    };
+  }
+
+  const sections: string[] = [renderSharedSummaryHeader().trimEnd()];
+  const workspaces: MultiSummaryWorkspaceResult[] = [];
+  for (const simRoot of uniqueRoots) {
+    const cfg = loadConfig(simRoot);
+    const ledger = loadLedger(simRoot);
+    const pendingLines = options.includeQueue ? renderQueueSummary(loadQueue(simRoot)) : [];
+    const label = `${path.basename(simRoot) || simRoot} (\`${simRoot}\`)`;
+    const res = renderSummaryDetailed(ledger, cfg, {
+      budget: options.budget,
+      pendingLines,
+      includeSharedRules: false,
+      workspaceHeading: label,
+    });
+    workspaces.push({ simRoot, ...res });
+    sections.push(res.text.trimEnd());
+  }
+  return {
+    text: sections.join("\n\n") + "\n",
+    workspaces,
+  };
+}
+
+export function recordExtraSummaryUsage(
+  allRoots: SimRoots[],
+  workspaces: MultiSummaryWorkspaceResult[],
+  channel: UsageChannel,
+  includeQueue: boolean,
+  durationMs: number,
+): void {
+  for (let i = 1; i < workspaces.length; i += 1) {
+    const ws = workspaces[i];
+    const extraRoot = allRoots[i];
+    recordUsageEvent(
+      extraRoot.simRoot,
+      buildUsageEvent({
+        tool: "summary",
+        channel,
+        ok: true,
+        durationMs,
+        linkedWorktree: extraRoot.worktreeRoot !== extraRoot.simRoot,
+        meta: {
+          include_queue: includeQueue,
+          mode: ws.mode,
+          chars: ws.chars,
+          budget: ws.budget,
+          shown_ids: ws.shownIds,
+        },
+      }),
+    );
+  }
 }
 
 export interface ExecuteFindOptions {

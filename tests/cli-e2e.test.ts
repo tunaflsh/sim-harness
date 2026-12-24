@@ -5,7 +5,8 @@ import { test } from "node:test";
 
 import { runCli } from "../src/cli.js";
 import { loadConfig } from "../src/config.js";
-import { SIM_TOOL_DEFINITIONS } from "../src/mcp.js";
+import { executeSimTool, SIM_TOOL_DEFINITIONS } from "../src/mcp.js";
+import { readUsageEvents } from "../src/usage/store.js";
 import { blockOf, FIXTURE_PROSE, proseOutsideBlock, queueArgs, recordAttempt, summaryOf } from "./cli-helpers.js";
 import {
   assertOk,
@@ -30,7 +31,7 @@ test("AGENTS.md stays byte-identical with zero mtime change across all writes an
 
   const agentsPath = path.join(p, "AGENTS.md");
   const initialBlk = blockOf(p);
-  assert.ok(initialBlk.includes("1. Call `summary` at task start and after compaction."));
+  assert.ok(initialBlk.includes("1. Call `summary` at task start and after compaction"));
   assert.equal(initialBlk.includes("### Recorded Problems"), false);
 
   // Backdate mtime so any rewrite would deterministically advance mtimeMs.
@@ -167,7 +168,7 @@ test("full CLI E2E workflow: init -> queue/promote (--no-reverted) -> overflow -
   const agentsAfterInit = fs.readFileSync(path.join(p, "AGENTS.md"), "utf8");
   assert.ok(agentsAfterInit.startsWith("<!-- SIM:START -->"));
   assert.ok(agentsAfterInit.endsWith(FIXTURE_PROSE));
-  assert.ok(blockOf(p).includes("1. Call `summary` at task start and after compaction."));
+  assert.ok(blockOf(p).includes("1. Call `summary` at task start and after compaction"));
   assert.ok(summaryOf(p).includes("None yet."));
 
   // queue + promote falsified attempt: reverted defaults to true without passing --reverted
@@ -392,7 +393,7 @@ test("sim summary pulls all problems while AGENTS.md stays static, and oversized
     recordAttempt(p, { name: `Tracked problem ${i}`, i, what: `Approach ${i} ` + "detail ".repeat(20) });
   }
   const b = blockOf(p);
-  assert.ok(b.includes("1. Call `summary` at task start and after compaction.") && !/- \*\*P\d+\*\*/.test(b));
+  assert.ok(b.includes("1. Call `summary` at task start and after compaction") && !/- \*\*P\d+\*\*/.test(b));
 
   const summary = summaryOf(p);
   const ids = Array.from(summary.matchAll(/^- \*\*(P\d+)\*\*/gm), (m) => m[1]);
@@ -508,8 +509,9 @@ test("CLI rejects unknown flags and strips unrecognized extra keys from .sim/con
   assert.equal("extra_unknown_key" in loaded, false);
   assertOk(runCliSync(p, ["summary"]));
 
-  // Re-running `sim init` rewrites config.json without extra unknown keys and supports --tools-ignore, --queue-rule, and --tool-rule
-  assertOk(
+  const agentsBeforeRules = fs.readFileSync(path.join(p, "AGENTS.md"));
+  // Re-running `sim init` rewrites config.json without extra unknown keys and supports --tools-ignore, --queue-rule, and --tool-rule without touching AGENTS.md
+  const ruleInit = assertOk(
     runCliSync(p, [
       "init",
       "--tools-ignore",
@@ -517,23 +519,26 @@ test("CLI rejects unknown flags and strips unrecognized extra keys from .sim/con
       "--tools-ignore",
       "*.tmp",
       "--queue-rule",
-      "Queue failed tests and root causes via `queue` (`sim queue`).",
+      "Record failed tests and root causes via `record` (`sim record`).",
       "--tool-rule",
       "Use in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md`.",
     ]),
   );
+  assert.ok(ruleInit.stdout.includes("sync: AGENTS.md (unchanged)"));
+  assert.deepEqual(fs.readFileSync(path.join(p, "AGENTS.md")), agentsBeforeRules);
   const rewritten = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as Record<string, unknown>;
   assert.equal("extra_unknown_key" in rewritten, false);
   assert.deepEqual(rewritten.tools_ignore, ["common_*", "*.tmp"]);
-  assert.equal(rewritten.queue_rule, "Queue failed tests and root causes via `queue` (`sim queue`).");
+  assert.equal(rewritten.queue_rule, "Record failed tests and root causes via `record` (`sim record`).");
   assert.equal(
     rewritten.tool_rule,
     "Use in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md`.",
   );
-  assert.ok(blockOf(p).includes("2. Queue failed tests and root causes via `queue` (`sim queue`)."));
+  const sumCustom = summaryOf(p);
+  assert.ok(sumCustom.includes("- Recording policy: Record failed tests and root causes via `record` (`sim record`)."));
   assert.ok(
-    blockOf(p).includes(
-      "3. Use in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md`.",
+    sumCustom.includes(
+      "- Tooling policy: Use in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md`.",
     ),
   );
 
@@ -547,7 +552,7 @@ test("CLI rejects unknown flags and strips unrecognized extra keys from .sim/con
   assertOk(runCliSync(p, ["init", "--tool-rule", ""]));
   const reset = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as Record<string, unknown>;
   assert.equal("tool_rule" in reset, false);
-  assert.ok(blockOf(p).includes("in-process commands, live client APIs, helper mods, or scripts"));
+  assert.ok(summaryOf(p).includes("in-process commands, live client APIs, helper mods, or scripts"));
 });
 
 test("CLI init emits a non-fatal warning for undocumented tools and no warning when clean", (t) => {
@@ -756,4 +761,64 @@ test("CLI sim record emits non-blocking hygiene warnings on stderr for bad input
   assert.match(promoteWarn.stderr, /sim: warning: P1 already has 8 attempts/);
   assert.match(promoteWarn.stderr, /sim: warning: 'what' starts with a wave\/milestone changelog prefix/);
   assert.match(promoteWarn.stderr, /sim: warning: 'fixed' attempt mentions a reverted or failed earlier try/);
+});
+
+test("multi-workspace summary (extra_cwds) prints shared rules once across CLI and MCP, deduplicates roots, and logs usage per repo", async (t) => {
+  const repoA = makeTempDir("sim-multi-a-");
+  const repoB = makeTempDir("sim-multi-b-");
+  t.after(() => {
+    rmDir(repoA);
+    rmDir(repoB);
+  });
+  copyToyProject(repoA);
+  copyToyProject(repoB);
+
+  assertOk(
+    runCliSync(repoA, [
+      "init",
+      "--queue-rule",
+      "Repo A Java mod recording policy.",
+      "--tool-rule",
+      "Repo A live client tooling policy.",
+    ]),
+  );
+  assertOk(
+    runCliSync(repoB, [
+      "init",
+      "--queue-rule",
+      "Repo B Vulkan runtime recording policy.",
+      "--tool-rule",
+      "Repo B C++ shader tooling policy.",
+    ]),
+  );
+
+  recordAttempt(repoA, { name: "Repo A shader hook mismatch", i: 1 });
+  recordAttempt(repoB, { name: "Repo B Vulkan barrier hazard", i: 2 });
+
+  // CLI multi-workspace summary prints shared rules once, both workspace headings/policies/problems, and deduplicates repeated dirs
+  const cliMulti = assertOk(
+    runCliSync(null, ["summary", "--cwd", repoA, "--extra-cwds", repoA, repoB]),
+  ).stdout;
+  assert.equal(cliMulti.split("How to use these entries:").length - 1, 1);
+  assert.ok(cliMulti.includes(`## Workspace: ${path.basename(repoA)}`));
+  assert.ok(cliMulti.includes(`## Workspace: ${path.basename(repoB)}`));
+  assert.ok(cliMulti.includes("- Recording policy: Repo A Java mod recording policy."));
+  assert.ok(cliMulti.includes("- Tooling policy: Repo A live client tooling policy."));
+  assert.ok(cliMulti.includes("- Recording policy: Repo B Vulkan runtime recording policy."));
+  assert.ok(cliMulti.includes("- Tooling policy: Repo B C++ shader tooling policy."));
+  assert.ok(cliMulti.includes("Repo A shader hook mismatch"));
+  assert.ok(cliMulti.includes("Repo B Vulkan barrier hazard"));
+
+  // MCP multi-workspace summary produces the same single-rules multi-workspace output and records usage in both repos
+  const mcpMulti = await executeSimTool("summary", { cwd: repoA, extra_cwds: [repoB, path.join(repoA, "src")] });
+  assert.equal(Boolean(mcpMulti.isError), false, mcpMulti.text);
+  assert.equal(mcpMulti.text.split("How to use these entries:").length - 1, 1);
+  assert.ok(mcpMulti.text.includes("Repo A shader hook mismatch"));
+  assert.ok(mcpMulti.text.includes("Repo B Vulkan barrier hazard"));
+
+  const usageA = readUsageEvents(repoA).events.filter((e) => e.tool === "summary");
+  const usageB = readUsageEvents(repoB).events.filter((e) => e.tool === "summary");
+  assert.equal(usageA.length, 2);
+  assert.equal(usageB.length, 2);
+  assert.deepEqual(usageB.map((e) => e.channel), ["cli", "mcp"]);
 });

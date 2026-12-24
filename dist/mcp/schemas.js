@@ -23,13 +23,18 @@ const CWD_PROP = {
 export const SIM_TOOL_DEFINITIONS = [
     {
         name: "summary",
-        description: "Print the SIM briefing of accepted problems (full when within budget, 1-line index when over). " +
-            "Call at task start and after compaction; pass include_queue=true only as a coordinator reviewing pending Q# entries.",
+        description: "Print the SIM briefing of rules, repo recording/tooling policies, and accepted problems (full when within budget, 1-line index when over). " +
+            "Call at task start and after compaction; pass extra_cwds for multi-repo sessions to avoid repeating shared rules, and include_queue=true only as a coordinator reviewing pending Q# entries.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
             properties: {
                 cwd: CWD_PROP,
+                extra_cwds: {
+                    type: "array",
+                    items: { type: "string" },
+                    description: "Additional SIM workspace directories to include in one briefing (prints shared rules once followed by each workspace's policies and problems).",
+                },
                 include_queue: {
                     type: "boolean",
                     description: "Coordinator only: append pending Q# entries.",
@@ -337,11 +342,11 @@ export const SIM_TOOL_DEFINITIONS = [
                 },
                 queue_rule: {
                     type: "string",
-                    description: 'Custom text for SIM instruction 2; "" restores the default.',
+                    description: 'Custom recording policy rendered in summary; "" restores the default.',
                 },
                 tool_rule: {
                     type: "string",
-                    description: 'Custom text for SIM instruction 3; "" restores the default.',
+                    description: 'Custom tooling policy rendered in summary; "" restores the default.',
                 },
                 install_git_hook: {
                     type: "boolean",

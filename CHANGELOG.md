@@ -2,6 +2,14 @@
 
 All notable changes to `sim-harness` are documented here. Entries follow [Semantic Versioning](https://semver.org/) and are injected automatically when a repository's `.sim/config.json` `harness_version` diverges from the installed `sim-harness` version.
 
+## [3.2.0] - 2026-12-24
+
+### Added
+- **Multi-workspace `summary` (`extra_cwds` / `--extra-cwds`):** `summary` now accepts optional `extra_cwds` on MCP/DSH and `--extra-cwds DIR...` (`--extra-cwd` alias) on CLI to combine multiple SIM workspaces into one briefing, printing shared rules once followed by a labeled `## Workspace:` section with each repo's own policies, problem list/index, and per-repo usage telemetry.
+
+### Changed
+- **Minimal cache-stable `AGENTS.md` pointer & single-source-of-truth rules in `summary`:** Folded per-repo `queue_rule` (`Recording policy`), `tool_rule` (`Tooling policy`), and solo/coordinator recording mechanics into `summary` and trimmed the synced `<!-- SIM:START -->` block in `AGENTS.md` down to a minimal 2-line stub (~70% smaller: `summary` pull + worker safety boundary). Reconfiguring `queue_rule`, `tool_rule`, or `tools_dir` via `init` now updates `.sim/config.json` without rewriting `AGENTS.md` or invalidating LLM prompt caches. Run `init` (`sim init`) on existing repos to adopt the slimmer `AGENTS.md` block.
+
 ## [3.1.0] - 2026-12-24
 
 ### Added

@@ -1,11 +1,13 @@
+import * as path from "node:path";
 import { loadConfig } from "../config.js";
 import { SimError } from "../core/errors.js";
 import { readCommitMetadata } from "../core/git.js";
 import { find } from "../ledger/ops.js";
-import { renderFind, renderShow, renderSummaryDetailed } from "../ledger/render.js";
+import { renderFind, renderSharedSummaryHeader, renderShow, renderSummaryDetailed } from "../ledger/render.js";
 import { getProblem, loadLedger } from "../ledger/store.js";
 import { getQueueItem, isQueueId, loadQueue, renderQueueShow, renderQueueSummary } from "../queue.js";
 import { checkTools, formatToolReport } from "../tool-gate/drafts.js";
+import { buildUsageEvent, recordUsageEvent } from "../usage/store.js";
 export function executeSummary(options) {
     const cfg = loadConfig(options.simRoot);
     const ledger = loadLedger(options.simRoot);
@@ -14,6 +16,70 @@ export function executeSummary(options) {
         budget: options.budget,
         pendingLines,
     });
+}
+export function executeMultiSummary(options) {
+    const uniqueRoots = [];
+    const seen = new Set();
+    for (const r of options.simRoots) {
+        if (!seen.has(r)) {
+            seen.add(r);
+            uniqueRoots.push(r);
+        }
+    }
+    if (uniqueRoots.length === 0) {
+        throw new SimError("at least one SIM workspace root is required");
+    }
+    if (uniqueRoots.length === 1) {
+        const single = executeSummary({
+            simRoot: uniqueRoots[0],
+            budget: options.budget,
+            includeQueue: options.includeQueue,
+        });
+        return {
+            text: single.text,
+            workspaces: [{ simRoot: uniqueRoots[0], ...single }],
+        };
+    }
+    const sections = [renderSharedSummaryHeader().trimEnd()];
+    const workspaces = [];
+    for (const simRoot of uniqueRoots) {
+        const cfg = loadConfig(simRoot);
+        const ledger = loadLedger(simRoot);
+        const pendingLines = options.includeQueue ? renderQueueSummary(loadQueue(simRoot)) : [];
+        const label = `${path.basename(simRoot) || simRoot} (\`${simRoot}\`)`;
+        const res = renderSummaryDetailed(ledger, cfg, {
+            budget: options.budget,
+            pendingLines,
+            includeSharedRules: false,
+            workspaceHeading: label,
+        });
+        workspaces.push({ simRoot, ...res });
+        sections.push(res.text.trimEnd());
+    }
+    return {
+        text: sections.join("\n\n") + "\n",
+        workspaces,
+    };
+}
+export function recordExtraSummaryUsage(allRoots, workspaces, channel, includeQueue, durationMs) {
+    for (let i = 1; i < workspaces.length; i += 1) {
+        const ws = workspaces[i];
+        const extraRoot = allRoots[i];
+        recordUsageEvent(extraRoot.simRoot, buildUsageEvent({
+            tool: "summary",
+            channel,
+            ok: true,
+            durationMs,
+            linkedWorktree: extraRoot.worktreeRoot !== extraRoot.simRoot,
+            meta: {
+                include_queue: includeQueue,
+                mode: ws.mode,
+                chars: ws.chars,
+                budget: ws.budget,
+                shown_ids: ws.shownIds,
+            },
+        }));
+    }
 }
 export function executeFind(options) {
     const ledger = loadLedger(options.simRoot);

@@ -56,10 +56,14 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
     "Prefer in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md`.",
   );
   const agentsText1 = fs.readFileSync(path.join(project, "AGENTS.md"), "utf8");
-  assert.ok(agentsText1.includes("2. Queue failed builds and regressions via `queue`."));
+  assert.ok(agentsText1.includes("`docs/skills/`"));
+  assert.equal(agentsText1.includes("Queue failed builds and regressions"), false);
+  const sum1 = await executeSimTool("summary", { cwd: project });
+  assert.equal(Boolean(sum1.isError), false, sum1.text);
+  assert.ok(sum1.text.includes("- Recording policy: Queue failed builds and regressions via `queue`."));
   assert.ok(
-    agentsText1.includes(
-      "3. Prefer in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md`.",
+    sum1.text.includes(
+      "- Tooling policy: Prefer in-process `/rtx` commands and draft skills in `.sim/skill-drafts/<name>.md`.",
     ),
   );
 
@@ -95,11 +99,10 @@ test("MCP init flat options cover all keys and strict key validation rejects unk
   assert.equal(cfg2.vcs_mode, "local");
   assert.equal(cfg2.queue_rule, "");
   assert.equal("tool_rule" in cfg2, false);
-  assert.ok(
-    fs
-      .readFileSync(path.join(project, "AGENTS.md"), "utf8")
-      .includes("in-process commands, live client APIs, helper mods, or scripts"),
-  );
+  const sumReset = await executeSimTool("summary", { cwd: project });
+  assert.equal(Boolean(sumReset.isError), false, sumReset.text);
+  assert.ok(sumReset.text.includes("in-process commands, live client APIs, helper mods, or scripts"));
+  assert.ok(merged.text.includes("sync:   AGENTS.md (unchanged)"));
 
   // Removed params like project_name, force, and propose_dir are rejected cleanly on MCP init
   const badProjectName = await executeSimTool("init", { cwd: project, project_name: "legacy" });

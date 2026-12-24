@@ -1,8 +1,8 @@
-import { type SimConfig } from "../config.js";
+import { type SimConfig, type SimRoots } from "../config.js";
 import type { Problem } from "../ledger/types.js";
 import { type QueueItem } from "../queue.js";
 import type { ToolReport, ToolReportDict } from "../tool-gate/types.js";
-import type { SummaryRenderMode } from "../usage/types.js";
+import type { SummaryRenderMode, UsageChannel } from "../usage/types.js";
 export interface ExecuteSummaryOptions {
     simRoot: string;
     budget?: number;
@@ -16,6 +16,20 @@ export interface SummaryResult {
     shownIds: string[];
 }
 export declare function executeSummary(options: ExecuteSummaryOptions): SummaryResult;
+export interface ExecuteMultiSummaryOptions {
+    simRoots: string[];
+    budget?: number;
+    includeQueue?: boolean;
+}
+export interface MultiSummaryWorkspaceResult extends SummaryResult {
+    simRoot: string;
+}
+export interface MultiSummaryResult {
+    text: string;
+    workspaces: MultiSummaryWorkspaceResult[];
+}
+export declare function executeMultiSummary(options: ExecuteMultiSummaryOptions): MultiSummaryResult;
+export declare function recordExtraSummaryUsage(allRoots: SimRoots[], workspaces: MultiSummaryWorkspaceResult[], channel: UsageChannel, includeQueue: boolean, durationMs: number): void;
 export interface ExecuteFindOptions {
     simRoot: string;
     ids?: string[];

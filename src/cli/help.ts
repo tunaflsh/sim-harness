@@ -31,8 +31,8 @@ export const SUB_HELP: Record<string, string> = {
   --summary-budget-chars N    Char budget before switching to 1-line index (default: 16000)
   --vcs-mode MODE             tracked (default) | local (.git/info/exclude)
   --sync-target PATH          Repeatable; relative instruction file path (default: AGENTS.md)
-  --queue-rule TEXT           Replace SIM instruction 2; pass '' to reset to default
-  --tool-rule TEXT            Replace SIM instruction 3; pass '' to reset to default
+  --queue-rule TEXT           Custom recording policy rendered in summary; '' resets to default
+  --tool-rule TEXT            Custom tooling policy rendered in summary; '' resets to default
   --install-git-hook          Idempotently insert staged pre-commit hook (chains POSIX shell hooks)
   -i, --interactive           Interactive setup prompts (requires a TTY)
   --force                     Reset config to defaults plus passed flags; keeps ledger
@@ -65,7 +65,8 @@ and record failed or reverted hypotheses as separate --verdict falsified attempt
 `,
   consolidate: `Usage: sim consolidate (<P#> [P# ...] | --sources <P#>...) --name "..."
 `,
-  summary: `Usage: sim summary [--budget N] [--include-queue]
+  summary: `Usage: sim summary [--extra-cwds DIR...] [--budget N] [--include-queue]
+  --extra-cwds DIR...         Additional SIM workspaces to include in one briefing (prints shared rules once)
   --include-queue             Coordinator option: include pending Q# queue entries
 `,
   find: `Usage: sim find ([query...] | --query TEXT) [--verdict V]... [--include-archived] [--json]

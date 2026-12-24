@@ -21,9 +21,10 @@ export const SUMMARY_TITLE = "## SIM Memory Briefing";
 export const EXPANDED_HEADING = "### Recorded Problems";
 export const INDEX_HEADING = "### Problem Index";
 
-export const PULL_RULE = "1. Call `summary` at task start and after compaction.";
+export const PULL_RULE =
+  "1. Call `summary` at task start and after compaction to load SIM rules, tooling conventions, and experiment memory (pass `extra_cwds` when working across multiple SIM repos).";
 export const DEFAULT_QUEUE_RULE =
-  'Record problems with non-obvious root causes and recurring regressions via `record`: keep one specific root cause per `P#`, never dump unrelated fixes or wave/milestone changelogs into a catch-all `P#` or bundle them in one call, and log failed or reverted hypotheses as separate `verdict: "falsified"` attempts. Skip routine fixes, features, and refactors.';
+  "Record non-obvious root causes and recurring regressions via `record`; skip routine fixes, features, and refactors.";
 
 export function defaultToolRule(toolsDir = "", skillsDir = ".agents/skills"): string {
   const scope = toolsDir ? `existing skills and \`${brief(toolsDir, 200)}/\`` : "existing skills";
@@ -38,13 +39,11 @@ export const DEFAULT_TOOL_RULE = defaultToolRule("");
 
 export const SUMMARY_RULES = [
   "How to use these entries:",
-  "1. Treat entries as prior experience, not rigid rules.",
-  "2. Expanded entries already show each attempt's `what`, `observed`, inline commit SHAs like `[@abc1234]`, and `evidence`. Jump straight to `git show <sha>` when an inline SHA is shown, or call `find` by ID for relevant entries to inspect `files`, `predicted`, and live commit metadata with changed files, and verify prior claims still hold after major refactors or environment changes.",
-  "3. Keep one specific root cause per `P#`: reuse an existing `id: \"P#\"` on `record` only when the current failure shares that exact root cause, and open a new `P#` via `name` for each distinct root cause. Never dump unrelated fixes or wave/milestone changelogs into a broad catch-all `P#`, and never bundle unrelated fixes into one `record` call.",
-  "4. Record each failed or reverted hypothesis as its own `verdict: \"falsified\"` attempt rather than burying it inside a later `fixed` attempt; revisit a `falsified` approach only when new evidence, code changes, or context justify it.",
-  "5. Revise, replace, or override a `fixed` solution when new evidence warrants it, and record the new outcome against the same `P#`.",
-  "6. Use `consolidate` only for a verified shared root cause or drifted framing, not broad categories; use `archive` only when a problem is obsolete, not merely because it is `fixed`.",
-  "7. Recording modes on `record`: commit code fixes first unless using `backfill: true`, and pass `commits` on backfills; normal non-reverted promotes auto-record landed commit SHAs. Solo agents and top-level coordinators use 1-step `record` with `promote: true`, `id: \"P#\"` or `name`, `what`, `observed`, and `verdict`—this writes and auto-commits `.sim/ledger.json` in tracked mode so do not run a follow-up `summary` or manual ledger commit. Subagents, workers, and internal coordinators call `record` without `promote` to stage `Q#` safely, letting the top-level coordinator review via `summary` with `include_queue: true` and finalize `Q#` with `record` (`promote: true` or `dismiss: true`).",
+  "1. Treat entries as prior experience, not rigid rules. Use `git show <sha>` for `[@abc1234]` commits or `find` by ID for full details; verify prior claims after major refactors or environment changes.",
+  "2. Keep one specific root cause per `P#`: reuse `id: \"P#\"` on `record` when the failure matches that specific problem or root cause, else open a new `P#` via `name`. Never dump unrelated fixes or wave/milestone changelogs into a catch-all `P#` or bundle them in one call.",
+  "3. Log failed or reverted hypotheses as separate `verdict: \"falsified\"` attempts rather than burying them in `fixed`; revisit `falsified` or revise `fixed` on the same `P#` when new evidence warrants it.",
+  "4. Use `consolidate` only for a verified shared root cause or drifted framing, and `archive` only for obsolete entries (not merely `fixed`).",
+  "5. Recording modes: commit fixes first unless `backfill: true` (pass `commits` on backfills). Solo/coordinators use 1-step `record` with `promote: true`, `id`/`name`, `what`, `observed`, and `verdict` (auto-commits `.sim/ledger.json`—no extra `summary` or ledger commit), review queues via `summary` (`include_queue: true`), and finalize drafts via `check_tools` (`promote: true`/`dismiss: true`). Workers omit `promote` to stage `Q#` and draft skills in `.sim/skill-drafts/<name>.md`.",
 ];
 
 export function verdictCounts(problem: Problem): string {
@@ -118,29 +117,32 @@ export function renderIndex(problem: Problem): string {
   return `- **${problem.id}** [${headerBracket(problem)}]: ${brief(problem.name, BRIEFING_FIELD_LIMIT)}${supersedesSuffix(problem)} -> \`sim find --id ${problem.id}\``;
 }
 
-function formatQueueRule(cfg: SimConfig): string {
-  const custom = oneLine(cfg.queue_rule ?? "")
-    .replace(/^2\.\s+/, "")
-    .replace(/<!--/g, "&lt;!--")
-    .replace(/-->/g, "--&gt;");
-  return `2. ${custom || DEFAULT_QUEUE_RULE}`;
+function escapeMarkers(text: string): string {
+  return text.replace(/<!--/g, "&lt;!--").replace(/-->/g, "--&gt;");
 }
 
-function formatToolRule(cfg: SimConfig): string {
-  const custom = oneLine(cfg.tool_rule ?? "")
-    .replace(/^3\.\s+/, "")
-    .replace(/<!--/g, "&lt;!--")
-    .replace(/-->/g, "--&gt;");
-  return `3. ${custom || defaultToolRule(cfg.tools_dir, cfg.skills_dir)}`;
+function formatQueueRuleText(cfg: SimConfig): string {
+  const custom = escapeMarkers(oneLine(cfg.queue_rule ?? "").replace(/^2\.\s+/, ""));
+  return custom || DEFAULT_QUEUE_RULE;
+}
+
+function formatToolRuleText(cfg: SimConfig): string {
+  const custom = escapeMarkers(oneLine(cfg.tool_rule ?? "").replace(/^3\.\s+/, ""));
+  return custom || defaultToolRule(cfg.tools_dir, cfg.skills_dir);
+}
+
+function renderRepoPolicies(cfg: SimConfig): string[] {
+  return [
+    `- Recording policy: ${formatQueueRuleText(cfg)}`,
+    `- Tooling policy: ${formatToolRuleText(cfg)}`,
+  ];
 }
 
 function buildPointerRules(cfg: SimConfig): string[] {
   const sd = brief(cfg.skills_dir || ".agents/skills", 200);
   return [
     PULL_RULE,
-    formatQueueRule(cfg),
-    formatToolRule(cfg),
-    `4. Role boundaries: Subagents, workers, and internal coordinators must never edit \`${sd}/\`, pass \`promote: true\` or \`dismiss: true\` on \`record\` or \`check_tools\`, or run \`archive\` or \`consolidate\`; stage attempts via \`record\` without \`promote\` and draft skills in \`.sim/skill-drafts/<name>.md\`. Solo agents and top-level coordinators commit code first unless \`backfill: true\`, call \`record\` once with \`promote: true\`, \`id: "P#"\` or \`name\`, \`what\`, \`observed\`, and \`verdict\` to auto-commit \`.sim/ledger.json\` in tracked mode with no extra \`summary\` or manual ledger commit, review worker queues via \`summary\` with \`include_queue: true\`, and accept or dismiss worker skill drafts via \`check_tools\` with \`promote: true\` or \`dismiss: true\`.`,
+    `2. Subagents, workers, and internal coordinators: never edit \`${sd}/\` directly, pass \`promote: true\` or \`dismiss: true\` on \`record\` or \`check_tools\`, or run \`archive\` or \`consolidate\`; stage attempts via \`record\` without \`promote\` and draft skills in \`.sim/skill-drafts/<name>.md\`.`,
   ];
 }
 
@@ -188,7 +190,15 @@ export function renderSummaryDetailed(
   });
 
   const shownIds = visible.map((p) => p.id);
-  const header = [SUMMARY_TITLE, "", ...SUMMARY_RULES, ""];
+  const includeSharedRules = options.includeSharedRules !== false;
+  const header: string[] = [];
+  if (includeSharedRules) {
+    header.push(SUMMARY_TITLE, "", ...SUMMARY_RULES, "");
+  }
+  if (options.workspaceHeading) {
+    header.push(`## Workspace: ${escapeMarkers(oneLine(options.workspaceHeading))}`);
+  }
+  header.push(...renderRepoPolicies(cfg), "");
 
   const pendingSuffix =
     options.pendingLines && options.pendingLines.length > 0 ? ["", ...options.pendingLines] : [];
@@ -220,6 +230,10 @@ export function renderSummaryDetailed(
   ];
   const indexText = indexLines.join("\n") + "\n";
   return { text: indexText, mode: "index", chars: indexText.length, budget, shownIds };
+}
+
+export function renderSharedSummaryHeader(): string {
+  return [SUMMARY_TITLE, "", ...SUMMARY_RULES].join("\n") + "\n";
 }
 
 /**

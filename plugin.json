@@ -2,7 +2,7 @@
   "name": "sim-harness",
   "displayName": "SIM Harness",
   "description": "Portable SIM ledger of problems, fixes, and outcomes plus a tool-to-skill check across coding-agent harnesses.",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "suggestedPrompts": [
     "/sim — inspect this project and onboard it to SIM",
     "/sim-propose — explore parallel approaches in isolated worktrees and promote the winner",
