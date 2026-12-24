@@ -56,8 +56,9 @@ and record failed or reverted hypotheses as separate --verdict falsified attempt
   --count N                   Worktree count (2-16, default 3)
 `,
     select: `Usage: sim select [--batch-id B#] --winner <Q#> --verdict V --observed "..."
-                  [--falsified <Q#>:<observed>]... [--json]
-       sim select [--batch-id B#] --dismiss-all [--falsified <Q#>:<observed>]... [--json]
+                  [--problem-id P# | --name "..."] [--falsified <Q#>:<observed>]... [--json]
+       sim select [--batch-id B#] --dismiss-all
+                  [--falsified <Q#>:<observed>... [--problem-id P# | --name "..."]] [--json]
 `,
     archive: `Usage: sim archive (<P#> | --id <P#>) [--unarchive | --archived=false]
 `,

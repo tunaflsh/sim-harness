@@ -13,9 +13,11 @@ import {
   proposeProjectDirName,
   resolveProposeParentDir,
 } from "../src/git/propose.js";
+import { loadLedger } from "../src/ledger/store.js";
 import { executeSimTool } from "../src/mcp.js";
 import { loadProposalStore, proposalsPath, type ProposalBatch } from "../src/proposals.js";
 import { TRANSIENT_EXCLUDE_LINES } from "../src/sync/vcs.js";
+import { readUsageEvents } from "../src/usage/store.js";
 import {
   assertOk,
   copyToyProject,
@@ -900,4 +902,383 @@ test("select carries over winning linked-worktree .sim/skill-drafts/ while keepi
   assert.match(promoted.text, /Promoted \.sim\/skill-drafts\/probe\.md -> \.agents\/skills\/probe\/SKILL\.md/);
   assert.equal(fs.readFileSync(path.join(repo, ".agents", "skills", "probe", "SKILL.md"), "utf8"), winnerDraft);
   assert.equal(fs.existsSync(path.join(repo, ".sim", "skill-drafts", "probe.md")), false);
+});
+
+test("select unifies winner and falsified candidates onto one shared P# even with distinct worker names, and supports problem_id/name overrides", async (t) => {
+  if (!gitAvailable()) {
+    t.skip("git not installed");
+    return;
+  }
+  isolateProposeEnv(t);
+  const repo = setupInitializedGitRepo();
+  t.after(() => rmDir(repo));
+
+  // Helper to commit a change in a slot and stage Q#
+  async function commitAndStage(
+    worktree: string,
+    file: string,
+    content: string,
+    recordArgs: Record<string, unknown>,
+  ): Promise<void> {
+    fs.writeFileSync(path.join(worktree, file), content, "utf8");
+    git(worktree, ["add", file]);
+    git(worktree, ["commit", "--no-gpg-sign", "-m", `feat: ${file}`]);
+    const res = await executeSimTool("record", { cwd: worktree, ...recordArgs });
+    assert.equal(Boolean(res.isError), false, res.text);
+  }
+
+  // 1. Batch B1: 3 workers queue with distinct approach-specific names -> select auto-unifies onto P1 + deduplicates usage problem_ids
+  assert.equal(
+    Boolean((await executeSimTool("propose", { cwd: repo, goal: "Stage 1 anomaly detector", count: 3 })).isError),
+    false,
+  );
+  const b1Slots = loadProposalStore(repo).batches[0].slots;
+  await commitAndStage(b1Slots[0].worktree, "s1.txt", "adaptive\n", {
+    name: "Stage 1 detector: adaptive threshold",
+    what: "Adaptive threshold detector",
+  });
+  await commitAndStage(b1Slots[1].worktree, "s1.txt", "zscore\n", {
+    name: "Stage 1 detector: z-score control",
+    what: "Z-score detector",
+  });
+  await commitAndStage(b1Slots[2].worktree, "s1.txt", "quantile\n", {
+    name: "Stage 1 detector: fixed quantile",
+    what: "Fixed quantile detector",
+  });
+
+  // Validation guards before mutation: both problem_id & name, empty values, invalid problem_id
+  const badBoth = await executeSimTool("select", {
+    cwd: repo,
+    winner: "Q1",
+    verdict: "fixed",
+    observed: "ok",
+    problem_id: "P1",
+    name: "Override",
+  });
+  assert.equal(badBoth.isError, true);
+  assert.match(badBoth.text, /either 'problem_id' or 'name', not both/);
+
+  const badEmptyName = await executeSimTool("select", {
+    cwd: repo,
+    winner: "Q1",
+    verdict: "fixed",
+    observed: "ok",
+    name: "   ",
+  });
+  assert.equal(badEmptyName.isError, true);
+  assert.match(badEmptyName.text, /'name' must be a non-empty string/);
+
+  const badEmptyPid = await executeSimTool("select", {
+    cwd: repo,
+    winner: "Q1",
+    verdict: "fixed",
+    observed: "ok",
+    problem_id: "   ",
+  });
+  assert.equal(badEmptyPid.isError, true);
+  assert.match(badEmptyPid.text, /'problem_id' must be a non-empty P# string/);
+
+  const badPunctName = await executeSimTool("select", {
+    cwd: repo,
+    winner: "Q1",
+    verdict: "fixed",
+    observed: "ok",
+    name: "---",
+  });
+  assert.equal(badPunctName.isError, true);
+  assert.match(badPunctName.text, /'name' must contain at least one letter or digit/);
+
+  const badDismissWithName = await executeSimTool("select", {
+    cwd: repo,
+    dismiss_all: true,
+    name: "Unused title",
+  });
+  assert.equal(badDismissWithName.isError, true);
+  assert.match(badDismissWithName.text, /unless 'falsified' entries are provided/);
+
+  const badDismissWithPid = await executeSimTool("select", {
+    cwd: repo,
+    dismiss_all: true,
+    problem_id: "P1",
+  });
+  assert.equal(badDismissWithPid.isError, true);
+  assert.match(badDismissWithPid.text, /unless 'falsified' entries are provided/);
+
+  const badMissingPid = await executeSimTool("select", {
+    cwd: repo,
+    winner: "Q1",
+    verdict: "fixed",
+    observed: "ok",
+    problem_id: "P99",
+  });
+  assert.equal(badMissingPid.isError, true);
+  assert.match(badMissingPid.text, /P99/);
+  assert.equal(fs.existsSync(b1Slots[0].worktree), true, "dry-run failure must not remove worktrees");
+  assert.equal(fs.existsSync(path.join(repo, "s1.txt")), false, "dry-run failure must not land winner");
+
+  // Auto-unify with NO problem_id/name override: creates exactly P1 with 3 attempts
+  const selB1 = await executeSimTool("select", {
+    cwd: repo,
+    winner: "Q1",
+    verdict: "fixed",
+    observed: "Adaptive threshold achieved 0.96 F1.",
+    falsified: [
+      { id: "Q2", observed: "Z-score had 0.62 F1 with high false positives." },
+      { id: "Q3", observed: "Fixed quantile drifted under scene luminance shifts." },
+    ],
+  });
+  assert.equal(Boolean(selB1.isError), false, selB1.text);
+  let ledger = loadLedger(repo);
+  assert.equal(ledger.problems.length, 1, "B1 must create exactly one P# for winner + falsified slots");
+  assert.equal(ledger.problems[0].id, "P1");
+  assert.deepEqual(
+    ledger.problems[0].attempts.map((a) => a.verdict),
+    ["fixed", "falsified", "falsified"],
+  );
+  const selectEvents1 = readUsageEvents(repo).events.filter((e) => e.tool === "select" && e.ok);
+  assert.deepEqual(selectEvents1[selectEvents1.length - 1].problem_ids, ["P1"]);
+
+  // 2. Batch B2: explicit `name` override replaces approach-specific slot names with one clean problem title
+  assert.equal(
+    Boolean((await executeSimTool("propose", { cwd: repo, goal: "Stage 2 visual reviewer", count: 2 })).isError),
+    false,
+  );
+  const b2Slots = loadProposalStore(repo).batches[0].slots;
+  await commitAndStage(b2Slots[0].worktree, "s2.txt", "rubric\n", {
+    name: "Stage 2: structured rubric variant",
+    what: "Structured rubric prompt",
+  });
+  await commitAndStage(b2Slots[1].worktree, "s2.txt", "freeform\n", {
+    name: "Stage 2: freeform critique variant",
+    what: "Freeform critique prompt",
+  });
+  const selB2 = await executeSimTool("select", {
+    cwd: repo,
+    winner: "Q1",
+    verdict: "fixed",
+    observed: "Structured rubric caught 10/10 defects.",
+    name: "Stage 2 visual-reviewer workflow",
+    falsified: [{ id: "Q2", observed: "Freeform critique missed 4/10 subtle lighting regressions." }],
+  });
+  assert.equal(Boolean(selB2.isError), false, selB2.text);
+  ledger = loadLedger(repo);
+  assert.equal(ledger.problems.length, 2);
+  assert.equal(ledger.problems[1].id, "P2");
+  assert.equal(ledger.problems[1].name, "Stage 2 visual-reviewer workflow");
+  assert.deepEqual(
+    ledger.problems[1].attempts.map((a) => a.verdict),
+    ["fixed", "falsified"],
+  );
+
+  // 3. Batch B3: CLI `--problem-id P1` attaches winner + falsified onto existing P1 without creating P3
+  assert.equal(
+    Boolean((await executeSimTool("propose", { cwd: repo, goal: "Refine Stage 1 detector", count: 2 })).isError),
+    false,
+  );
+  const b3Slots = loadProposalStore(repo).batches[0].slots;
+  await commitAndStage(b3Slots[0].worktree, "s1.txt", "adaptive-v2\n", {
+    name: "Unrelated slot title A",
+    what: "Hysteresis smoothing on adaptive threshold",
+  });
+  await commitAndStage(b3Slots[1].worktree, "s1.txt", "ema\n", {
+    name: "Unrelated slot title B",
+    what: "EMA smoothing on adaptive threshold",
+  });
+  const selB3Cli = assertOk(
+    runCliSync(repo, [
+      "select",
+      "--winner",
+      "Q1",
+      "--verdict",
+      "fixed",
+      "--observed",
+      "Hysteresis eliminated flicker.",
+      "--problem-id",
+      "P1",
+      "--falsified",
+      "Q2:EMA lagged rapid transitions by 6 frames.",
+      "--json",
+    ]),
+  );
+  const selB3Json = JSON.parse(selB3Cli.stdout) as { promoted_problem_id: string; falsified: string[] };
+  assert.equal(selB3Json.promoted_problem_id, "P1");
+  assert.deepEqual(selB3Json.falsified, ["Q2"]);
+  const cliSelectEvents3 = readUsageEvents(repo).events.filter((e) => e.tool === "select" && e.channel === "cli" && e.ok);
+  assert.deepEqual(cliSelectEvents3[cliSelectEvents3.length - 1].problem_ids, ["P1"]);
+  assert.equal(cliSelectEvents3[cliSelectEvents3.length - 1].outcome, "selected");
+  ledger = loadLedger(repo);
+  assert.equal(ledger.problems.length, 2, "--problem-id P1 must not create a new P#");
+  assert.equal(ledger.problems[0].attempts.length, 5);
+  assert.deepEqual(
+    ledger.problems[0].attempts.slice(3).map((a) => a.verdict),
+    ["fixed", "falsified"],
+  );
+
+  // 4. Batch B4: dismiss_all + multiple falsified with distinct worker names -> one shared P# (with CLI --name)
+  assert.equal(
+    Boolean((await executeSimTool("propose", { cwd: repo, goal: "Experimental denoiser", count: 2 })).isError),
+    false,
+  );
+  const b4Slots = loadProposalStore(repo).batches[0].slots;
+  await commitAndStage(b4Slots[0].worktree, "d.txt", "bilateral\n", {
+    name: "Denoiser: bilateral pass",
+    what: "Bilateral spatial filter",
+  });
+  await commitAndStage(b4Slots[1].worktree, "d.txt", "temporal\n", {
+    name: "Denoiser: temporal clamp",
+    what: "Temporal variance clamp",
+  });
+  const selB4Cli = assertOk(
+    runCliSync(repo, [
+      "select",
+      "--dismiss-all",
+      "--name",
+      "Experimental denoiser trade-offs",
+      "--falsified",
+      "Q1:Bilateral blurred fine foliage.",
+      "--falsified",
+      "Q2:Temporal clamp ghosted moving shadows.",
+      "--json",
+    ]),
+  );
+  const selB4Json = JSON.parse(selB4Cli.stdout) as { promoted_problem_id: string; falsified: string[] };
+  assert.equal(selB4Json.promoted_problem_id, "P3");
+  assert.deepEqual(selB4Json.falsified, ["Q1", "Q2"]);
+  const cliSelectEvents4 = readUsageEvents(repo).events.filter((e) => e.tool === "select" && e.channel === "cli" && e.ok);
+  assert.deepEqual(cliSelectEvents4[cliSelectEvents4.length - 1].problem_ids, ["P3"]);
+  assert.equal(cliSelectEvents4[cliSelectEvents4.length - 1].outcome, "dismissed_all");
+  ledger = loadLedger(repo);
+  assert.equal(ledger.problems.length, 3);
+  assert.equal(ledger.problems[2].name, "Experimental denoiser trade-offs");
+  assert.deepEqual(
+    ledger.problems[2].attempts.map((a) => a.verdict),
+    ["falsified", "falsified"],
+  );
+
+  // 5. Batch B5: dismiss_all with no override, one slot targeting existing P2 and another using a freeform name -> both attach to P2
+  assert.equal(
+    Boolean((await executeSimTool("propose", { cwd: repo, goal: "Retry Stage 2 variants", count: 2 })).isError),
+    false,
+  );
+  const b5Slots = loadProposalStore(repo).batches[0].slots;
+  await commitAndStage(b5Slots[0].worktree, "s2.txt", "retry1\n", {
+    name: "Ad-hoc retry name",
+    what: "Retry variant 1",
+  });
+  await commitAndStage(b5Slots[1].worktree, "s2.txt", "retry2\n", {
+    id: "P2",
+    what: "Retry variant 2",
+  });
+  const selB5 = await executeSimTool("select", {
+    cwd: repo,
+    dismiss_all: true,
+    falsified: [
+      { id: "Q1", observed: "Retry 1 regressed precision." },
+      { id: "Q2", observed: "Retry 2 timed out." },
+    ],
+  });
+  assert.equal(Boolean(selB5.isError), false, selB5.text);
+  ledger = loadLedger(repo);
+  assert.equal(ledger.problems.length, 3, "unique existing P# among falsified slots must be reused instead of opening P4");
+  assert.equal(ledger.problems[1].attempts.length, 4);
+  assert.deepEqual(
+    ledger.problems[1].attempts.slice(2).map((a) => a.verdict),
+    ["falsified", "falsified"],
+  );
+
+  // 6. Batch B6: conflicting existing problem_ids under dismiss_all fail cleanly; archived problem_id/name fail dry-run before mutation;
+  //    CLI --problem_id snake_case resolves conflict cleanly; name matching an existing active P# reuses it; pure dismiss_all omits promoted_problem_id
+  assert.equal(Boolean((await executeSimTool("archive", { cwd: repo, id: "P3", archived: true })).isError), false);
+  assert.equal(
+    Boolean((await executeSimTool("propose", { cwd: repo, goal: "Conflicting target guards", count: 2 })).isError),
+    false,
+  );
+  const b6Slots = loadProposalStore(repo).batches[0].slots;
+  await commitAndStage(b6Slots[0].worktree, "c.txt", "c1\n", { id: "P1", what: "Slot targeting P1" });
+  await commitAndStage(b6Slots[1].worktree, "c.txt", "c2\n", { id: "P2", what: "Slot targeting P2" });
+
+  // Conflicting P1 vs P2 under dismiss_all without override must fail cleanly before mutating
+  const conflictRes = await executeSimTool("select", {
+    cwd: repo,
+    dismiss_all: true,
+    falsified: [
+      { id: "Q1", observed: "Failed P1 variant." },
+      { id: "Q2", observed: "Failed P2 variant." },
+    ],
+  });
+  assert.equal(conflictRes.isError, true);
+  assert.match(conflictRes.text, /target multiple problems \(P1, P2\)/);
+  assert.equal(fs.existsSync(b6Slots[0].worktree), true);
+
+  // Archived problem_id override (and name matching archived P3) must fail dry-run before landing winner or deleting worktrees
+  const archivedPidRes = await executeSimTool("select", {
+    cwd: repo,
+    winner: "Q1",
+    verdict: "fixed",
+    observed: "ok",
+    problem_id: "P3",
+  });
+  assert.equal(archivedPidRes.isError, true);
+  assert.match(archivedPidRes.text, /P3 is archived/);
+  assert.equal(fs.existsSync(path.join(repo, "c.txt")), false);
+  assert.equal(fs.existsSync(b6Slots[0].worktree), true);
+
+  const archivedNameRes = await executeSimTool("select", {
+    cwd: repo,
+    winner: "Q1",
+    verdict: "fixed",
+    observed: "ok",
+    name: "Experimental denoiser trade-offs",
+  });
+  assert.equal(archivedNameRes.isError, true);
+  assert.match(archivedNameRes.text, /P3 is archived/);
+  assert.equal(fs.existsSync(path.join(repo, "c.txt")), false);
+
+  // Resolving conflict via CLI snake_case `--problem_id P2` succeeds cleanly
+  const resolvedConflictCli = assertOk(
+    runCliSync(repo, [
+      "select",
+      "--dismiss-all",
+      "--problem_id",
+      "P2",
+      "--falsified",
+      "Q1:Conflicting slot 1 ruled out.",
+      "--falsified",
+      "Q2:Conflicting slot 2 ruled out.",
+      "--json",
+    ]),
+  );
+  const resolvedConflictJson = JSON.parse(resolvedConflictCli.stdout) as { promoted_problem_id: string };
+  assert.equal(resolvedConflictJson.promoted_problem_id, "P2");
+  ledger = loadLedger(repo);
+  assert.equal(ledger.problems.length, 3);
+  assert.equal(ledger.problems[1].attempts.length, 6);
+
+  // 7. Batch B7: `name` matching an existing active P# reuses it; then Batch B8 pure --dismiss-all --json omits promoted_problem_id
+  assert.equal(
+    Boolean((await executeSimTool("propose", { cwd: repo, goal: "Reuse existing active name", count: 2 })).isError),
+    false,
+  );
+  const b7Slots = loadProposalStore(repo).batches[0].slots;
+  await commitAndStage(b7Slots[0].worktree, "r.txt", "reuse\n", { name: "Arbitrary worker title", what: "Matched active title" });
+  const selB7 = await executeSimTool("select", {
+    cwd: repo,
+    winner: "Q1",
+    verdict: "fixed",
+    observed: "Matched existing active P2 by normalized name.",
+    name: "stage 2 visual-reviewer workflow",
+  });
+  assert.equal(Boolean(selB7.isError), false, selB7.text);
+  ledger = loadLedger(repo);
+  assert.equal(ledger.problems.length, 3);
+  assert.equal(ledger.problems[1].attempts.length, 7);
+
+  assert.equal(
+    Boolean((await executeSimTool("propose", { cwd: repo, goal: "Pure dismiss_all json check", count: 2 })).isError),
+    false,
+  );
+  const pureDismissCli = assertOk(runCliSync(repo, ["select", "--dismiss-all", "--json"]));
+  const pureDismissJson = JSON.parse(pureDismissCli.stdout) as Record<string, unknown>;
+  assert.equal("promoted_problem_id" in pureDismissJson, false, "pure dismiss_all without falsified must omit promoted_problem_id");
+  assert.equal(git(repo, ["status", "--porcelain"]), "");
 });

@@ -11,7 +11,7 @@ import {
   type ProposalBatchStatus,
 } from "../git/propose.js";
 import { logAttempt } from "../ledger/ops.js";
-import { loadLedger } from "../ledger/store.js";
+import { loadLedger, normalizeName } from "../ledger/store.js";
 import { isVerdict, VERDICTS } from "../ledger/types.js";
 import {
   batchIdNum,
@@ -25,7 +25,7 @@ import {
   saveProposalStore,
   type ProposalBatch,
 } from "../proposals.js";
-import { canonicalQueueId, loadQueue, removeQueueItem, saveQueue } from "../queue.js";
+import { canonicalQueueId, loadQueue, removeQueueItem, saveQueue, type QueueItem } from "../queue.js";
 import { configureVcs } from "../sync/vcs.js";
 import {
   buildLogInputFromQueueItem,
@@ -75,6 +75,8 @@ export interface ExecuteSelectOptions {
   winner?: string;
   verdict?: string;
   observed?: string;
+  problemId?: string;
+  name?: string;
   dismissAll?: boolean;
   falsified?: SelectFalsifiedEntry[];
   style?: PromoteMessageStyle;
@@ -124,7 +126,7 @@ export function renderProposalDispatchPlan(batch: ProposalBatch): string {
     "1. Establish a reproducible baseline (benchmark score or failing check) on `base_commit` before dispatching workers.",
     "2. Assign each worker one slot, one distinct approach, and the locked `goal` + `eval_cmd`; workers edit only their assigned worktree.",
     "3. Keep dependencies isolated per worktree; never symlink `node_modules` across worktrees.",
-    "4. Workers create linear non-merge commits, verify locally, and call `record` omitting `promote`, `observed`, and `verdict`.",
+    "4. Workers create linear non-merge commits, verify locally, and call `record` with the shared `P#` `id` or a problem-level `name` (omitting `promote`, `observed`, and `verdict`).",
     "5. Workers never pass `promote: true` or `dismiss: true` on `record` or `check_tools`, and never call `select`, `archive`, `consolidate`, or `propose`.",
     "6. Delegate unbiased selection via `/sim-select`: the Selector pulls `summary` and `propose` with `status: true`, inspects diffs and `eval_cmd`, and calls `select` to land one winner (or `dismiss_all: true`) and clean up automatically.",
   );
@@ -294,6 +296,50 @@ export function executeProposeStatus(options: ExecuteProposeStatusOptions): Prop
   };
 }
 
+function resolveInitialSharedProblemTarget(options: {
+  overrideProblemId?: string;
+  overrideName?: string;
+  winnerId?: string;
+  falsifiedEntries: SelectFalsifiedEntry[];
+  batchItemsById: Map<string, QueueItem>;
+}): { sharedProblemId?: string; firstNameOverride?: string } {
+  if (options.overrideProblemId) {
+    return { sharedProblemId: options.overrideProblemId };
+  }
+  if (options.overrideName) {
+    return { firstNameOverride: options.overrideName };
+  }
+  if (!options.winnerId && options.falsifiedEntries.length > 0) {
+    const distinctPids = new Set<string>();
+    for (const entry of options.falsifiedEntries) {
+      const pid = options.batchItemsById.get(entry.id)?.problem_id;
+      if (pid) distinctPids.add(pid);
+    }
+    if (distinctPids.size > 1) {
+      throw new SimError(
+        `falsified candidates target multiple problems (${[...distinctPids].join(", ")}); pass 'problem_id' or 'name' to choose one shared P#`,
+      );
+    }
+    if (distinctPids.size === 1) {
+      return { sharedProblemId: [...distinctPids][0] };
+    }
+  }
+  return {};
+}
+
+function buildTargetOverride(
+  sharedProblemId: string | undefined,
+  firstNameOverride: string | undefined,
+): { problem_id?: string; name?: string } {
+  if (sharedProblemId !== undefined) {
+    return { problem_id: sharedProblemId };
+  }
+  if (firstNameOverride !== undefined) {
+    return { name: firstNameOverride };
+  }
+  return {};
+}
+
 export async function executeSelect(options: ExecuteSelectOptions): Promise<SelectResult> {
   loadConfig(options.simRoot);
   const { primaryTop, primaryBranch } = requirePrimaryGitWorktree(options.callingDir, "select");
@@ -309,12 +355,26 @@ export async function executeSelect(options: ExecuteSelectOptions): Promise<Sele
   if (dismissAll && (options.verdict !== undefined || options.observed !== undefined)) {
     throw new SimError("cannot pass 'verdict' or 'observed' with 'dismiss_all: true'; use 'falsified' to record instructive failures");
   }
+  if (options.problemId !== undefined && !options.problemId.trim()) {
+    throw new SimError("'problem_id' must be a non-empty P# string");
+  }
+  if (options.name !== undefined && !options.name.trim()) {
+    throw new SimError("'name' must be a non-empty string");
+  }
+  const overrideProblemId = options.problemId?.trim() || undefined;
+  const overrideName = options.name?.trim() || undefined;
+  if (overrideProblemId && overrideName) {
+    throw new SimError("pass either 'problem_id' or 'name', not both");
+  }
+  if (overrideName && !normalizeName(overrideName)) {
+    throw new SimError("'name' must contain at least one letter or digit");
+  }
 
   const store = loadProposalStore(options.simRoot);
   const batch = resolveProposalBatch(store, options.batchId);
   const queue = loadQueue(options.simRoot);
 
-  const batchItemsById = new Map<string, (typeof queue.items)[number]>();
+  const batchItemsById = new Map<string, QueueItem>();
   const batchQueueIds: string[] = [];
   for (const slot of batch.slots) {
     for (const item of findMatchingQueueItems(slot, queue.items)) {
@@ -375,36 +435,74 @@ export async function executeSelect(options: ExecuteSelectOptions): Promise<Sele
     falsifiedEntries.push({ id: qid, observed: obs });
   }
 
-  // Dry-run ledger mutations for winner and all falsified entries upfront so an invalid target
-  // (e.g. archived P#) fails cleanly before landing winner or mutating Git/worktrees.
-  const dryLedger = structuredClone(loadLedger(options.simRoot));
-  if (winnerId) {
-    const winnerItem = batchItemsById.get(winnerId)!;
-    const winnerLog = buildLogInputFromQueueItem(
-      winnerItem,
-      { verdict: winnerVerdict, observed: winnerObserved, reverted: false },
-      options.style,
-    );
-    logAttempt(dryLedger, winnerLog);
-  }
-  for (const entry of falsifiedEntries) {
-    const item = batchItemsById.get(entry.id)!;
-    const falsifiedLog = buildLogInputFromQueueItem(
-      item,
-      { verdict: "falsified", observed: entry.observed, reverted: true },
-      options.style,
-    );
-    logAttempt(dryLedger, falsifiedLog);
+  if (dismissAll && falsifiedEntries.length === 0 && (overrideProblemId || overrideName)) {
+    throw new SimError("cannot pass 'problem_id' or 'name' with 'dismiss_all: true' unless 'falsified' entries are provided");
   }
 
+  // Resolve a single shared P# target across the entire batch so competing slots never split into
+  // separate P# entries when workers queue with different names.
+  const initialTarget = resolveInitialSharedProblemTarget({
+    overrideProblemId,
+    overrideName,
+    winnerId,
+    falsifiedEntries,
+    batchItemsById,
+  });
+
+  // Dry-run ledger mutations for winner and all falsified entries upfront so an invalid target
+  // (e.g. archived P#) fails cleanly before landing winner or mutating Git/worktrees.
+  if (winnerId || falsifiedEntries.length > 0) {
+    const dryLedger = structuredClone(loadLedger(options.simRoot));
+    let drySharedProblemId = initialTarget.sharedProblemId;
+    if (winnerId) {
+      const winnerItem = batchItemsById.get(winnerId)!;
+      const winnerLog = buildLogInputFromQueueItem(
+        winnerItem,
+        {
+          ...buildTargetOverride(drySharedProblemId, initialTarget.firstNameOverride),
+          verdict: winnerVerdict,
+          observed: winnerObserved,
+          reverted: false,
+        },
+        options.style,
+      );
+      const dryWinnerRes = logAttempt(dryLedger, winnerLog);
+      drySharedProblemId = dryWinnerRes.problem.id;
+    }
+    for (const entry of falsifiedEntries) {
+      const item = batchItemsById.get(entry.id)!;
+      const falsifiedLog = buildLogInputFromQueueItem(
+        item,
+        {
+          ...buildTargetOverride(drySharedProblemId, initialTarget.firstNameOverride),
+          verdict: "falsified",
+          observed: entry.observed,
+          reverted: true,
+        },
+        options.style,
+      );
+      const dryFalsifiedRes = logAttempt(dryLedger, falsifiedLog);
+      drySharedProblemId = dryFalsifiedRes.problem.id;
+    }
+  }
+
+  let sharedProblemId = initialTarget.sharedProblemId;
   let promoted: PromoteQueueResult | undefined;
   if (winnerId) {
     promoted = await executePromoteAccept({
       simRoot: options.simRoot,
       qid: winnerId,
-      overrides: { verdict: winnerVerdict, observed: winnerObserved, reverted: false },
+      overrides: {
+        ...buildTargetOverride(sharedProblemId, initialTarget.firstNameOverride),
+        verdict: winnerVerdict,
+        observed: winnerObserved,
+        reverted: false,
+      },
       style: options.style,
     });
+    if (promoted.logResult) {
+      sharedProblemId = promoted.logResult.problem.id;
+    }
   }
 
   const falsifiedResults: PromoteQueueResult[] = [];
@@ -412,9 +510,17 @@ export async function executeSelect(options: ExecuteSelectOptions): Promise<Sele
     const res = await executePromoteAccept({
       simRoot: options.simRoot,
       qid: entry.id,
-      overrides: { verdict: "falsified", observed: entry.observed, reverted: true },
+      overrides: {
+        ...buildTargetOverride(sharedProblemId, initialTarget.firstNameOverride),
+        verdict: "falsified",
+        observed: entry.observed,
+        reverted: true,
+      },
       style: options.style,
     });
+    if (res.logResult) {
+      sharedProblemId = res.logResult.problem.id;
+    }
     falsifiedResults.push(res);
   }
 
@@ -494,7 +600,7 @@ export async function executeSelect(options: ExecuteSelectOptions): Promise<Sele
     json: {
       batch_id: batch.id,
       ...(winnerId ? { winner: winnerId } : {}),
-      ...(promoted?.logResult ? { promoted_problem_id: promoted.logResult.problem.id } : {}),
+      ...(sharedProblemId ? { promoted_problem_id: sharedProblemId } : {}),
       falsified: falsifiedResults.map((f) => f.qid),
       dismissed: dismissedResults.map((d) => d.qid),
       cleaned_orphan_slots: cleanedOrphanSlots,

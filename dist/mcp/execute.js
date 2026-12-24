@@ -349,6 +349,8 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                 const winner = optNonEmptyString(rawArgs, "winner");
                 const verdict = optString(rawArgs, "verdict");
                 const observed = optString(rawArgs, "observed");
+                const problemId = optString(rawArgs, "problem_id");
+                const name = optString(rawArgs, "name");
                 const dismissAll = optBool(rawArgs, "dismiss_all") ?? false;
                 let falsified;
                 if (rawArgs.falsified !== undefined && rawArgs.falsified !== null) {
@@ -380,19 +382,15 @@ export async function executeSimTool(toolName, rawArgs, opts = {}) {
                     winner,
                     verdict,
                     observed,
+                    problemId,
+                    name,
                     dismissAll,
                     falsified,
                     style: MCP_PROMOTE_STYLE,
                 });
-                const problemIds = [];
-                if (res.promoted?.logResult)
-                    problemIds.push(res.promoted.logResult.problem.id);
-                for (const f of res.falsified) {
-                    if (f.logResult)
-                        problemIds.push(f.logResult.problem.id);
+                if (res.json.promoted_problem_id) {
+                    usageMeta.problem_ids = [res.json.promoted_problem_id];
                 }
-                if (problemIds.length > 0)
-                    usageMeta.problem_ids = problemIds;
                 usageMeta.outcome = res.promoted ? "selected" : "dismissed_all";
                 return emitSuccess("select", roots, { text: res.text.trimEnd() });
             }

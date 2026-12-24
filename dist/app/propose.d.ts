@@ -40,6 +40,8 @@ export interface ExecuteSelectOptions {
     winner?: string;
     verdict?: string;
     observed?: string;
+    problemId?: string;
+    name?: string;
     dismissAll?: boolean;
     falsified?: SelectFalsifiedEntry[];
     style?: PromoteMessageStyle;

@@ -6,7 +6,7 @@ import { detectGitWorktree } from "./core/git.js";
 import { withFileLock, type LockOptions } from "./core/lock.js";
 import { isPlainObject, isStrictInt, normalizeSlashes } from "./core/utils.js";
 
-export const VERSION = "3.2.0";
+export const VERSION = "3.3.0";
 export const SIM_DIR = ".sim";
 export const CONFIG_FILE = "config.json";
 export const LOCK_FILE = ".lock";

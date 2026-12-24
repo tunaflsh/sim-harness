@@ -868,7 +868,7 @@ async function cmdSelect(
 ): Promise<number> {
   const parsed = parseSubArgs(args, {
     booleans: new Set(["dismiss-all", "json"]),
-    strings: new Set(["batch", "winner", "verdict", "observed"]),
+    strings: new Set(["batch", "winner", "verdict", "observed", "problem-id", "name"]),
     repeatableStrings: new Set(["falsified"]),
     aliases: { "--batch-id": "--batch" },
   });
@@ -891,16 +891,15 @@ async function cmdSelect(
     winner: parsed.flags.winner as string | undefined,
     verdict: parsed.flags.verdict as string | undefined,
     observed: parsed.flags.observed as string | undefined,
+    problemId: parsed.flags["problem-id"] as string | undefined,
+    name: parsed.flags.name as string | undefined,
     dismissAll: Boolean(parsed.flags["dismiss-all"]),
     falsified: parseCliFalsifiedEntries(parsed.flags.falsified as string[] | undefined),
     style: CLI_PROMOTE_STYLE,
   });
-  const problemIds: string[] = [];
-  if (res.promoted?.logResult) problemIds.push(res.promoted.logResult.problem.id);
-  for (const f of res.falsified) {
-    if (f.logResult) problemIds.push(f.logResult.problem.id);
+  if (res.json.promoted_problem_id) {
+    usage.meta.problem_ids = [res.json.promoted_problem_id];
   }
-  if (problemIds.length > 0) usage.meta.problem_ids = problemIds;
   usage.meta.outcome = res.promoted ? "selected" : "dismissed_all";
   if (parsed.flags.json) {
     printLine(io, JSON.stringify(res.json, null, 2));

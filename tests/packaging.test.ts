@@ -90,7 +90,9 @@ test("root package.json has zero runtime deps, sim bin, mcp_config.json in files
       agentText.includes("`status: true`") &&
       agentText.includes("`select`") &&
       agentText.includes("`dismiss_all: true`") &&
-      agentText.includes("self-contained"),
+      agentText.includes("self-contained") &&
+      agentText.includes("`problem_id`") &&
+      agentText.includes("shared `P#`"),
   );
   assert.equal(agentText.includes("`fixed`, `partial`, `falsified`"), false);
   const rulePath = path.join(REPO, "rules", "subagents.md");
@@ -210,7 +212,7 @@ test("skills/sim-propose/SKILL.md validates and stays harness-agnostic", () => {
   assert.ok(body.includes("`propose`") && body.includes("`select`") && body.includes("`goal`"));
   assert.ok(body.includes("`/sim-select`") && body.includes("`record`"));
   assert.ok(body.includes("2–16") && body.includes("fractional factorial") && body.includes('workspace: "inherit"'));
-  assert.ok(body.includes("node_modules"));
+  assert.ok(body.includes("problem-level `name`") && body.includes("node_modules"));
 
   for (const harnessLeak of ["define_subagent", "/teamwork", "/boost", "EnableMCPTools", "sim_propose", "Antigravity", "Claude"]) {
     assert.equal(body.includes(harnessLeak), false, `sim-propose SKILL.md must stay harness-agnostic (found '${harnessLeak}')`);
@@ -227,6 +229,7 @@ test("skills/sim-select/SKILL.md validates and stays harness-agnostic", () => {
   assert.ok(body.includes("# /sim-select"));
   assert.ok(body.includes("sim-selector") && body.includes("`status: true`") && body.includes("select"));
   assert.ok(body.includes("summary") && body.includes("dismiss_all: true") && body.includes("conversation history"));
+  assert.ok(body.includes("shared `P#`"));
 
   for (const harnessLeak of ["define_subagent", "invoke_subagent", "/teamwork", "/boost", "EnableMCPTools", "sim_propose", "Antigravity", "Claude"]) {
     assert.equal(body.includes(harnessLeak), false, `sim-select SKILL.md must stay harness-agnostic (found '${harnessLeak}')`);
@@ -412,6 +415,13 @@ test("Cordis/DSH apply() registers SkillProvider (3 skills) and 9 native sim_* t
   const fallbackSummaryEvents = readUsageEvents(fallbackDir).events.filter((e) => e.tool === "summary");
   assert.equal(fallbackSummaryEvents.length, 1);
   assert.equal(fallbackSummaryEvents[0].channel, "dsh");
+
+  // Exercise DSH sim_select schema exposure for shared-P# overrides
+  const dshSelect = byName.get("sim_select")!;
+  const dshSelectProps = (dshSelect.parameters.properties as Record<string, unknown>) ?? {};
+  assert.ok("problem_id" in dshSelectProps);
+  assert.ok("name" in dshSelectProps);
+  assert.equal(dshSelect.isConcurrencySafe({}), false);
 
   apply(undefined); // safe no-op
 });

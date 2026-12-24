@@ -228,7 +228,7 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "select",
-        description: "Promote one winning Q# from a proposal batch or dismiss all candidates, optionally recording falsified runners-up, and clean up all batch worktrees and branches.",
+        description: "Promote one winning Q# from a proposal batch or dismiss all candidates, optionally recording falsified runners-up under the same shared P#, and clean up all batch worktrees and branches.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -250,6 +250,14 @@ export const SIM_TOOL_DEFINITIONS = [
                 observed: {
                     type: "string",
                     description: "Self-contained observed outcome for winner without Q# references.",
+                },
+                problem_id: {
+                    type: "string",
+                    description: "Optional existing P# to attach the winner and all falsified candidates to; exclusive with name.",
+                },
+                name: {
+                    type: "string",
+                    description: "Optional problem-level title for the shared P# created by this batch; exclusive with problem_id.",
                 },
                 dismiss_all: {
                     type: "boolean",

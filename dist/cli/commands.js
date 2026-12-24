@@ -709,7 +709,7 @@ function parseCliFalsifiedEntries(rawList) {
 async function cmdSelect(args, globalProject, io, usage) {
     const parsed = parseSubArgs(args, {
         booleans: new Set(["dismiss-all", "json"]),
-        strings: new Set(["batch", "winner", "verdict", "observed"]),
+        strings: new Set(["batch", "winner", "verdict", "observed", "problem-id", "name"]),
         repeatableStrings: new Set(["falsified"]),
         aliases: { "--batch-id": "--batch" },
     });
@@ -731,19 +731,15 @@ async function cmdSelect(args, globalProject, io, usage) {
         winner: parsed.flags.winner,
         verdict: parsed.flags.verdict,
         observed: parsed.flags.observed,
+        problemId: parsed.flags["problem-id"],
+        name: parsed.flags.name,
         dismissAll: Boolean(parsed.flags["dismiss-all"]),
         falsified: parseCliFalsifiedEntries(parsed.flags.falsified),
         style: CLI_PROMOTE_STYLE,
     });
-    const problemIds = [];
-    if (res.promoted?.logResult)
-        problemIds.push(res.promoted.logResult.problem.id);
-    for (const f of res.falsified) {
-        if (f.logResult)
-            problemIds.push(f.logResult.problem.id);
+    if (res.json.promoted_problem_id) {
+        usage.meta.problem_ids = [res.json.promoted_problem_id];
     }
-    if (problemIds.length > 0)
-        usage.meta.problem_ids = problemIds;
     usage.meta.outcome = res.promoted ? "selected" : "dismissed_all";
     if (parsed.flags.json) {
         printLine(io, JSON.stringify(res.json, null, 2));

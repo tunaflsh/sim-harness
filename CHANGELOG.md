@@ -2,6 +2,14 @@
 
 All notable changes to `sim-harness` are documented here. Entries follow [Semantic Versioning](https://semver.org/) and are injected automatically when a repository's `.sim/config.json` `harness_version` diverges from the installed `sim-harness` version.
 
+## [3.3.0] - 2026-12-24
+
+### Added
+- **Optional `problem_id` and `name` overrides on `select`:** `select` (MCP, DSH `sim_select`, and CLI `--problem-id` / `--name`) now accepts an optional `problem_id` to attach the entire batch to an existing `P#` or an optional `name` to give the shared `P#` a clean problem-level title instead of inheriting an approach-specific worker title.
+
+### Fixed
+- **Automatic single-`P#` grouping across `sim-propose` batches in `select`:** `select` now automatically attaches the winning candidate and every recorded `falsified` runner-up to one shared `P#`—even when parallel workers queued with distinct approach-specific `name` strings—and unifies multiple `falsified` candidates under `dismiss_all: true` onto one shared `P#` (rejecting ambiguous multi-`P#` conflicts upfront until `problem_id` or `name` is specified). Deduplicated `select` `problem_ids` in `.sim/usage.jsonl` telemetry and exposed `promoted_problem_id` under `dismiss_all` + `falsified` JSON output.
+
 ## [3.2.0] - 2026-12-24
 
 ### Added

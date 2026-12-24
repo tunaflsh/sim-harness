@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "harness_version": "3.2.0",
+  "harness_version": "3.3.0",
   "tools_dir": "tools",
   "skills_dir": ".agents/skills",
   "tool_gate_mode": "enforce",
