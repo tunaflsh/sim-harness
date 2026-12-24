@@ -8,7 +8,7 @@ import { isPlainObject, isStrictInt } from "./core/utils.js";
 export const PROPOSALS_FILE = "proposals.json";
 export const PROPOSALS_VERSION = 1;
 export const MIN_PROPOSE_COUNT = 2;
-export const MAX_PROPOSE_COUNT = 5;
+export const MAX_PROPOSE_COUNT = 16;
 export const DEFAULT_PROPOSE_COUNT = 3;
 const BATCH_ID_RE = /^\s*[Bb]\s*(\d+)\s*$/;
 export function proposalsPath(root) {

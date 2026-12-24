@@ -2,6 +2,14 @@
 
 All notable changes to `sim-harness` are documented here. Entries follow [Semantic Versioning](https://semver.org/) and are injected automatically when a repository's `.sim/config.json` `harness_version` diverges from the installed `sim-harness` version.
 
+## [3.1.0] - 2026-12-24
+
+### Added
+- **Multi-factor `/sim-propose` capacity (`MAX_PROPOSE_COUNT = 16`):** Raised the `propose` slot cap from 5 to 16 (keeping default 3 and recommending 2–5 for general design comparisons) to support structured multi-variable experiments such as 8-, 12-, and 16-run fractional factorial designs.
+
+### Changed
+- **Symptom-driven `/sim-propose` discovery and `/swarm` routing:** Rewrote `skills/sim-propose/SKILL.md` to trigger proactively on competing algorithms, heuristics, architectures, fixes, or coupled variables against a reproducible benchmark or verification baseline rather than only Mock E2E bugfixes. Clarified worker-runtime agnosticism (subagents, `/swarm` workers with `workspace: "inherit"`, or DSH), added the `/swarm` vs. `/sim-propose` routing contrast to `skills/sim-propose/SKILL.md` and `rules/subagents.md`, and extended `rules/subagents.md` to cover `/swarm` sessions without adding bloat to `AGENTS.md`.
+
 ## [3.0.0] - 2026-12-23
 
 ### Breaking Changes & Migration

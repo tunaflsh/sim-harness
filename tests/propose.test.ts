@@ -86,14 +86,20 @@ test("propose prepare enforces guardrails (required goal, anti-recursion, dirty 
   assert.equal(noGoalCli.status, 2);
   assert.match(noGoalCli.stderr, /--goal is required/);
 
-  // 2. Invalid count rejected via MCP and CLI
+  // 2. Invalid count rejected via MCP and CLI, and >5 counts (e.g. 8-run factorial batch) succeed
   const badCountMcp = await executeSimTool("propose", { cwd: repo, goal: "Fix cache", count: 1 });
   assert.equal(badCountMcp.isError, true);
-  assert.match(badCountMcp.text, /between 2 and 5/);
+  assert.match(badCountMcp.text, /between 2 and 16/);
 
-  const badCountCli = runCliSync(repo, ["propose", "prepare", "--goal", "Fix cache", "--count", "6"]);
+  const badCountCli = runCliSync(repo, ["propose", "prepare", "--goal", "Fix cache", "--count", "17"]);
   assert.equal(badCountCli.status, 2);
-  assert.match(badCountCli.stderr, /between 2 and 5/);
+  assert.match(badCountCli.stderr, /between 2 and 16/);
+
+  const factorialPrep = await executeSimTool("propose", { cwd: repo, goal: "8-run factorial sweep", count: 8 });
+  assert.equal(Boolean(factorialPrep.isError), false, factorialPrep.text);
+  assert.ok(factorialPrep.text.includes("sim/propose-b1-8"));
+  const factorialDismiss = await executeSimTool("select", { cwd: repo, batch_id: "B1", dismiss_all: true });
+  assert.equal(Boolean(factorialDismiss.isError), false, factorialDismiss.text);
 
   // 3. Removed base_dir / --base-dir rejected cleanly as unknown key/flag
   const removedBaseMcp = await executeSimTool("propose", {

@@ -183,7 +183,7 @@ export const SIM_TOOL_DEFINITIONS = [
     },
     {
         name: "propose",
-        description: "Prepare 2-5 isolated linked-worktree proposal slots with a locked goal, or pass status=true to inspect batch readiness, pending Q# entries, and diff stats.",
+        description: "Prepare 2-16 isolated linked-worktree proposal slots with a locked goal to compete approaches or multi-factor variants, or pass status=true to inspect batch readiness, pending Q# entries, and diff stats.",
         inputSchema: {
             type: "object",
             additionalProperties: false,
@@ -199,15 +199,15 @@ export const SIM_TOOL_DEFINITIONS = [
                 },
                 count: {
                     type: "integer",
-                    description: "Worktree count (2-5, default 3).",
+                    description: "Worktree count (2-16, default 3; use 2-5 for general comparisons and up to 16 for structured sweeps like fractional factorials).",
                 },
                 eval_cmd: {
                     type: "string",
-                    description: "Verification or Mock E2E command for the batch.",
+                    description: "Reproducible benchmark, scoring harness, or verification command for the batch.",
                 },
                 baseline: {
                     type: "string",
-                    description: "Observed baseline failure from eval_cmd before branching.",
+                    description: "Observed baseline score or failure from eval_cmd before branching.",
                 },
                 setup_cmd: {
                     type: "string",
