@@ -343,40 +343,7 @@ export async function executeSimTool(
         const backfill = optBool(rawArgs, "backfill") ?? false;
         usageMeta.backfill = backfill;
 
-        if (promote) {
-          const res = await executeRecordOneStep({
-            simRoot,
-            worktreeRoot,
-            pid,
-            name,
-            what,
-            predicted,
-            observed,
-            verdict,
-            reverted,
-            files,
-            evidence,
-            commits,
-            timestamp,
-            baseCommit,
-            tipCommit,
-            backfill,
-            onPushed,
-            style: MCP_PROMOTE_STYLE,
-          });
-          if (res.logResult) {
-            usageMeta.problem_ids = [res.logResult.problem.id];
-          }
-          usageMeta.outcome = "recorded";
-          const lines = [
-            res.summaryLine,
-            ...res.gitNotes.map((n) => `  git: ${n}`),
-            ...res.warnings.map((w) => `warning: ${w}`),
-          ];
-          return emitSuccess("record", roots, { text: lines.join("\n") });
-        }
-
-        const res = await executeQueue({
+        const recordOpts = {
           simRoot,
           worktreeRoot,
           pid,
@@ -393,7 +360,27 @@ export async function executeSimTool(
           baseCommit,
           tipCommit,
           backfill,
-        });
+        };
+
+        if (promote) {
+          const res = await executeRecordOneStep({
+            ...recordOpts,
+            onPushed,
+            style: MCP_PROMOTE_STYLE,
+          });
+          if (res.logResult) {
+            usageMeta.problem_ids = [res.logResult.problem.id];
+          }
+          usageMeta.outcome = "recorded";
+          const lines = [
+            res.summaryLine,
+            ...res.gitNotes.map((n) => `  git: ${n}`),
+            ...res.warnings.map((w) => `warning: ${w}`),
+          ];
+          return emitSuccess("record", roots, { text: lines.join("\n") });
+        }
+
+        const res = await executeQueue(recordOpts);
         if (res.item.problem_id) {
           usageMeta.problem_ids = [res.item.problem_id];
         }

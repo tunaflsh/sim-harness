@@ -192,8 +192,8 @@ export function resolveQueueGitProvenance(
         const baseShort = baseCommit.slice(0, 7);
         const tipShort = tipCommit.slice(0, 7);
         throw new SimError(
-          `commit range ${baseShort}..${tipShort} contains merge commit(s) (${mergeShas.join(", ")}); \`promote\` requires linear history for cherry-pick/rebase. ` +
-            `Linearize before queueing: squash (\`git reset --soft ${baseShort} && git commit\`), rebase onto ${baseShort} (\`git rebase ${baseShort}\`), ` +
+          `commit range ${baseShort}..${tipShort} contains merge commit(s) (${mergeShas.join(", ")}); \`record\` promotion requires linear history for cherry-pick/rebase. ` +
+            `Linearize before recording: squash (\`git reset --soft ${baseShort} && git commit\`), rebase onto ${baseShort} (\`git rebase ${baseShort}\`), ` +
             `or cherry-pick the non-merge commits onto a clean branch from ${baseShort}.`,
         );
       }

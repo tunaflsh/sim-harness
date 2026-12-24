@@ -46,7 +46,7 @@ Requires Node.js 20+ (zero runtime dependencies).
 1. Run **`/sim`** in a repository.
 2. The agent inspects the repo—instruction files, build footprint, scripts, skills, git history, and notes—and reviews how to set up SIM, consolidate helper scripts, and record past experiment outcomes before writing any files.
 3. Work normally. Every session sees a short reminder in `AGENTS.md` to pull the SIM briefing at task start and after compaction, record observed outcomes of tested attempts, and keep reusable helper scripts documented.
-4. For non-trivial changes with competing designs, run **`/sim-propose`** (powered by `propose`) to lock a `goal` and Mock E2E baseline, provision isolated linked Git worktrees, dispatch parallel workers, and delegate unbiased selection via **`/sim-select`** so `sim-selector` pulls `propose` status directly and calls `select` to land one winner (or dismiss all) and clean up automatically.
+4. For non-trivial changes with competing designs, algorithms, or coupled variables, run **`/sim-propose`** (powered by `propose`) to lock a `goal` and reproducible benchmark or verification baseline, provision 2–16 isolated linked Git worktrees, dispatch parallel workers, and delegate unbiased selection via **`/sim-select`** so `sim-selector` pulls `propose` status directly and calls `select` to land one winner (or dismiss all) and clean up automatically.
 
 ## Improved Using Itself
 
@@ -54,7 +54,7 @@ Requires Node.js 20+ (zero runtime dependencies).
 
 - **Self-selected proposal architecture (`P5`):** The `propose` tool, `/sim-propose` workflow, and `/sim-select` handoff were designed and chosen via a 3-worktree proposal batch evaluated by an unbiased selector.
 - **Empirically optimized agent-facing text (`P6`):** Five competing text revisions—spanning aggressive schema compression (`-45%`), lean briefings, inline summary expansion, and workflow-clarifying expansion—were benchmarked across 36 live Mock E2E runs (`n=3` trials each on Antigravity `agy` and DeepSeek `dsh` via [`tools/e2e-run.mjs`](tools/e2e-run.mjs)). Unbiased `sim-selector` promoted the clarifying-expansion candidate, reducing combined estimated API cost by **17.1%** (`$0.133 -> $0.110`), prompt tokens by **21.2%** (`523.5k -> 412.4k`), and output tokens by **24.9%** (`16.1k -> 12.1k`) at 6/6 task pass rate.
-- **Live ledger & tool-gate dogfooding (`P2`–`P16`):** Real Git worktree, rebase-conflict, traceability, usage-telemetry, unified `record` + `check_tools` workflow, and subagent frontmatter pitfalls discovered during development are recorded in [`.sim/ledger.json`](.sim/ledger.json), and commits to [`tools/`](tools/) are gated by the repo's own staged `pre-commit` check against [`.agents/skills/`](.agents/skills/).
+- **Live ledger & tool-gate dogfooding (`P2`–`P17`):** Real Git worktree, rebase-conflict, traceability, usage-telemetry, unified `record` + `check_tools` workflow, anti-wave-dumping guardrails, and subagent frontmatter pitfalls discovered during development are recorded in [`.sim/ledger.json`](.sim/ledger.json), and commits to [`tools/`](tools/) are gated by the repo's own staged `pre-commit` check against [`.agents/skills/`](.agents/skills/).
 
 ## How It Works
 

@@ -12,7 +12,7 @@ import {
 } from "../git/types.js";
 import { logAttempt } from "../ledger/ops.js";
 import { findByName, getProblem, loadLedger, saveLedger } from "../ledger/store.js";
-import type { LogAttemptInput, LogResult, Problem } from "../ledger/types.js";
+import type { Ledger, LogAttemptInput, LogResult, Problem } from "../ledger/types.js";
 import { loadProposalStore } from "../proposals.js";
 import {
   applyQueueRemap,
@@ -22,6 +22,7 @@ import {
   loadQueue,
   removeQueueItem,
   saveQueue,
+  type Queue,
   type QueueItem,
 } from "../queue.js";
 import { checkTools, dismissSkillDraft, formatToolReport } from "../tool-gate/drafts.js";
@@ -56,67 +57,126 @@ function resolveExistingTargetProblem(
   simRoot: string,
   pid?: string,
   name?: string,
+  preloadedLedger?: Ledger,
 ): Problem | undefined {
-  if (pid !== undefined) {
-    const ledger = loadLedger(simRoot);
-    return getProblem(ledger, pid);
+  const cleanPid = pid !== undefined && pid.trim() ? pid : undefined;
+  const hasName = name !== undefined && name.trim().length > 0;
+  // Let enqueueAttempt report mutual exclusion when both id and name are supplied.
+  if (cleanPid !== undefined && hasName) {
+    return undefined;
   }
-  if (name !== undefined && name.trim()) {
-    const ledger = loadLedger(simRoot);
-    return findByName(ledger, name) ?? undefined;
+  if (cleanPid !== undefined) {
+    const ledger = preloadedLedger ?? loadLedger(simRoot);
+    return getProblem(ledger, cleanPid);
+  }
+  if (hasName) {
+    const ledger = preloadedLedger ?? loadLedger(simRoot);
+    return findByName(ledger, name!) ?? undefined;
   }
   return undefined;
 }
 
+function stageAttemptInQueue(
+  queue: Queue,
+  options: ExecuteQueueOptions,
+  preloadedLedger?: Ledger,
+): { item: QueueItem; warnings: string[] } {
+  if (options.backfill && (options.baseCommit !== undefined || options.tipCommit !== undefined)) {
+    throw new SimError("cannot combine 'backfill' with 'base_commit' or 'tip_commit'");
+  }
+  const existingProblem = resolveExistingTargetProblem(options.simRoot, options.pid, options.name, preloadedLedger);
+  const resolvedCommits = resolveQueueCommits(options.worktreeRoot, options.commits);
+  const gitProv = options.backfill
+    ? {}
+    : resolveQueueGitProvenance(
+        options.worktreeRoot,
+        { baseCommit: options.baseCommit, tipCommit: options.tipCommit },
+        queue.items,
+        options.simRoot,
+      );
+  const staged = enqueueAttempt(queue, {
+    pid: options.pid,
+    name: options.name,
+    what: options.what,
+    predicted: options.predicted,
+    observed: options.observed,
+    verdict: options.verdict,
+    reverted: options.reverted,
+    files: options.files ?? [],
+    evidence: options.evidence ?? [],
+    commits: resolvedCommits,
+    timestamp: options.timestamp,
+    existingProblem,
+    ...gitProv,
+  });
+  const warnings = [...staged.warnings];
+  if (
+    options.backfill &&
+    resolvedCommits.length === 0 &&
+    staged.item.evidence.length === 0 &&
+    detectGitWorktree(options.worktreeRoot) !== null
+  ) {
+    warnings.push(
+      "backfill entry inside a Git repo omits both 'commits' and 'evidence'; pass 'commits' with the relevant Git commit SHA(s) so future sessions can trace it directly with git show",
+    );
+  }
+  return { item: staged.item, warnings };
+}
+
+interface FinalizePromotedOptions {
+  simRoot: string;
+  queue: Queue;
+  item: QueueItem;
+  logInput: LogAttemptInput;
+  gitRes: {
+    notes: string[];
+    remappedCommits?: Parameters<typeof applyQueueRemap>[1];
+    landedCommits?: string[];
+  };
+  saveQueueWhenEmpty: boolean;
+  commitMessage: (res: LogResult) => string;
+  summaryLine: (res: LogResult) => string;
+  extraWarnings?: string[];
+}
+
+function finalizePromotedAttempt(opts: FinalizePromotedOptions): PromoteQueueResult {
+  applyQueueRemap(opts.queue, opts.gitRes.remappedCommits);
+  const ledger = loadLedger(opts.simRoot);
+  const mergedCommits = mergeCommitLists(opts.logInput.commits, opts.gitRes.landedCommits);
+  const finalLogInput: LogAttemptInput =
+    mergedCommits.length > 0 ? { ...opts.logInput, commits: mergedCommits } : opts.logInput;
+  const res = logAttempt(ledger, finalLogInput);
+  saveLedger(opts.simRoot, ledger);
+  removeQueueItem(opts.queue, opts.item.id);
+  if (opts.saveQueueWhenEmpty || opts.queue.items.length > 0) {
+    saveQueue(opts.simRoot, opts.queue);
+  }
+  const commitNote = commitLedgerIfTracked(opts.simRoot, loadConfig(opts.simRoot), opts.commitMessage(res));
+  const gitNotes = commitNote ? [...opts.gitRes.notes, commitNote] : opts.gitRes.notes;
+  const baseWarnings = opts.extraWarnings ?? [];
+  const warnings = [...baseWarnings, ...res.warnings.filter((w) => !baseWarnings.includes(w))];
+
+  return {
+    dismissed: false,
+    qid: opts.item.id,
+    summaryLine: opts.summaryLine(res),
+    gitNotes,
+    warnings,
+    logResult: res,
+  };
+}
+
 export async function executeQueue(options: ExecuteQueueOptions): Promise<QueueResult> {
   return withProjectLock(options.simRoot, () => {
-    const existingProblem = resolveExistingTargetProblem(options.simRoot, options.pid, options.name);
-    if (options.backfill && (options.baseCommit !== undefined || options.tipCommit !== undefined)) {
-      throw new SimError("cannot combine 'backfill' with 'base_commit' or 'tip_commit'");
-    }
     const queue = loadQueue(options.simRoot);
-    const resolvedCommits = resolveQueueCommits(options.worktreeRoot, options.commits);
-    const gitProv = options.backfill
-      ? {}
-      : resolveQueueGitProvenance(
-          options.worktreeRoot,
-          { baseCommit: options.baseCommit, tipCommit: options.tipCommit },
-          queue.items,
-          options.simRoot,
-        );
-    const res = enqueueAttempt(queue, {
-      pid: options.pid,
-      name: options.name,
-      what: options.what,
-      predicted: options.predicted,
-      observed: options.observed,
-      verdict: options.verdict,
-      reverted: options.reverted,
-      files: options.files ?? [],
-      evidence: options.evidence ?? [],
-      commits: resolvedCommits,
-      timestamp: options.timestamp,
-      existingProblem,
-      ...gitProv,
-    });
-    const warnings = [...res.warnings];
-    if (
-      options.backfill &&
-      resolvedCommits.length === 0 &&
-      res.item.evidence.length === 0 &&
-      detectGitWorktree(options.worktreeRoot) !== null
-    ) {
-      warnings.push(
-        "backfill entry inside a Git repo omits both 'commits' and 'evidence'; pass 'commits' with the relevant Git commit SHA(s) so future sessions can trace it directly with git show",
-      );
-    }
+    const { item, warnings } = stageAttemptInQueue(queue, options);
     saveQueue(options.simRoot, queue);
-    const target = res.item.problem_id ? `-> ${res.item.problem_id}` : `new: ${res.item.name}`;
-    const state = res.item.verdict ?? "awaiting feedback";
+    const target = item.problem_id ? `-> ${item.problem_id}` : `new: ${item.name}`;
+    const state = item.verdict ?? "awaiting feedback";
     return {
-      item: res.item,
+      item,
       warnings,
-      summaryLine: `Queued ${res.item.id} (${target} | ${state})`,
+      summaryLine: `Queued ${item.id} (${target} | ${state})`,
     };
   });
 }
@@ -190,7 +250,7 @@ function formatPromoteSuccess(qid: string, res: LogResult): string {
   return `Promoted ${qid} -> ${verb} ${res.problem.id}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`;
 }
 
-export function assertNotInProposalSlot(simRoot: string, callingWorktreeRoot?: string): void {
+function assertNotInProposalSlot(simRoot: string, callingWorktreeRoot?: string): void {
   if (!callingWorktreeRoot) return;
   const callerReal = realpathSafe(callingWorktreeRoot);
   if (callerReal === realpathSafe(simRoot)) return;
@@ -228,49 +288,12 @@ export async function executeRecordOneStep(options: ExecuteRecordOneStepOptions)
   return withProjectLock(options.simRoot, () => {
     assertNotInProposalSlot(options.simRoot, options.worktreeRoot);
 
-    const existingProblem = resolveExistingTargetProblem(options.simRoot, options.pid, options.name);
-
     const queue = loadQueue(options.simRoot);
-    const resolvedCommits = resolveQueueCommits(options.worktreeRoot, options.commits);
-    const gitProv = options.backfill
-      ? {}
-      : resolveQueueGitProvenance(
-          options.worktreeRoot,
-          { baseCommit: options.baseCommit, tipCommit: options.tipCommit },
-          queue.items,
-          options.simRoot,
-        );
-
-    const staged = enqueueAttempt(queue, {
-      pid: options.pid,
-      name: options.name,
-      what: options.what,
-      predicted: options.predicted,
-      observed: options.observed,
-      verdict: options.verdict,
-      reverted: options.reverted,
-      files: options.files ?? [],
-      evidence: options.evidence ?? [],
-      commits: resolvedCommits,
-      timestamp: options.timestamp,
-      existingProblem,
-      ...gitProv,
-    });
-    const item = staged.item;
-    const warnings = [...staged.warnings];
-    if (
-      options.backfill &&
-      resolvedCommits.length === 0 &&
-      item.evidence.length === 0 &&
-      detectGitWorktree(options.worktreeRoot) !== null
-    ) {
-      warnings.push(
-        "backfill entry inside a Git repo omits both 'commits' and 'evidence'; pass 'commits' with the relevant Git commit SHA(s) so future sessions can trace it directly with git show",
-      );
-    }
+    const preloadedLedger = loadLedger(options.simRoot);
+    const { item, warnings } = stageAttemptInQueue(queue, options, preloadedLedger);
 
     const logInput = buildLogInputFromQueueItem(item, {}, style);
-    const dryRun = logAttempt(structuredClone(loadLedger(options.simRoot)), logInput);
+    const dryRun = logAttempt(structuredClone(preloadedLedger), logInput);
 
     let gitRes;
     try {
@@ -292,36 +315,21 @@ export async function executeRecordOneStep(options: ExecuteRecordOneStepOptions)
       throw err;
     }
 
-    applyQueueRemap(queue, gitRes.remappedCommits);
-    const ledger = loadLedger(options.simRoot);
-    const mergedCommits = mergeCommitLists(logInput.commits, gitRes.landedCommits);
-    const finalLogInput: LogAttemptInput =
-      mergedCommits.length > 0 ? { ...logInput, commits: mergedCommits } : logInput;
-    const res = logAttempt(ledger, finalLogInput);
-    saveLedger(options.simRoot, ledger);
-    removeQueueItem(queue, item.id);
-    if (queue.items.length > 0) {
-      saveQueue(options.simRoot, queue);
-    }
-
-    const commitNote = commitLedgerIfTracked(
-      options.simRoot,
-      loadConfig(options.simRoot),
-      `sim: record ${res.problem.id}A${res.attempt.attempt} (${res.attempt.verdict})`,
-    );
-    const gitNotes = commitNote ? [...gitRes.notes, commitNote] : gitRes.notes;
-    const revertedNote = res.attempt.reverted ? " (reverted)" : "";
-    const verb = res.created ? "Created" : "Updated";
-    const mergedWarnings = [...warnings, ...res.warnings.filter((w) => !warnings.includes(w))];
-
-    return {
-      dismissed: false,
-      qid: item.id,
-      summaryLine: `Recorded -> ${verb} ${res.problem.id}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`,
-      gitNotes,
-      warnings: mergedWarnings,
-      logResult: res,
-    };
+    return finalizePromotedAttempt({
+      simRoot: options.simRoot,
+      queue,
+      item,
+      logInput,
+      gitRes,
+      saveQueueWhenEmpty: false,
+      commitMessage: (res) => `sim: record ${res.problem.id}A${res.attempt.attempt} (${res.attempt.verdict})`,
+      summaryLine: (res) => {
+        const revertedNote = res.attempt.reverted ? " (reverted)" : "";
+        const verb = res.created ? "Created" : "Updated";
+        return `Recorded -> ${verb} ${res.problem.id}: attempt ${res.attempt.attempt} ${res.attempt.verdict}${revertedNote}`;
+      },
+      extraWarnings: warnings,
+    });
   });
 }
 
@@ -399,8 +407,8 @@ export async function executePromoteContinue(options: ExecutePromoteContinueOpti
       throw new SimError(`${pendingOp.kind} for ${item.id} appears to have been aborted; re-run ${rerunHint(item.id)}`);
     }
 
-    applyQueueRemap(queue, gitRes.remappedCommits);
     if (effectiveDismiss) {
+      applyQueueRemap(queue, gitRes.remappedCommits);
       removeQueueItem(queue, canonicalQid);
       saveQueue(options.simRoot, queue);
       return {
@@ -412,29 +420,16 @@ export async function executePromoteContinue(options: ExecutePromoteContinueOpti
       };
     }
 
-    const ledger = loadLedger(options.simRoot);
-    const mergedCommits = mergeCommitLists(logInput!.commits, gitRes.landedCommits);
-    const finalLogInput: LogAttemptInput =
-      mergedCommits.length > 0 ? { ...logInput!, commits: mergedCommits } : logInput!;
-    const res = logAttempt(ledger, finalLogInput);
-    saveLedger(options.simRoot, ledger);
-    removeQueueItem(queue, canonicalQid);
-    saveQueue(options.simRoot, queue);
-    const commitNote = commitLedgerIfTracked(
-      options.simRoot,
-      loadConfig(options.simRoot),
-      `sim: promote ${item.id} -> ${res.problem.id}A${res.attempt.attempt} (${res.attempt.verdict})`,
-    );
-    const gitNotes = commitNote ? [...gitRes.notes, commitNote] : gitRes.notes;
-
-    return {
-      dismissed: false,
-      qid: item.id,
-      summaryLine: formatPromoteSuccess(item.id, res),
-      gitNotes,
-      warnings: res.warnings,
-      logResult: res,
-    };
+    return finalizePromotedAttempt({
+      simRoot: options.simRoot,
+      queue,
+      item,
+      logInput: logInput!,
+      gitRes,
+      saveQueueWhenEmpty: true,
+      commitMessage: (res) => `sim: promote ${item.id} -> ${res.problem.id}A${res.attempt.attempt} (${res.attempt.verdict})`,
+      summaryLine: (res) => formatPromoteSuccess(item.id, res),
+    });
   });
 }
 
@@ -531,30 +526,16 @@ export async function executePromoteAccept(options: ExecutePromoteAcceptOptions)
       throw err;
     }
 
-    applyQueueRemap(queue, gitRes.remappedCommits);
-    const ledger = loadLedger(options.simRoot);
-    const mergedCommits = mergeCommitLists(logInput.commits, gitRes.landedCommits);
-    const finalLogInput: LogAttemptInput =
-      mergedCommits.length > 0 ? { ...logInput, commits: mergedCommits } : logInput;
-    const res = logAttempt(ledger, finalLogInput);
-    saveLedger(options.simRoot, ledger);
-    removeQueueItem(queue, canonicalQid);
-    saveQueue(options.simRoot, queue);
-    const commitNote = commitLedgerIfTracked(
-      options.simRoot,
-      loadConfig(options.simRoot),
-      `sim: promote ${item.id} -> ${res.problem.id}A${res.attempt.attempt} (${res.attempt.verdict})`,
-    );
-    const gitNotes = commitNote ? [...gitRes.notes, commitNote] : gitRes.notes;
-
-    return {
-      dismissed: false,
-      qid: item.id,
-      summaryLine: formatPromoteSuccess(item.id, res),
-      gitNotes,
-      warnings: res.warnings,
-      logResult: res,
-    };
+    return finalizePromotedAttempt({
+      simRoot: options.simRoot,
+      queue,
+      item,
+      logInput,
+      gitRes,
+      saveQueueWhenEmpty: true,
+      commitMessage: (res) => `sim: promote ${item.id} -> ${res.problem.id}A${res.attempt.attempt} (${res.attempt.verdict})`,
+      summaryLine: (res) => formatPromoteSuccess(item.id, res),
+    });
   });
 }
 

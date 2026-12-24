@@ -78,18 +78,14 @@ function printErr(io: CliIO, msg: string): void {
 }
 
 function projectRoots(projectArg: string | undefined, cwd: string): SimRoots {
-  if (projectArg !== undefined) {
-    const target = path.resolve(cwd, projectArg);
-    const roots = resolveSimRoots(target);
-    if (!roots || (roots.worktreeRoot !== target && roots.simRoot !== target)) {
-      throw new SimError(`${target} is not a sim-harness project (run \`sim init\` there first)`);
-    }
-    assertHarnessVersionCurrent(roots.simRoot);
-    return roots;
-  }
-  const roots = resolveSimRoots(cwd);
+  const target = projectArg !== undefined ? path.resolve(cwd, projectArg) : cwd;
+  const roots = resolveSimRoots(target);
   if (roots === null) {
-    throw new SimError("no .sim/config.json found in this directory or any parent; run `sim init` first");
+    throw new SimError(
+      projectArg !== undefined
+        ? `no .sim/config.json found in ${target} or any parent; run \`sim init\` first`
+        : "no .sim/config.json found in this directory or any parent; run `sim init` first",
+    );
   }
   assertHarnessVersionCurrent(roots.simRoot);
   return roots;
@@ -708,24 +704,28 @@ async function cmdRecord(
   const backfill = Boolean(parsed.flags.backfill);
   usage.meta.backfill = backfill;
 
+  const recordOpts = {
+    simRoot,
+    worktreeRoot,
+    pid,
+    name,
+    what: parsed.flags.what as string,
+    predicted: parsed.flags.predicted as string | undefined,
+    observed: parsed.flags.observed as string | undefined,
+    verdict,
+    reverted,
+    files: (parsed.flags.files as string[] | undefined) ?? [],
+    evidence: (parsed.flags.evidence as string[] | undefined) ?? [],
+    commits: splitCsv((parsed.flags.commits as string[] | undefined) ?? []),
+    timestamp: parsed.flags.timestamp as string | undefined,
+    baseCommit: parsed.flags["base-commit"] as string | undefined,
+    tipCommit: parsed.flags["tip-commit"] as string | undefined,
+    backfill,
+  };
+
   if (promote) {
     const res = await executeRecordOneStep({
-      simRoot,
-      worktreeRoot,
-      pid,
-      name,
-      what: parsed.flags.what as string,
-      predicted: parsed.flags.predicted as string | undefined,
-      observed: parsed.flags.observed as string | undefined,
-      verdict,
-      reverted,
-      files: (parsed.flags.files as string[] | undefined) ?? [],
-      evidence: (parsed.flags.evidence as string[] | undefined) ?? [],
-      commits: splitCsv((parsed.flags.commits as string[] | undefined) ?? []),
-      timestamp: parsed.flags.timestamp as string | undefined,
-      baseCommit: parsed.flags["base-commit"] as string | undefined,
-      tipCommit: parsed.flags["tip-commit"] as string | undefined,
-      backfill,
+      ...recordOpts,
       onPushed,
       style: CLI_PROMOTE_STYLE,
     });
@@ -743,24 +743,7 @@ async function cmdRecord(
     return 0;
   }
 
-  const res = await executeQueue({
-    simRoot,
-    worktreeRoot,
-    pid,
-    name,
-    what: parsed.flags.what as string,
-    predicted: parsed.flags.predicted as string | undefined,
-    observed: parsed.flags.observed as string | undefined,
-    verdict,
-    reverted,
-    files: (parsed.flags.files as string[] | undefined) ?? [],
-    evidence: (parsed.flags.evidence as string[] | undefined) ?? [],
-    commits: splitCsv((parsed.flags.commits as string[] | undefined) ?? []),
-    timestamp: parsed.flags.timestamp as string | undefined,
-    baseCommit: parsed.flags["base-commit"] as string | undefined,
-    tipCommit: parsed.flags["tip-commit"] as string | undefined,
-    backfill,
-  });
+  const res = await executeQueue(recordOpts);
 
   if (res.item.problem_id) {
     usage.meta.problem_ids = [res.item.problem_id];

@@ -655,6 +655,10 @@ test("CLI maintains 1:1 parity with every MCP tool name and parameter (including
   assert.ok(sumRes.stdout.includes("Parity problem one"));
   assert.ok(sumRes.stdout.includes("A1 ✗ falsified: Tested parity flag"));
 
+  // --cwd walks up from subdirectories just like MCP cwd
+  const subSumRes = assertOk(runCliSync(null, ["summary", "--cwd", path.join(p, "src")]));
+  assert.ok(subSumRes.stdout.includes("Parity problem one"));
+
   const findRes = assertOk(
     runCliSync(null, ["find", "--cwd", p, "--query", "parity", "--verdicts", "falsified", "--include_archived=false"]),
   );

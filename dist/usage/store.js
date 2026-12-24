@@ -80,9 +80,6 @@ export function buildUsageEvent(params) {
             ev.shown_ids = shown;
         if (m.include_queue !== undefined)
             ev.include_queue = Boolean(m.include_queue);
-        const tags = cleanStringList(m.tags, 32);
-        if (tags)
-            ev.tags = tags;
         if (m.find_mode !== undefined)
             ev.find_mode = m.find_mode;
         const lookupIds = cleanStringList(m.lookup_ids, USAGE_MAX_IDS_PER_EVENT);
@@ -247,9 +244,6 @@ function parseUsageEvent(raw) {
     }
     if (typeof raw.include_queue === "boolean")
         ev.include_queue = raw.include_queue;
-    if (Array.isArray(raw.tags) && raw.tags.every((s) => typeof s === "string")) {
-        ev.tags = raw.tags;
-    }
     if (raw.find_mode === "id" || raw.find_mode === "search")
         ev.find_mode = raw.find_mode;
     if (Array.isArray(raw.lookup_ids) && raw.lookup_ids.every((s) => typeof s === "string")) {

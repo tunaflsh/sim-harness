@@ -91,11 +91,13 @@ test("root package.json has zero runtime deps, sim bin, mcp_config.json in files
       agentText.includes("`dismiss_all: true`") &&
       agentText.includes("self-contained"),
   );
+  assert.equal(agentText.includes("`fixed`, `partial`, `falsified`"), false);
   const rulePath = path.join(REPO, "rules", "subagents.md");
   assert.ok(fs.existsSync(rulePath), "rules/subagents.md must exist");
   const ruleText = fs.readFileSync(rulePath, "utf8");
   assert.match(ruleText, /trigger:\s*model_decision/);
   assert.ok(ruleText.includes("internal coordinators"));
+  assert.ok(ruleText.includes("/swarm") && ruleText.includes("/sim-propose") && ruleText.includes('workspace: "inherit"'));
   assert.ok(ruleText.includes("`archive`") && ruleText.includes("`consolidate`"));
   assert.ok(ruleText.includes("<skills_dir>/"));
   assert.ok(ruleText.includes("`include_queue: true`"));
@@ -206,6 +208,7 @@ test("skills/sim-propose/SKILL.md validates and stays harness-agnostic", () => {
   assert.ok(body.includes("# /sim-propose"));
   assert.ok(body.includes("`propose`") && body.includes("`select`") && body.includes("`goal`"));
   assert.ok(body.includes("`/sim-select`") && body.includes("`record`"));
+  assert.ok(body.includes("2–16") && body.includes("fractional factorial") && body.includes('workspace: "inherit"'));
   assert.ok(body.includes("node_modules"));
 
   for (const harnessLeak of ["define_subagent", "/teamwork", "/boost", "EnableMCPTools", "sim_propose", "Antigravity", "Claude"]) {

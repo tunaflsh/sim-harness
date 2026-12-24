@@ -101,6 +101,10 @@ test("propose prepare enforces guardrails (required goal, anti-recursion, dirty 
   const factorialDismiss = await executeSimTool("select", { cwd: repo, batch_id: "B1", dismiss_all: true });
   assert.equal(Boolean(factorialDismiss.isError), false, factorialDismiss.text);
 
+  const maxCountCli = assertOk(runCliSync(repo, ["propose", "prepare", "--goal", "16-run factorial sweep", "--count", "16"]));
+  assert.ok(maxCountCli.stdout.includes("sim/propose-b1-16"));
+  assertOk(runCliSync(repo, ["select", "--batch-id", "B1", "--dismiss-all"]));
+
   // 3. Removed base_dir / --base-dir rejected cleanly as unknown key/flag
   const removedBaseMcp = await executeSimTool("propose", {
     cwd: repo,

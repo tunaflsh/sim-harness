@@ -34,18 +34,12 @@ function printErr(io, msg) {
     io.stderr(`sim: ${msg}\n`);
 }
 function projectRoots(projectArg, cwd) {
-    if (projectArg !== undefined) {
-        const target = path.resolve(cwd, projectArg);
-        const roots = resolveSimRoots(target);
-        if (!roots || (roots.worktreeRoot !== target && roots.simRoot !== target)) {
-            throw new SimError(`${target} is not a sim-harness project (run \`sim init\` there first)`);
-        }
-        assertHarnessVersionCurrent(roots.simRoot);
-        return roots;
-    }
-    const roots = resolveSimRoots(cwd);
+    const target = projectArg !== undefined ? path.resolve(cwd, projectArg) : cwd;
+    const roots = resolveSimRoots(target);
     if (roots === null) {
-        throw new SimError("no .sim/config.json found in this directory or any parent; run `sim init` first");
+        throw new SimError(projectArg !== undefined
+            ? `no .sim/config.json found in ${target} or any parent; run \`sim init\` first`
+            : "no .sim/config.json found in this directory or any parent; run `sim init` first");
     }
     assertHarnessVersionCurrent(roots.simRoot);
     return roots;
@@ -575,41 +569,7 @@ async function cmdRecord(args, globalProject, io, usage) {
             : undefined;
     const backfill = Boolean(parsed.flags.backfill);
     usage.meta.backfill = backfill;
-    if (promote) {
-        const res = await executeRecordOneStep({
-            simRoot,
-            worktreeRoot,
-            pid,
-            name,
-            what: parsed.flags.what,
-            predicted: parsed.flags.predicted,
-            observed: parsed.flags.observed,
-            verdict,
-            reverted,
-            files: parsed.flags.files ?? [],
-            evidence: parsed.flags.evidence ?? [],
-            commits: splitCsv(parsed.flags.commits ?? []),
-            timestamp: parsed.flags.timestamp,
-            baseCommit: parsed.flags["base-commit"],
-            tipCommit: parsed.flags["tip-commit"],
-            backfill,
-            onPushed,
-            style: CLI_PROMOTE_STYLE,
-        });
-        if (res.logResult) {
-            usage.meta.problem_ids = [res.logResult.problem.id];
-        }
-        usage.meta.outcome = "recorded";
-        for (const w of res.warnings) {
-            printErr(io, `warning: ${w}`);
-        }
-        printLine(io, res.summaryLine);
-        for (const n of res.gitNotes) {
-            printLine(io, `  git: ${n}`);
-        }
-        return 0;
-    }
-    const res = await executeQueue({
+    const recordOpts = {
         simRoot,
         worktreeRoot,
         pid,
@@ -626,7 +586,27 @@ async function cmdRecord(args, globalProject, io, usage) {
         baseCommit: parsed.flags["base-commit"],
         tipCommit: parsed.flags["tip-commit"],
         backfill,
-    });
+    };
+    if (promote) {
+        const res = await executeRecordOneStep({
+            ...recordOpts,
+            onPushed,
+            style: CLI_PROMOTE_STYLE,
+        });
+        if (res.logResult) {
+            usage.meta.problem_ids = [res.logResult.problem.id];
+        }
+        usage.meta.outcome = "recorded";
+        for (const w of res.warnings) {
+            printErr(io, `warning: ${w}`);
+        }
+        printLine(io, res.summaryLine);
+        for (const n of res.gitNotes) {
+            printLine(io, `  git: ${n}`);
+        }
+        return 0;
+    }
+    const res = await executeQueue(recordOpts);
     if (res.item.problem_id) {
         usage.meta.problem_ids = [res.item.problem_id];
     }

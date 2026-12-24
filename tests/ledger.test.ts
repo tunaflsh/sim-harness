@@ -13,7 +13,7 @@ import {
   logAttempt,
   REQUIRED_TEXT_FIELDS,
 } from "../src/ledger/ops.js";
-import { enqueueAttempt, newQueue } from "../src/queue.js";
+import { enqueueAttempt, loadQueue, newQueue, saveQueue } from "../src/queue.js";
 import {
   BRIEFING_TITLE,
   CLI_FALLBACK_LINE,
@@ -615,6 +615,30 @@ test("save/load roundtrip omits empty/default fields and normalizeLedger strips 
   assert.equal("tags" in loadedLegacy.problems[0], false);
   saveLedger(dir, loadedLegacy);
   assert.equal(fs.readFileSync(path.join(dir, ".sim", "ledger.json"), "utf8").includes("\"tags\""), false);
+
+  // Legacy on-disk .sim/queue.json with tags also loads cleanly and strips tags on save
+  fs.writeFileSync(
+    path.join(dir, ".sim", "queue.json"),
+    JSON.stringify({
+      version: 1,
+      next_id: 2,
+      items: [
+        {
+          id: "Q1",
+          name: "Legacy queued item",
+          what: "Tried old tagged approach",
+          tags: ["legacy-q", "wave9"],
+          timestamp: ts(0),
+        },
+      ],
+    }),
+    "utf8",
+  );
+  const loadedLegacyQueue = loadQueue(dir);
+  assert.equal(loadedLegacyQueue.items.length, 1);
+  assert.equal("tags" in loadedLegacyQueue.items[0], false);
+  saveQueue(dir, loadedLegacyQueue);
+  assert.equal(fs.readFileSync(path.join(dir, ".sim", "queue.json"), "utf8").includes("\"tags\""), false);
 
   assert.throws(() => normalizeLedger({ problems: [{ id: "P1" }, { id: "p1" }] }), SimError);
   assert.throws(() => normalizeLedger({ problems: [{ id: "P1", archived: "yes" }] }), /boolean/);

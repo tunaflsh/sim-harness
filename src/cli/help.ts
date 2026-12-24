@@ -55,6 +55,7 @@ and record failed or reverted hypotheses as separate --verdict falsified attempt
                    [--eval-cmd CMD] [--baseline TEXT] [--setup-cmd CMD] [--json]
        sim propose --status [--batch-id B#] [--json]
        sim propose status [--batch-id B#] [--json]
+  --count N                   Worktree count (2-16, default 3)
 `,
   select: `Usage: sim select [--batch-id B#] --winner <Q#> --verdict V --observed "..."
                   [--falsified <Q#>:<observed>]... [--json]

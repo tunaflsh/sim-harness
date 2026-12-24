@@ -28,7 +28,7 @@ export function renderProposalDispatchPlan(batch) {
     for (const slot of batch.slots) {
         lines.push(`${slot.index}. \`${slot.branch}\` -> \`${slot.worktree}\``);
     }
-    lines.push("", "### Contract", "1. Verify a failing Mock E2E baseline on `base_commit` before dispatching workers.", "2. Assign each worker one slot, one distinct approach, and the locked `goal` + `eval_cmd`; workers edit only their assigned worktree.", "3. Keep dependencies isolated per worktree; never symlink `node_modules` across worktrees.", "4. Workers create linear non-merge commits, verify locally, and call `record` omitting `promote`, `observed`, and `verdict`.", "5. Workers never pass `promote: true` or `dismiss: true` on `record` or `check_tools`, and never call `select`, `archive`, `consolidate`, or `propose`.", "6. Delegate unbiased selection via `/sim-select`: the Selector pulls `summary` and `propose` with `status: true`, inspects diffs and `eval_cmd`, and calls `select` to land one winner (or `dismiss_all: true`) and clean up automatically.");
+    lines.push("", "### Contract", "1. Establish a reproducible baseline (benchmark score or failing check) on `base_commit` before dispatching workers.", "2. Assign each worker one slot, one distinct approach, and the locked `goal` + `eval_cmd`; workers edit only their assigned worktree.", "3. Keep dependencies isolated per worktree; never symlink `node_modules` across worktrees.", "4. Workers create linear non-merge commits, verify locally, and call `record` omitting `promote`, `observed`, and `verdict`.", "5. Workers never pass `promote: true` or `dismiss: true` on `record` or `check_tools`, and never call `select`, `archive`, `consolidate`, or `propose`.", "6. Delegate unbiased selection via `/sim-select`: the Selector pulls `summary` and `propose` with `status: true`, inspects diffs and `eval_cmd`, and calls `select` to land one winner (or `dismiss_all: true`) and clean up automatically.");
     return lines.join("\n") + "\n";
 }
 function formatSlotGitCell(slot) {
@@ -336,6 +336,8 @@ export async function executeSelect(options) {
         lines.push(`  falsified: ${f.summaryLine}`);
         for (const n of f.gitNotes)
             lines.push(`    git: ${n}`);
+        for (const w of f.warnings)
+            lines.push(`    warning: ${w}`);
     }
     for (const d of dismissedResults) {
         lines.push(`  dismissed: ${d.summaryLine}`);

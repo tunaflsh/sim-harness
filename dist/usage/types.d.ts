@@ -15,7 +15,6 @@ export interface UsageEventMeta {
     budget?: number;
     shown_ids?: string[];
     include_queue?: boolean;
-    tags?: string[];
     find_mode?: "id" | "search";
     lookup_ids?: string[];
     matched_ids?: string[];

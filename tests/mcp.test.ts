@@ -500,6 +500,16 @@ test("MCP server input validation, protocol fallback, split >64KB UTF-8 EOF, and
   const badBudget = await executeSimTool("init", { cwd: project, summary_budget_chars: 0 });
   assert.equal(badBudget.isError, true);
 
+  // Passing both unknown id and name reports mutual exclusion before problem lookup
+  const bothIdAndName = await executeSimTool("record", {
+    cwd: project,
+    id: "P999",
+    name: "Should report mutual exclusion",
+    what: "Tested both id and name",
+  });
+  assert.equal(bothIdAndName.isError, true);
+  assert.match(bothIdAndName.text, /pass either 'id' or 'name', not both/);
+
   // Blank optional id: "" alongside name does not collide; find does not mutate caller's verdicts array
   const blankIdPromo = await recordDirect({
     cwd: project,

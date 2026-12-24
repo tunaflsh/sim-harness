@@ -41,7 +41,6 @@ export interface PromoteQueueResult {
     warnings: string[];
     logResult?: LogResult;
 }
-export declare function assertNotInProposalSlot(simRoot: string, callingWorktreeRoot?: string): void;
 export interface ExecuteRecordOneStepOptions extends ExecuteQueueOptions {
     onPushed?: OnPushedMode;
     style?: PromoteMessageStyle;

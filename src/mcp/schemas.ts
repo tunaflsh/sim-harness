@@ -279,8 +279,8 @@ export const SIM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         },
         verdict: {
           type: "string",
-          enum: [...VERDICTS],
-          description: "Final verdict for winner.",
+          enum: VERDICTS.filter((v) => v !== "falsified"),
+          description: "Final verdict for winner (use dismiss_all plus falsified if no candidate passes).",
         },
         observed: {
           type: "string",

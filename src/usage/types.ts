@@ -32,7 +32,6 @@ export interface UsageEventMeta {
   budget?: number;
   shown_ids?: string[];
   include_queue?: boolean;
-  tags?: string[];
 
   // find-specific
   find_mode?: "id" | "search";

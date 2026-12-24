@@ -121,7 +121,7 @@ export function renderProposalDispatchPlan(batch: ProposalBatch): string {
   lines.push(
     "",
     "### Contract",
-    "1. Verify a failing Mock E2E baseline on `base_commit` before dispatching workers.",
+    "1. Establish a reproducible baseline (benchmark score or failing check) on `base_commit` before dispatching workers.",
     "2. Assign each worker one slot, one distinct approach, and the locked `goal` + `eval_cmd`; workers edit only their assigned worktree.",
     "3. Keep dependencies isolated per worktree; never symlink `node_modules` across worktrees.",
     "4. Workers create linear non-merge commits, verify locally, and call `record` omitting `promote`, `observed`, and `verdict`.",
@@ -473,6 +473,7 @@ export async function executeSelect(options: ExecuteSelectOptions): Promise<Sele
   for (const f of falsifiedResults) {
     lines.push(`  falsified: ${f.summaryLine}`);
     for (const n of f.gitNotes) lines.push(`    git: ${n}`);
+    for (const w of f.warnings) lines.push(`    warning: ${w}`);
   }
   for (const d of dismissedResults) {
     lines.push(`  dismissed: ${d.summaryLine}`);

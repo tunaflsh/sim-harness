@@ -86,27 +86,27 @@ export function checkNoUnfinishedGitOp(worktreeDir: string, qid: string, label: 
   };
   if (fs.existsSync(path.join(gitDirAbs, "MERGE_HEAD"))) {
     throw new SimError(
-      `${label} (${worktreeDir}) has an unfinished merge.${formatConflicts()}\nResolve and commit the merge (or run \`git merge --abort\`) before running \`promote\` for ${qid}.`,
+      `${label} (${worktreeDir}) has an unfinished merge.${formatConflicts()}\nResolve and commit the merge (or run \`git merge --abort\`) before running \`record\` for ${qid}.`,
     );
   }
   if (fs.existsSync(path.join(gitDirAbs, "CHERRY_PICK_HEAD"))) {
     throw new SimError(
-      `${label} (${worktreeDir}) has an unfinished cherry-pick.${formatConflicts()}\nResolve and run \`git cherry-pick --continue\` (or \`git cherry-pick --abort\`) before running \`promote\` for ${qid}.`,
+      `${label} (${worktreeDir}) has an unfinished cherry-pick.${formatConflicts()}\nResolve and run \`git cherry-pick --continue\` (or \`git cherry-pick --abort\`) before running \`record\` for ${qid}.`,
     );
   }
   if (fs.existsSync(path.join(gitDirAbs, "rebase-merge")) || fs.existsSync(path.join(gitDirAbs, "rebase-apply"))) {
     throw new SimError(
-      `${label} (${worktreeDir}) has an unfinished rebase.${formatConflicts()}\nResolve and run \`git rebase --continue\` (or \`git rebase --abort\`) before running \`promote\` for ${qid}.`,
+      `${label} (${worktreeDir}) has an unfinished rebase.${formatConflicts()}\nResolve and run \`git rebase --continue\` (or \`git rebase --abort\`) before running \`record\` for ${qid}.`,
     );
   }
   if (fs.existsSync(path.join(gitDirAbs, "REVERT_HEAD"))) {
     throw new SimError(
-      `${label} (${worktreeDir}) has an unfinished revert.${formatConflicts()}\nResolve and run \`git revert --continue\` (or \`git revert --abort\`) before running \`promote\` for ${qid}.`,
+      `${label} (${worktreeDir}) has an unfinished revert.${formatConflicts()}\nResolve and run \`git revert --continue\` (or \`git revert --abort\`) before running \`record\` for ${qid}.`,
     );
   }
   if (fs.existsSync(path.join(gitDirAbs, "sequencer", "todo"))) {
     throw new SimError(
-      `${label} (${worktreeDir}) has an unfinished cherry-pick/revert sequencer.${formatConflicts()}\nFinish with \`git cherry-pick --continue\` / \`git revert --continue\` (or \`--abort\`) before running \`promote\` for ${qid}.`,
+      `${label} (${worktreeDir}) has an unfinished cherry-pick/revert sequencer.${formatConflicts()}\nFinish with \`git cherry-pick --continue\` / \`git revert --continue\` (or \`--abort\`) before running \`record\` for ${qid}.`,
     );
   }
 }
